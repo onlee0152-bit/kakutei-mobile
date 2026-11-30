@@ -14,70 +14,274 @@ from PIL import Image, ImageOps
 
 st.set_page_config(
     page_title="UN｜金持ちのキャッシュフロー",
-    page_icon="🌊",
+    page_icon="UN",
     layout="centered",
     initial_sidebar_state="collapsed",
 )
 
+# ==========================================
+# ホテルラウンジ風（ウォーム・ミニマル）CSS
+# ==========================================
 st.markdown(
     """
     <style>
+    @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap');
+
+    :root {
+        --bg-main: #f8f5f0;
+        --bg-card: #ffffff;
+        --bg-soft: #f2ede4;
+        --text-main: #2e2925;
+        --text-muted: #7d7369;
+        --gold: #b08d57;
+        --gold-light: #e7dcc8;
+        --espresso: #332c27;
+        --espresso-hover: #1f1a17;
+        --border: #e8e1d5;
+    }
+
+    html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
+        background-color: var(--bg-main) !important;
+        color: var(--text-main) !important;
+        font-family: "Noto Sans JP", -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif !important;
+    }
+
     [data-testid="stHeader"],
     [data-testid="stToolbar"],
     #MainMenu,
     footer {
         display: none !important;
     }
+
     .block-container {
-        padding-top: 1.2rem !important;
-        padding-bottom: 2.0rem !important;
+        padding-top: 1.4rem !important;
+        padding-bottom: 2.8rem !important;
+        max-width: 720px !important;
     }
-    .un-header {
-        background: #1e293b;
-        color: #f8fafc;
-        padding: 18px 20px;
-        border-radius: 16px;
+
+    /* ヘッダーカード */
+    .lounge-hero {
+        background: linear-gradient(135deg, #2e2824 0%, #433a33 100%);
+        color: #faf7f2;
+        padding: 26px 24px 22px;
+        border-radius: 22px;
         margin-bottom: 16px;
+        box-shadow: 0 12px 30px rgba(46, 40, 36, 0.12);
+        border: 1px solid rgba(197, 164, 126, 0.25);
     }
-    .un-brand {
-        font-size: 0.82rem;
-        letter-spacing: 0.14em;
-        color: #cbd5e1;
-        margin-bottom: 4px;
+    .lounge-brand {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 0.92rem;
+        letter-spacing: 0.22em;
+        color: #d6bc92;
+        text-transform: uppercase;
+        margin-bottom: 6px;
     }
-    .un-title {
-        font-size: 1.35rem;
+    .lounge-title {
+        font-size: 1.42rem;
         font-weight: 700;
+        letter-spacing: 0.04em;
         margin: 0;
+        color: #ffffff;
     }
-    .un-sub {
-        font-size: 0.88rem;
-        color: #94a3b8;
-        margin-top: 4px;
+    .lounge-sub {
+        font-size: 0.84rem;
+        color: #d2c8bc;
+        margin-top: 6px;
+        letter-spacing: 0.02em;
     }
-    .un-badge-row {
+
+    /* ステータスバー */
+    .lounge-status {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        background: #f5f3ef;
-        border: 1px solid #e2ddd5;
-        border-radius: 12px;
-        padding: 12px 16px;
-        margin-bottom: 16px;
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 13px 18px;
+        margin-bottom: 14px;
+        box-shadow: 0 4px 14px rgba(46, 40, 36, 0.04);
     }
-    .un-stage {
-        font-weight: 700;
-        color: #1f2937;
-        font-size: 0.96rem;
-    }
-    .un-wallet {
-        font-weight: 700;
-        color: #0f172a;
-        background: #ffffff;
-        border: 1px solid #d6d3cd;
-        padding: 4px 12px;
-        border-radius: 999px;
+    .lounge-stage {
         font-size: 0.92rem;
+        font-weight: 600;
+        color: var(--text-main);
+    }
+    .lounge-stage span {
+        color: var(--gold);
+        font-size: 0.78rem;
+        letter-spacing: 0.08em;
+        display: block;
+        margin-bottom: 2px;
+    }
+    .lounge-wallet {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-weight: 600;
+        font-size: 1.08rem;
+        color: var(--espresso);
+        background: var(--bg-soft);
+        border: 1px solid var(--gold-light);
+        padding: 6px 14px;
+        border-radius: 999px;
+        letter-spacing: 0.04em;
+    }
+
+    /* 資産サマリーカード */
+    .balance-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 20px 22px;
+        margin-bottom: 14px;
+        box-shadow: 0 6px 20px rgba(46, 40, 36, 0.04);
+    }
+    .balance-label {
+        font-size: 0.8rem;
+        color: var(--text-muted);
+        letter-spacing: 0.06em;
+        margin-bottom: 4px;
+    }
+    .balance-value {
+        font-size: 1.9rem;
+        font-weight: 700;
+        color: var(--espresso);
+        letter-spacing: 0.02em;
+        margin-bottom: 6px;
+    }
+    .balance-note {
+        font-size: 0.8rem;
+        color: var(--text-muted);
+    }
+
+    /* KPIグリッド */
+    .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin-bottom: 20px;
+    }
+    .kpi-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 14px 12px;
+        box-shadow: 0 4px 12px rgba(46, 40, 36, 0.03);
+    }
+    .kpi-label {
+        font-size: 0.74rem;
+        color: var(--text-muted);
+        margin-bottom: 6px;
+    }
+    .kpi-val {
+        font-size: 1.08rem;
+        font-weight: 700;
+        color: var(--text-main);
+    }
+    .kpi-val.accent {
+        color: #8c6b3b;
+    }
+
+    /* セクション見出し */
+    .section-title {
+        font-size: 0.98rem;
+        font-weight: 700;
+        color: var(--espresso);
+        margin: 18px 0 10px;
+        padding-left: 10px;
+        border-left: 3px solid var(--gold);
+        letter-spacing: 0.03em;
+    }
+
+    /* 3つの器カード */
+    .vessel-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 16px 18px;
+        margin-bottom: 10px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        box-shadow: 0 4px 12px rgba(46, 40, 36, 0.03);
+    }
+    .vessel-name {
+        font-weight: 700;
+        font-size: 0.94rem;
+        color: var(--espresso);
+    }
+    .vessel-sub {
+        font-size: 0.78rem;
+        color: var(--text-muted);
+        margin-top: 2px;
+    }
+    .vessel-amt {
+        font-size: 1.15rem;
+        font-weight: 700;
+        color: #8c6b3b;
+        text-align: right;
+    }
+
+    /* タブのカスタマイズ */
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 6px;
+        background: var(--bg-soft);
+        padding: 5px;
+        border-radius: 14px;
+        border: 1px solid var(--border);
+    }
+    .stTabs [data-baseweb="tab"] {
+        border-radius: 10px !important;
+        padding: 8px 12px !important;
+        font-size: 0.85rem !important;
+        font-weight: 600 !important;
+        color: var(--text-muted) !important;
+        background: transparent !important;
+        border: none !important;
+    }
+    .stTabs [aria-selected="true"] {
+        background: var(--bg-card) !important;
+        color: var(--espresso) !important;
+        box-shadow: 0 2px 8px rgba(46, 40, 36, 0.07) !important;
+    }
+    .stTabs [data-baseweb="tab-highlight"] {
+        display: none !important;
+    }
+
+    /* ボタン */
+    .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {
+        background-color: var(--espresso) !important;
+        color: #faf7f2 !important;
+        border: none !important;
+        border-radius: 12px !important;
+        padding: 0.6rem 1.1rem !important;
+        font-weight: 600 !important;
+        letter-spacing: 0.03em !important;
+        transition: all 0.2s ease !important;
+    }
+    .stButton > button:hover, .stFormSubmitButton > button:hover, .stDownloadButton > button:hover {
+        background-color: var(--espresso-hover) !important;
+        color: #ffffff !important;
+    }
+
+    /* 入力フォーム */
+    [data-testid="stForm"] {
+        background: var(--bg-card) !important;
+        border: 1px solid var(--border) !important;
+        border-radius: 18px !important;
+        padding: 18px !important;
+    }
+
+    /* アラート・インフォ */
+    [data-testid="stAlert"] {
+        border-radius: 14px !important;
+        border: 1px solid var(--border) !important;
+    }
+
+    @media (max-width: 520px) {
+        .kpi-grid {
+            grid-template-columns: 1fr;
+        }
     }
     </style>
     """,
@@ -104,7 +308,7 @@ def get_secret(key: str, default: str = "") -> str:
 
 
 # ==========================================
-# Supabase REST API ヘルパー（追加パッケージ不要）
+# Supabase REST API ヘルパー
 # ==========================================
 def sb_request(method: str, path: str, params: dict = None, payload=None, prefer: str = ""):
     base_url = get_secret("SUPABASE_URL").rstrip("/")
@@ -147,7 +351,7 @@ def load_user_data(email: str):
                 "opening_balance": 500000,
                 "tax_reserve_rate": 20,
                 "un_balance": 0,
-                "current_stage": "Stage 1：整頓開始",
+                "current_stage": "Stage 1：整頓のはじまり",
             },
             prefer="return=representation",
         )
@@ -155,7 +359,7 @@ def load_user_data(email: str):
             "opening_balance": 500000,
             "tax_reserve_rate": 20,
             "un_balance": 0,
-            "current_stage": "Stage 1：整頓開始",
+            "current_stage": "Stage 1：整頓のはじまり",
         }
     else:
         user_row = users[0]
@@ -214,7 +418,7 @@ def award_un_db(email: str, amount: int, reason: str):
         st.session_state["opening_balance"],
         st.session_state["tax_reserve_rate"],
         st.session_state["un_balance"],
-        st.session_state.get("current_stage", "Stage 1：整頓開始"),
+        st.session_state.get("current_stage", "Stage 1：整頓のはじまり"),
     )
 
 
@@ -225,7 +429,7 @@ def map_cf_attribute(category: str, flow_type: str) -> str:
         return "未来への投資"
     if category in WATCH_CATEGORIES:
         return "見直し余地"
-    return "事業・生活維持"
+    return "日々のベース"
 
 
 def make_row_hash(date_str: str, flow_type: str, store: str, amount: int) -> str:
@@ -313,14 +517,14 @@ def build_cf_excel(df_all: pd.DataFrame, monthly_df: pd.DataFrame) -> bytes:
 
 
 # ==========================================
-# ヘッダー＆ユーザーログイン（メール識別）
+# ヘッダー＆ログイン
 # ==========================================
 st.markdown(
     """
-    <div class="un-header">
-      <div class="un-brand">UN — PREPARE THE VESSEL. LET THE FLOW BEGIN.</div>
-      <div class="un-title">金持ちのキャッシュフロー</div>
-      <div class="un-sub">クラウド自動保存＆リアルタイム・ダッシュボード</div>
+    <div class="lounge-hero">
+      <div class="lounge-brand">UN — Private Wealth Lounge</div>
+      <div class="lounge-title">金持ちのキャッシュフロー</div>
+      <div class="lounge-sub">お金の流れと余白を、心地よく整える場所</div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -330,8 +534,8 @@ if "user_email" not in st.session_state:
     st.session_state["user_email"] = ""
 
 if not st.session_state["user_email"]:
-    st.markdown("#### ダッシュボードを開く")
-    st.caption("メールアドレスを入力すると、クラウドに保存された過去データとUN紙幣を自動で読み込みます。")
+    st.markdown('<div class="section-title">ラウンジへ入る</div>', unsafe_allow_html=True)
+    st.caption("メールアドレスを入力すると、保存された過去データとUN残高を自動で読み込みます。")
     with st.form("login_form"):
         email_input = st.text_input("メールアドレス", placeholder="example@gmail.com")
         if st.form_submit_button("自分のダッシュボードを開く", use_container_width=True):
@@ -404,43 +608,67 @@ if score == 3:
 elif score == 2:
     stage_label = "Stage 2：流れの安定"
 else:
-    stage_label = "Stage 1：整頓開始"
+    stage_label = "Stage 1：整頓のはじまり"
 
 st.session_state["current_stage"] = stage_label
 
 st.markdown(
     f"""
-    <div class="un-badge-row">
-      <div class="un-stage">{stage_label}</div>
-      <div class="un-wallet">UN紙幣：{st.session_state['un_balance']:,} UN</div>
+    <div class="lounge-status">
+      <div class="lounge-stage">
+        <span>CURRENT STAGE</span>
+        {stage_label}
+      </div>
+      <div class="lounge-wallet">{st.session_state['un_balance']:,} UN</div>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-col_u1, col_u2 = st.columns([3, 1])
-col_u1.caption(f"ログイン中：{current_email}（クラウド自動保存ON）")
+col_u1, col_u2 = st.columns([4, 1])
+col_u1.caption(f"{current_email} ・ クラウド自動保存中")
 if col_u2.button("切替", use_container_width=True):
     st.session_state["user_email"] = ""
     st.rerun()
 
 tab_dash, tab_import, tab_vessels, tab_data, tab_admin = st.tabs(
-    ["流れ", "取り込み", "3つの器", f"明細 ({len(tx_rows)})", "UNモニター"]
+    ["流れ", "記録・取込", "3つの器", f"明細 ({len(tx_rows)})", "UNモニター"]
 )
 
 # ==========================================
 # タブ1：流れ（ダッシュボード）
 # ==========================================
 with tab_dash:
-    c1, c2, c3 = st.columns(3)
-    c1.metric("純キャッシュフロー", f"¥{net_cf:+,}")
-    c2.metric("現金余白 (Runway)", f"{runway_months:.1f} ヶ月" if avg_monthly_out > 0 else "—")
-    c3.metric("残存・投資率", f"{retention_rate:.1f}%" if total_in > 0 else "—")
+    runway_str = f"{runway_months:.1f} ヶ月" if avg_monthly_out > 0 else "—"
+    ret_str = f"{retention_rate:.1f}%" if total_in > 0 else "—"
 
-    st.caption(f"現在手元残高目安：¥{current_cash:,}（期首残高 ¥{st.session_state['opening_balance']:,} ＋ 純CF ¥{net_cf:+,}）")
+    st.markdown(
+        f"""
+        <div class="balance-card">
+          <div class="balance-label">現在の手元資金（目安）</div>
+          <div class="balance-value">¥{current_cash:,}</div>
+          <div class="balance-note">スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,}</div>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">累計のプラス（純CF）</div>
+            <div class="kpi-val accent">¥{net_cf:+,}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">安心の余白（Runway）</div>
+            <div class="kpi-val">{runway_str}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">未来へ残る比率</div>
+            <div class="kpi-val">{ret_str}</div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     if df_all.empty:
-        st.info("「取り込み」タブからExcelやスマート決済スクショを登録すると、ここに自動で推移が描かれます。")
+        st.info("「記録・取込」タブからExcelや決済スクショを登録すると、ここに美しい推移が描かれます。")
     else:
         monthly_in = df_all[df_all["区分"] == "入金"].groupby("年月")["金額"].sum()
         monthly_out = df_all[df_all["区分"] == "出金"].groupby("年月")["金額"].sum()
@@ -455,23 +683,23 @@ with tab_dash:
             m_rows.append({"年月": m, "入金": inc, "出金": out, "純CF": diff, "月末残高": running_bal})
         monthly_df = pd.DataFrame(m_rows)
 
-        st.markdown("#### 月次キャッシュフロー推移")
-        st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]])
+        st.markdown('<div class="section-title">月ごとの流れ</div>', unsafe_allow_html=True)
+        st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#b08d57", "#9c8f84"])
         st.dataframe(monthly_df, use_container_width=True, hide_index=True)
 
-        st.markdown("#### 支出の質（お金の行き先）")
+        st.markdown('<div class="section-title">お金の行き先（支出の質）</div>', unsafe_allow_html=True)
         out_df = df_all[df_all["区分"] == "出金"]
         if not out_df.empty:
             attr_df = out_df.groupby("CF属性", as_index=False)["金額"].sum()
-            st.bar_chart(attr_df.set_index("CF属性")["金額"])
+            st.bar_chart(attr_df.set_index("CF属性")["金額"], color="#b08d57")
             st.dataframe(attr_df, use_container_width=True, hide_index=True)
 
 # ==========================================
-# タブ2：取り込み・記録（すべてSupabaseへ自動保存）
+# タブ2：記録・取込
 # ==========================================
 with tab_import:
-    st.markdown("#### ① 第1弾（確定申告 Pro）Excelの一括合体")
-    excel_files = st.file_uploader("Excelファイル (.xlsx) を複数選択", type=["xlsx"], accept_multiple_files=True)
+    st.markdown('<div class="section-title">1. 確定申告 Pro のExcelを一括合体</div>', unsafe_allow_html=True)
+    excel_files = st.file_uploader("Excelファイル (.xlsx) を選択", type=["xlsx"], accept_multiple_files=True)
     if excel_files and st.button("クラウドへ一括保存する", use_container_width=True):
         rows_to_save = []
         for f in excel_files:
@@ -508,18 +736,16 @@ with tab_import:
 
         added = save_transactions_to_db(current_email, rows_to_save)
         if added > 0:
-            award_un_db(current_email, 200, f"Excelクラウド保存（{added}件）")
-            st.success(f"{added} 件をクラウドに保存しました！ +200 UN 獲得")
+            award_un_db(current_email, 200, f"Excel保存（{added}件）")
+            st.success(f"{added} 件を保存しました（+200 UN）")
             st.rerun()
         else:
-            st.info("新規データはありませんでした（重複は自動スキップされます）。")
+            st.info("新規データはありませんでした（重複は自動でスキップされます）。")
 
-    st.divider()
-
-    st.markdown("#### ② スマート決済（PayPay・クレカ・PASMO）スクショ読取")
+    st.markdown('<div class="section-title">2. スマート決済（PayPay・クレカ等）のスクショ読取</div>', unsafe_allow_html=True)
     shot_file = st.file_uploader("利用履歴スクショを選択", type=["jpg", "jpeg", "png", "webp"])
-    if shot_file is not None and st.button("スクショから抽出してクラウド保存", use_container_width=True):
-        with st.spinner("履歴を解析してクラウド保存中..."):
+    if shot_file is not None and st.button("スクショから抽出して保存", use_container_width=True):
+        with st.spinner("履歴を読み取っています..."):
             try:
                 items = parse_smartpay_screenshot(optimize_image(shot_file.getvalue()))
                 rows_to_save = []
@@ -547,17 +773,15 @@ with tab_import:
                     )
                 added = save_transactions_to_db(current_email, rows_to_save)
                 if added > 0:
-                    award_un_db(current_email, 150, f"スマート決済スクショ保存（{added}件）")
-                    st.success(f"{added} 件をクラウドに保存しました！ +150 UN 獲得")
+                    award_un_db(current_email, 150, f"スクショ保存（{added}件）")
+                    st.success(f"{added} 件を保存しました（+150 UN）")
                     st.rerun()
                 else:
                     st.warning("新規で保存できる履歴が見つかりませんでした。")
             except Exception as exc:
                 st.error(f"解析エラー: {exc}")
 
-    st.divider()
-
-    st.markdown("#### ③ 入金（売上・報酬）の記録")
+    st.markdown('<div class="section-title">3. 入金（売上・報酬）の記録</div>', unsafe_allow_html=True)
     with st.form("income_form", clear_on_submit=True):
         c_d, c_a = st.columns(2)
         in_date = c_d.date_input("入金日", value=datetime.now().date())
@@ -565,7 +789,7 @@ with tab_import:
         in_partner = st.text_input("入金元・案件名", placeholder="例：〇〇株式会社 売上振込")
         in_cat = st.selectbox("区分", ["事業売上", "配当・資産収入", "その他入金"])
         in_memo = st.text_input("メモ（任意）")
-        if st.form_submit_button("入金をクラウド保存する", use_container_width=True):
+        if st.form_submit_button("入金を保存する", use_container_width=True):
             if in_amt > 0:
                 d_str = in_date.strftime("%Y-%m-%d")
                 pt = in_partner or in_cat
@@ -588,15 +812,14 @@ with tab_import:
                 )
                 if added > 0:
                     award_un_db(current_email, 100, f"入金記録（¥{int(in_amt):,}）")
-                    st.success(f"入金 ¥{int(in_amt):,} を保存しました！ +100 UN 獲得")
+                    st.success(f"入金 ¥{int(in_amt):,} を保存しました（+100 UN）")
                     st.rerun()
                 else:
                     st.warning("同じ内容の入金がすでに登録されています。")
 
-    st.divider()
-    st.markdown("#### ④ 期首残高（スタート時の手元現金）")
+    st.markdown('<div class="section-title">4. スタート時の手元資金</div>', unsafe_allow_html=True)
     new_bal = st.number_input("口座＋現金の合計（円）", min_value=0, step=50000, value=st.session_state["opening_balance"])
-    if st.button("期首残高を保存", use_container_width=True):
+    if st.button("手元資金を保存", use_container_width=True):
         update_user_profile(
             current_email,
             int(new_bal),
@@ -604,48 +827,72 @@ with tab_import:
             st.session_state["un_balance"],
             stage_label,
         )
-        st.success("期首残高をクラウドに保存しました。")
+        st.success("スタート時の手元資金を保存しました。")
         st.rerun()
 
 # ==========================================
 # タブ3：3つの器
 # ==========================================
 with tab_vessels:
-    st.markdown("#### 混ぜないための自動配分（3つの器）")
+    st.markdown('<div class="section-title">混ぜないための配分（3つの器）</div>', unsafe_allow_html=True)
     base_profit = max(0, net_cf)
     tax_rate = st.slider("納税リザーブ率（%）", 0, 40, st.session_state["tax_reserve_rate"])
     tax_reserve = int(base_profit * (tax_rate / 100.0))
     free_cash = max(0, base_profit - tax_reserve)
 
-    st.metric("最優先：納税リザーブ（手をつけないお金）", f"¥{tax_reserve:,}")
-    st.caption(f"残りの自由配分キャッシュ：¥{free_cash:,}")
+    st.markdown(
+        f"""
+        <div class="balance-card">
+          <div class="balance-label">最優先：納税リザーブ（手をつけないお金）</div>
+          <div class="balance-value">¥{tax_reserve:,}</div>
+          <div class="balance-note">残りの自由配分キャッシュ：¥{free_cash:,}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     v1, v2, v3 = st.columns(3)
-    w_guard = v1.number_input("守り（手元現金）%", 0, 100, 34)
-    w_grow = v2.number_input("攻め（事業投資）%", 0, 100, 33)
-    w_asset = v3.number_input("育てる（長期資産）%", 0, 100, 33)
+    w_guard = v1.number_input("守り %", 0, 100, 34)
+    w_grow = v2.number_input("攻め %", 0, 100, 33)
+    w_asset = v3.number_input("育てる %", 0, 100, 33)
     w_sum = max(1, w_guard + w_grow + w_asset)
 
     v_guard = int(free_cash * (w_guard / w_sum))
     v_grow = int(free_cash * (w_grow / w_sum))
     v_asset = free_cash - v_guard - v_grow
 
-    st.dataframe(
-        pd.DataFrame(
-            [
-                {"器": "器A：守り（手元現金・好機待機）", "比率": f"{w_guard/w_sum*100:.1f}%", "目安額": f"¥{v_guard:,}"},
-                {"器": "器B：攻め（事業・自己投資）", "比率": f"{w_grow/w_sum*100:.1f}%", "目安額": f"¥{v_grow:,}"},
-                {"器": "器C：育てる（長期資産・積立）", "比率": f"{w_asset/w_sum*100:.1f}%", "目安額": f"¥{v_asset:,}"},
-            ]
-        ),
-        use_container_width=True,
-        hide_index=True,
+    st.markdown(
+        f"""
+        <div class="vessel-card">
+          <div>
+            <div class="vessel-name">器 A｜守り（手元現金・好機待機）</div>
+            <div class="vessel-sub">配分比率 {w_guard/w_sum*100:.1f}%</div>
+          </div>
+          <div class="vessel-amt">¥{v_guard:,}</div>
+        </div>
+        <div class="vessel-card">
+          <div>
+            <div class="vessel-name">器 B｜攻め（事業・自己投資）</div>
+            <div class="vessel-sub">配分比率 {w_grow/w_sum*100:.1f}%</div>
+          </div>
+          <div class="vessel-amt">¥{v_grow:,}</div>
+        </div>
+        <div class="vessel-card">
+          <div>
+            <div class="vessel-name">器 C｜育てる（長期資産・積立）</div>
+            <div class="vessel-sub">配分比率 {w_asset/w_sum*100:.1f}%</div>
+          </div>
+          <div class="vessel-amt">¥{v_asset:,}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
 # ==========================================
 # タブ4：明細・出力・UN履歴
 # ==========================================
 with tab_data:
+    st.markdown('<div class="section-title">入出金の記録一覧</div>', unsafe_allow_html=True)
     if df_all.empty:
         st.info("まだ明細がありません。")
     else:
@@ -664,15 +911,14 @@ with tab_data:
 
         excel_bytes = build_cf_excel(df_all.drop(columns=["ID", "年月"]), pd.DataFrame(m_rows))
         st.download_button(
-            label="統合キャッシュフロー Excel ダウンロード (.xlsx)",
+            label="統合キャッシュフロー Excel をダウンロード (.xlsx)",
             data=excel_bytes,
             file_name=f"un_cashflow_{datetime.now().strftime('%Y%m%d')}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             use_container_width=True,
         )
 
-    st.divider()
-    st.markdown("#### デジタル紙幣「UN」獲得履歴")
+    st.markdown('<div class="section-title">UN紙幣の獲得履歴</div>', unsafe_allow_html=True)
     if wallet_logs:
         log_df = pd.DataFrame(
             [{"日時": str(r["created_at"])[:16].replace("T", " "), "内容": r["reason"], "獲得UN": f"+{int(r['delta_un']):,} UN"} for r in wallet_logs]
@@ -685,26 +931,42 @@ with tab_data:
 # タブ5：UN 運営モニター（管理者専用・匿名統計）
 # ==========================================
 with tab_admin:
-    st.markdown("#### UN 運営・匿名データモニター")
+    st.markdown('<div class="section-title">UN 運営・匿名データモニター</div>', unsafe_allow_html=True)
     admin_pw = get_secret("ADMIN_PASSWORD", "un2026")
     entered_pw = st.text_input("管理者パスワード", type="password")
     if entered_pw == admin_pw:
         all_users = sb_request("GET", "un_users", {"select": "un_balance,current_stage"})
         all_txs = sb_request("GET", "un_transactions", {"select": "tx_date,flow_type,category,cf_attribute,amount,source"})
 
-        m1, m2, m3 = st.columns(3)
-        m1.metric("総ユーザー数", f"{len(all_users):,} 名")
-        m2.metric("総データ蓄積数", f"{len(all_txs):,} 件")
-        m3.metric("総UN紙幣発行量", f"{sum(int(u.get('un_balance', 0)) for u in all_users):,} UN")
+        total_un_issued = sum(int(u.get("un_balance", 0)) for u in all_users)
+        st.markdown(
+            f"""
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-label">総ユーザー数</div>
+                <div class="kpi-val">{len(all_users):,} 名</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">総データ蓄積数</div>
+                <div class="kpi-val">{len(all_txs):,} 件</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">総UN発行量</div>
+                <div class="kpi-val accent">{total_un_issued:,} UN</div>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
         if all_txs:
             adf = pd.DataFrame(all_txs)
             adf["amount"] = pd.to_numeric(adf["amount"], errors="coerce").fillna(0).astype(int)
             out_adf = adf[adf["flow_type"] == "出金"]
             if not out_adf.empty:
-                st.markdown("##### 匿名トレンド：カテゴリ別 支出総額")
+                st.markdown('<div class="section-title">匿名トレンド：カテゴリ別 支出総額</div>', unsafe_allow_html=True)
                 cat_sum = out_adf.groupby("category", as_index=False)["amount"].sum().sort_values("amount", ascending=False)
-                st.bar_chart(cat_sum.set_index("category")["amount"])
+                st.bar_chart(cat_sum.set_index("category")["amount"], color="#b08d57")
                 st.dataframe(cat_sum, use_container_width=True, hide_index=True)
     elif entered_pw:
         st.error("パスワードが違います。")
