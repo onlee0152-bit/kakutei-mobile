@@ -1,6 +1,9 @@
 import hashlib
 import io
 import json
+import urllib.error
+import urllib.parse
+import urllib.request
 import zipfile
 from datetime import datetime
 
@@ -95,6 +98,9 @@ ACCOUNT_CATEGORIES = [
     "支払手数料", "外注工賃", "修繕費", "租税公課", "雑費",
 ]
 
+UN_INVEST_CATEGORIES = {"広告宣伝費", "外注工賃", "新聞図書費"}
+UN_WATCH_CATEGORIES = {"接待交際費", "会議費", "雑費"}
+
 
 def get_secret(key: str, fallback: str = "") -> str:
     try:
@@ -108,6 +114,199 @@ def get_secret(key: str, fallback: str = "") -> str:
 
 def normalize_email(email: str) -> str:
     return str(email or "").strip().lower()
+
+
+# ==========================================
+# UN クラウド自動連携（Supabase Auth & REST）
+# ==========================================
+def un_auth_login(email: str, password: str) -> str:
+    base_url = get_secret("SUPABASE_URL").rstrip("/")
+    api_key = get_secret("SUPABASE_KEY")
+    if not base_url or not api_key:
+        raise RuntimeError("Secrets に SUPABASE_URL / SUPABASE_KEY が設定されていません。")
+
+    url = f"{base_url}/auth/v1/token?grant_type=password"
+    payload = json.dumps({"email": normalize_email(email), "password": password}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"apikey": api_key, "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+            return res.get("access_token", "")
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")
+        try:
+            err_json = json.loads(err_body)
+            msg = err_json.get("msg") or err_json.get("error_description") or err_json.get("message") or err_body
+        except Exception:
+            msg = err_body
+        raise RuntimeError(msg)
+
+
+def un_rest_request(method: str, path: str, params: dict = None, payload=None, prefer: str = ""):
+    base_url = get_secret("SUPABASE_URL").rstrip("/")
+    api_key = get_secret("SUPABASE_KEY")
+    if not base_url or not api_key:
+        raise RuntimeError("Secrets に SUPABASE_URL / SUPABASE_KEY が設定されていません。")
+
+    url = f"{base_url}/rest/v1/{path.lstrip('/')}"
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+
+    token = st.session_state.get("un_access_token") or api_key
+    headers = {
+        "apikey": api_key,
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    if prefer:
+        headers["Prefer"] = prefer
+
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        body = resp.read().decode("utf-8")
+        return json.loads(body) if body else []
+
+
+def sync_records_to_un(items: list[dict]) -> int:
+    email = normalize_email(st.session_state.get("un_sync_email", ""))
+    token = st.session_state.get("un_access_token", "")
+    if not email or not token or not items:
+        return 0
+
+    rows = []
+    for it in items:
+        d_str = str(it.get("日付") or datetime.now().strftime("%Y-%m-%d")).strip()[:10]
+        partner = str(it.get("取引先・店名") or "").strip()
+        cat = str(it.get("勘定科目") or "雑費").strip()
+        try:
+            amt = int(float(it.get("税込金額") or 0))
+        except Exception:
+            amt = 0
+        memo = str(it.get("摘要・品目") or "").strip()
+        if amt <= 0:
+            continue
+
+        raw_key = f"{d_str}|出金|{partner.lower()}|{amt}"
+        row_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+        if cat in UN_INVEST_CATEGORIES:
+            cf_attr = "未来への投資"
+        elif cat in UN_WATCH_CATEGORIES:
+            cf_attr = "見直し余地"
+        else:
+            cf_attr = "日々のベース"
+
+        rows.append(
+            {
+                "user_email": email,
+                "row_hash": row_hash,
+                "tx_date": d_str,
+                "flow_type": "出金",
+                "partner": partner,
+                "category": cat,
+                "cf_attribute": cf_attr,
+                "amount": amt,
+                "memo": memo,
+                "source": "kakutei_pro",
+            }
+        )
+
+    if not rows:
+        return 0
+
+    res = un_rest_request(
+        "POST",
+        "un_transactions",
+        {"on_conflict": "user_email,row_hash"},
+        payload=rows,
+        prefer="resolution=ignore-duplicates,return=representation",
+    )
+    added = len(res) if isinstance(res, list) else 0
+    if added > 0:
+        bonus_un = added * 20
+        un_rest_request(
+            "POST",
+            "un_wallet_logs",
+            payload={
+                "user_email": email,
+                "delta_un": bonus_un,
+                "reason": f"確定申告Pro自動連携（{added}件）",
+            },
+        )
+        users = un_rest_request("GET", "un_users", {"user_email": f"eq.{email}", "select": "un_balance"})
+        if users:
+            new_bal = int(users[0].get("un_balance", 0)) + bonus_un
+            un_rest_request(
+                "PATCH",
+                "un_users",
+                {"user_email": f"eq.{email}"},
+                payload={"un_balance": new_bal, "updated_at": datetime.utcnow().isoformat() + "Z"},
+            )
+        else:
+            un_rest_request(
+                "POST",
+                "un_users",
+                payload={
+                    "user_email": email,
+                    "opening_balance": 500000,
+                    "tax_reserve_rate": 20,
+                    "un_balance": bonus_un,
+                    "current_stage": "Stage 1：整頓のはじまり",
+                },
+            )
+    return added
+
+
+def render_un_sync_panel():
+    if st.session_state.get("un_sync_email") and st.session_state.get("un_access_token"):
+        c1, c2 = st.columns([4, 1])
+        c1.caption(f"UN クラウド自動連携中：{st.session_state['un_sync_email']}")
+        if c2.button("連携解除", key="un_sync_logout_btn", use_container_width=True):
+            st.session_state["un_sync_email"] = ""
+            st.session_state["un_access_token"] = ""
+            st.session_state["last_status"] = ("warning", "UNクラウド自動連携を解除しました。")
+            st.rerun()
+    else:
+        with st.expander("UN（キャッシュフロー）と自動連携する", expanded=False):
+            st.caption("UNと同じメールアドレス・パスワードでログインすると、読み取ったレシートが自動でUNへ保存されます。")
+            with st.form("un_sync_login_form"):
+                u_mail = st.text_input("UN メールアドレス", placeholder="example@gmail.com")
+                u_pw = st.text_input("UN パスワード", type="password")
+                if st.form_submit_button("UNと連携する", use_container_width=True):
+                    if not u_mail or not u_pw:
+                        st.warning("メールアドレスとパスワードを入力してください。")
+                    else:
+                        try:
+                            token = un_auth_login(u_mail, u_pw)
+                            if token:
+                                st.session_state["un_sync_email"] = normalize_email(u_mail)
+                                st.session_state["un_access_token"] = token
+                                synced_existing = 0
+                                if st.session_state["records"]:
+                                    try:
+                                        synced_existing = sync_records_to_un(st.session_state["records"])
+                                    except Exception:
+                                        pass
+                                if synced_existing > 0:
+                                    st.session_state["last_status"] = (
+                                        "success",
+                                        f"UNと連携し、登録済みの {synced_existing} 件を自動保存しました（+{synced_existing * 20} UN）。",
+                                    )
+                                else:
+                                    st.session_state["last_status"] = (
+                                        "success",
+                                        "UNクラウド自動連携をオンにしました。",
+                                    )
+                                st.rerun()
+                            else:
+                                st.error("ログインできませんでした。入力内容をご確認ください。")
+                        except Exception as exc:
+                            st.error(f"連携ログインエラー：{exc}")
 
 
 def get_monitor_emails() -> set[str]:
@@ -149,6 +348,8 @@ def init_session():
         "is_pro": False,
         "pro_email": "",
         "pro_plan_label": "",
+        "un_sync_email": "",
+        "un_access_token": "",
         "records": [],
         "saved_images": {},
         "keep_images": False,
@@ -570,14 +771,26 @@ def register_file(uploaded_file):
         st.session_state["saved_images"][img_filename] = payload_bytes
 
     st.session_state["export_dirty"] = True
+
+    un_note = ""
+    if st.session_state.get("un_sync_email") and st.session_state.get("un_access_token"):
+        try:
+            synced = sync_records_to_un([row])
+            if synced > 0:
+                un_note = " ／ UNクラウドへ自動保存（+20 UN）"
+        except Exception as sync_exc:
+            un_note = f"（UN同期スキップ: {sync_exc}）"
+
     st.session_state["last_status"] = (
         "success",
-        f"登録完了：{row['日付']} / {row['取引先・店名']} / {row['勘定科目']} / ¥{row['税込金額']:,}",
+        f"登録完了：{row['日付']} / {row['取引先・店名']} / {row['勘定科目']} / ¥{row['税込金額']:,}{un_note}",
     )
 
 
 st.markdown("### 撮るだけ確定申告 Pro")
 st.caption("レシート入力・仕分けの下書きを最速で終わらせる相棒")
+
+render_un_sync_panel()
 
 if st.session_state["is_pro"]:
     email_disp = st.session_state.get("pro_email", "")
