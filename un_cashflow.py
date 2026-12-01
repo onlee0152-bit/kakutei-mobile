@@ -769,51 +769,7 @@ with tab_dash:
 # タブ2：記録・取込
 # ==========================================
 with tab_import:
-    st.markdown('<div class="section-title">1. 確定申告 Pro のExcelを一括合体</div>', unsafe_allow_html=True)
-    excel_files = st.file_uploader("Excelファイル (.xlsx) を選択", type=["xlsx"], accept_multiple_files=True)
-    if excel_files and st.button("クラウドへ一括保存する", use_container_width=True):
-        rows_to_save = []
-        for f in excel_files:
-            try:
-                xls = pd.ExcelFile(f)
-                sheet = "経費明細一覧" if "経費明細一覧" in xls.sheet_names else xls.sheet_names[0]
-                df = pd.read_excel(xls, sheet_name=sheet)
-                for _, row in df.iterrows():
-                    date_val = str(row.get("日付", datetime.now().strftime("%Y-%m-%d"))).strip()[:10]
-                    partner = str(row.get("取引先・店名", row.get("取引先・内容", ""))).strip()
-                    cat = str(row.get("勘定科目", "雑費")).strip()
-                    amt = int(pd.to_numeric(row.get("税込金額", row.get("金額", 0)), errors="coerce") or 0)
-                    memo = str(row.get("摘要・品目", row.get("メモ", ""))).strip()
-                    flow_type = str(row.get("区分", "出金")).strip()
-                    if flow_type not in ("入金", "出金"):
-                        flow_type = "出金"
-                    if amt > 0:
-                        rows_to_save.append(
-                            {
-                                "user_email": current_email,
-                                "row_hash": make_row_hash(date_val, flow_type, partner, amt),
-                                "tx_date": date_val,
-                                "flow_type": flow_type,
-                                "partner": partner,
-                                "category": cat,
-                                "cf_attribute": map_cf_attribute(cat, flow_type),
-                                "amount": amt,
-                                "memo": memo,
-                                "source": "excel_import",
-                            }
-                        )
-            except Exception as exc:
-                st.error(f"{f.name} の読込エラー: {exc}")
-
-        added = save_transactions_to_db(current_email, rows_to_save)
-        if added > 0:
-            award_un_db(current_email, 200, f"Excel保存（{added}件）")
-            st.success(f"{added} 件を保存しました（+200 UN）")
-            st.rerun()
-        else:
-            st.info("新規データはありませんでした（重複は自動でスキップされます）。")
-
-    st.markdown('<div class="section-title">2. スマート決済（PayPay・クレカ等）のスクショ読取</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">1. スマート決済（PayPay・クレカ等）のスクショ読取</div>', unsafe_allow_html=True)
     shot_file = st.file_uploader("利用履歴スクショを選択", type=["jpg", "jpeg", "png", "webp"])
     if shot_file is not None and st.button("スクショから抽出して保存", use_container_width=True):
         with st.spinner("履歴を読み取っています..."):
@@ -852,7 +808,7 @@ with tab_import:
             except Exception as exc:
                 st.error(f"解析エラー: {exc}")
 
-    st.markdown('<div class="section-title">3. 入金（売上・報酬）の記録</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">2. 入金（売上・報酬）の記録</div>', unsafe_allow_html=True)
     with st.form("income_form", clear_on_submit=True):
         c_d, c_a = st.columns(2)
         in_date = c_d.date_input("入金日", value=datetime.now().date())
@@ -888,7 +844,7 @@ with tab_import:
                 else:
                     st.warning("同じ内容の入金がすでに登録されています。")
 
-    st.markdown('<div class="section-title">4. スタート時の手元資金</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">3. スタート時の手元資金</div>', unsafe_allow_html=True)
     new_bal = st.number_input("口座＋現金の合計（円）", min_value=0, step=50000, value=st.session_state["opening_balance"])
     if st.button("手元資金を保存", use_container_width=True):
         update_user_profile(
@@ -900,6 +856,52 @@ with tab_import:
         )
         st.success("スタート時の手元資金を保存しました。")
         st.rerun()
+
+    st.markdown("")
+    with st.expander("過去のExcelデータを一括取り込み（移行・バックアップ用）"):
+        st.caption("確定申告 Pro で作成した過去のExcelファイルがある場合は、ここからまとめて合体できます（重複は自動除外）。")
+        excel_files = st.file_uploader("Excelファイル (.xlsx) を選択", type=["xlsx"], accept_multiple_files=True)
+        if excel_files and st.button("クラウドへ一括保存する", use_container_width=True):
+            rows_to_save = []
+            for f in excel_files:
+                try:
+                    xls = pd.ExcelFile(f)
+                    sheet = "経費明細一覧" if "経費明細一覧" in xls.sheet_names else xls.sheet_names[0]
+                    df = pd.read_excel(xls, sheet_name=sheet)
+                    for _, row in df.iterrows():
+                        date_val = str(row.get("日付", datetime.now().strftime("%Y-%m-%d"))).strip()[:10]
+                        partner = str(row.get("取引先・店名", row.get("取引先・内容", ""))).strip()
+                        cat = str(row.get("勘定科目", "雑費")).strip()
+                        amt = int(pd.to_numeric(row.get("税込金額", row.get("金額", 0)), errors="coerce") or 0)
+                        memo = str(row.get("摘要・品目", row.get("メモ", ""))).strip()
+                        flow_type = str(row.get("区分", "出金")).strip()
+                        if flow_type not in ("入金", "出金"):
+                            flow_type = "出金"
+                        if amt > 0:
+                            rows_to_save.append(
+                                {
+                                    "user_email": current_email,
+                                    "row_hash": make_row_hash(date_val, flow_type, partner, amt),
+                                    "tx_date": date_val,
+                                    "flow_type": flow_type,
+                                    "partner": partner,
+                                    "category": cat,
+                                    "cf_attribute": map_cf_attribute(cat, flow_type),
+                                    "amount": amt,
+                                    "memo": memo,
+                                    "source": "excel_import",
+                                }
+                            )
+                except Exception as exc:
+                    st.error(f"{f.name} の読込エラー: {exc}")
+
+            added = save_transactions_to_db(current_email, rows_to_save)
+            if added > 0:
+                award_un_db(current_email, 200, f"Excel保存（{added}件）")
+                st.success(f"{added} 件を保存しました（+200 UN）")
+                st.rerun()
+            else:
+                st.info("新規データはありませんでした（重複は自動でスキップされます）。")
 
 # ==========================================
 # タブ3：3つの器
