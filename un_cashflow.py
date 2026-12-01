@@ -280,6 +280,8 @@ st.markdown(
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
 
+ADMIN_EMAILS = {"onlee0152@gmail.com"}
+
 INVEST_CATEGORIES = {"広告宣伝費", "外注工賃", "新聞図書費"}
 WATCH_CATEGORIES = {"接待交際費", "会議費", "雑費"}
 
@@ -565,6 +567,8 @@ if "access_token" not in st.session_state:
     st.session_state["access_token"] = ""
 
 if not st.session_state["user_email"] or not st.session_state["access_token"]:
+    if st.query_params.get("verified") == "1":
+        st.success("メールアドレスの確認が完了しました。下のフォームからログインしてください。")
     tab_login, tab_signup = st.tabs(["ログイン", "はじめての方（新規登録）"])
 
     with tab_login:
@@ -616,6 +620,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
     st.stop()
 
 current_email = st.session_state["user_email"]
+is_admin = current_email in ADMIN_EMAILS
 
 try:
     user_row, tx_rows, wallet_logs = load_user_data(current_email)
@@ -702,9 +707,14 @@ if col_u2.button("ログアウト", use_container_width=True):
     st.session_state["access_token"] = ""
     st.rerun()
 
-tab_dash, tab_import, tab_vessels, tab_data, tab_admin = st.tabs(
-    ["流れ", "記録・取込", "3つの器", f"明細 ({len(tx_rows)})", "UNモニター"]
-)
+if is_admin:
+    tab_dash, tab_import, tab_vessels, tab_data, tab_admin = st.tabs(
+        ["流れ", "記録・取込", "3つの器", f"明細 ({len(tx_rows)})", "UNモニター"]
+    )
+else:
+    tab_dash, tab_import, tab_vessels, tab_data = st.tabs(
+        ["流れ", "記録・取込", "3つの器", f"明細 ({len(tx_rows)})"]
+    )
 
 # ==========================================
 # タブ1：流れ（ダッシュボード）
@@ -739,7 +749,7 @@ with tab_dash:
     )
 
     if df_all.empty:
-        st.info("「記録・取込」タブからExcelや決済スクショを登録すると、ここに美しい推移が描かれます。")
+        st.info("「記録・取込」タブから決済スクショや入金を登録すると、ここに美しい推移が描かれます。")
     else:
         monthly_in = df_all[df_all["区分"] == "入金"].groupby("年月")["金額"].sum()
         monthly_out = df_all[df_all["区分"] == "出金"].groupby("年月")["金額"].sum()
@@ -1003,43 +1013,44 @@ with tab_data:
 # ==========================================
 # タブ5：UN 運営モニター（管理者専用・匿名統計）
 # ==========================================
-with tab_admin:
-    st.markdown('<div class="section-title">UN 運営・匿名データモニター</div>', unsafe_allow_html=True)
-    admin_pw = get_secret("ADMIN_PASSWORD", "un2026")
-    entered_pw = st.text_input("管理者パスワード", type="password")
-    if entered_pw == admin_pw:
-        all_users = sb_request("GET", "un_users", {"select": "un_balance,current_stage"})
-        all_txs = sb_request("GET", "un_transactions", {"select": "tx_date,flow_type,category,cf_attribute,amount,source"})
+if is_admin:
+    with tab_admin:
+        st.markdown('<div class="section-title">UN 運営・匿名データモニター</div>', unsafe_allow_html=True)
+        admin_pw = get_secret("ADMIN_PASSWORD", "un2026")
+        entered_pw = st.text_input("管理者パスワード", type="password")
+        if entered_pw == admin_pw:
+            all_users = sb_request("GET", "un_users", {"select": "un_balance,current_stage"})
+            all_txs = sb_request("GET", "un_transactions", {"select": "tx_date,flow_type,category,cf_attribute,amount,source"})
 
-        total_un_issued = sum(int(u.get("un_balance", 0)) for u in all_users)
-        st.markdown(
-            f"""
-            <div class="kpi-grid">
-              <div class="kpi-card">
-                <div class="kpi-label">総ユーザー数</div>
-                <div class="kpi-val">{len(all_users):,} 名</div>
-              </div>
-              <div class="kpi-card">
-                <div class="kpi-label">総データ蓄積数</div>
-                <div class="kpi-val">{len(all_txs):,} 件</div>
-              </div>
-              <div class="kpi-card">
-                <div class="kpi-label">総UN発行量</div>
-                <div class="kpi-val accent">{total_un_issued:,} UN</div>
-              </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+            total_un_issued = sum(int(u.get("un_balance", 0)) for u in all_users)
+            st.markdown(
+                f"""
+                <div class="kpi-grid">
+                  <div class="kpi-card">
+                    <div class="kpi-label">総ユーザー数</div>
+                    <div class="kpi-val">{len(all_users):,} 名</div>
+                  </div>
+                  <div class="kpi-card">
+                    <div class="kpi-label">総データ蓄積数</div>
+                    <div class="kpi-val">{len(all_txs):,} 件</div>
+                  </div>
+                  <div class="kpi-card">
+                    <div class="kpi-label">総UN発行量</div>
+                    <div class="kpi-val accent">{total_un_issued:,} UN</div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
-        if all_txs:
-            adf = pd.DataFrame(all_txs)
-            adf["amount"] = pd.to_numeric(adf["amount"], errors="coerce").fillna(0).astype(int)
-            out_adf = adf[adf["flow_type"] == "出金"]
-            if not out_adf.empty:
-                st.markdown('<div class="section-title">匿名トレンド：カテゴリ別 支出総額</div>', unsafe_allow_html=True)
-                cat_sum = out_adf.groupby("category", as_index=False)["amount"].sum().sort_values("amount", ascending=False)
-                st.bar_chart(cat_sum.set_index("category")["amount"], color="#b08d57")
-                st.dataframe(cat_sum, use_container_width=True, hide_index=True)
-    elif entered_pw:
-        st.error("パスワードが違います。")
+            if all_txs:
+                adf = pd.DataFrame(all_txs)
+                adf["amount"] = pd.to_numeric(adf["amount"], errors="coerce").fillna(0).astype(int)
+                out_adf = adf[adf["flow_type"] == "出金"]
+                if not out_adf.empty:
+                    st.markdown('<div class="section-title">匿名トレンド：カテゴリ別 支出総額</div>', unsafe_allow_html=True)
+                    cat_sum = out_adf.groupby("category", as_index=False)["amount"].sum().sort_values("amount", ascending=False)
+                    st.bar_chart(cat_sum.set_index("category")["amount"], color="#b08d57")
+                    st.dataframe(cat_sum, use_container_width=True, hide_index=True)
+        elif entered_pw:
+            st.error("パスワードが違います。")
