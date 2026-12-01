@@ -4,3 +4,4 @@ pillow
 pillow-heif
 openpyxl
 google-genai
+stripe
