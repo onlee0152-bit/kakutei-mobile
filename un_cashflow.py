@@ -59,7 +59,6 @@ st.markdown(
         max-width: 720px !important;
     }
 
-    /* ヘッダーカード */
     .lounge-hero {
         background: linear-gradient(135deg, #2e2824 0%, #433a33 100%);
         color: #faf7f2;
@@ -91,7 +90,6 @@ st.markdown(
         letter-spacing: 0.02em;
     }
 
-    /* ステータスバー */
     .lounge-status {
         display: flex;
         justify-content: space-between;
@@ -127,7 +125,6 @@ st.markdown(
         letter-spacing: 0.04em;
     }
 
-    /* 資産サマリーカード */
     .balance-card {
         background: var(--bg-card);
         border: 1px solid var(--border);
@@ -154,7 +151,6 @@ st.markdown(
         color: var(--text-muted);
     }
 
-    /* KPIグリッド */
     .kpi-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
@@ -182,7 +178,6 @@ st.markdown(
         color: #8c6b3b;
     }
 
-    /* セクション見出し */
     .section-title {
         font-size: 0.98rem;
         font-weight: 700;
@@ -193,7 +188,6 @@ st.markdown(
         letter-spacing: 0.03em;
     }
 
-    /* 3つの器カード */
     .vessel-card {
         background: var(--bg-card);
         border: 1px solid var(--border);
@@ -222,7 +216,6 @@ st.markdown(
         text-align: right;
     }
 
-    /* タブのカスタマイズ */
     .stTabs [data-baseweb="tab-list"] {
         gap: 6px;
         background: var(--bg-soft);
@@ -248,7 +241,6 @@ st.markdown(
         display: none !important;
     }
 
-    /* ボタン */
     .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {
         background-color: var(--espresso) !important;
         color: #faf7f2 !important;
@@ -264,7 +256,6 @@ st.markdown(
         color: #ffffff !important;
     }
 
-    /* 入力フォーム */
     [data-testid="stForm"] {
         background: var(--bg-card) !important;
         border: 1px solid var(--border) !important;
@@ -272,7 +263,6 @@ st.markdown(
         padding: 18px !important;
     }
 
-    /* アラート・インフォ */
     [data-testid="stAlert"] {
         border-radius: 14px !important;
         border: 1px solid var(--border) !important;
@@ -308,6 +298,44 @@ def get_secret(key: str, default: str = "") -> str:
 
 
 # ==========================================
+# Supabase Auth（メール＋パスワード正規認証）
+# ==========================================
+def sb_auth_request(endpoint: str, payload: dict) -> dict:
+    base_url = get_secret("SUPABASE_URL").rstrip("/")
+    api_key = get_secret("SUPABASE_KEY")
+    if not base_url or not api_key:
+        raise RuntimeError("SUPABASE_URL または SUPABASE_KEY が Secrets に設定されていません。")
+
+    url = f"{base_url}/auth/v1/{endpoint.lstrip('/')}"
+    headers = {
+        "apikey": api_key,
+        "Content-Type": "application/json",
+    }
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8")
+            return json.loads(body) if body else {}
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")
+        try:
+            err_json = json.loads(err_body)
+            msg = err_json.get("msg") or err_json.get("error_description") or err_json.get("message") or err_body
+        except Exception:
+            msg = err_body
+        raise RuntimeError(msg)
+
+
+def sb_signup(email: str, password: str) -> dict:
+    return sb_auth_request("signup", {"email": email.strip().lower(), "password": password})
+
+
+def sb_signin(email: str, password: str) -> dict:
+    return sb_auth_request("token?grant_type=password", {"email": email.strip().lower(), "password": password})
+
+
+# ==========================================
 # Supabase REST API ヘルパー
 # ==========================================
 def sb_request(method: str, path: str, params: dict = None, payload=None, prefer: str = ""):
@@ -320,9 +348,10 @@ def sb_request(method: str, path: str, params: dict = None, payload=None, prefer
     if params:
         url += "?" + urllib.parse.urlencode(params)
 
+    access_token = st.session_state.get("access_token") or api_key
     headers = {
         "apikey": api_key,
-        "Authorization": f"Bearer {api_key}",
+        "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json",
     }
     if prefer:
@@ -517,7 +546,7 @@ def build_cf_excel(df_all: pd.DataFrame, monthly_df: pd.DataFrame) -> bytes:
 
 
 # ==========================================
-# ヘッダー＆ログイン
+# ヘッダー＆正規ログイン画面
 # ==========================================
 st.markdown(
     """
@@ -532,18 +561,58 @@ st.markdown(
 
 if "user_email" not in st.session_state:
     st.session_state["user_email"] = ""
+if "access_token" not in st.session_state:
+    st.session_state["access_token"] = ""
 
-if not st.session_state["user_email"]:
-    st.markdown('<div class="section-title">ラウンジへ入る</div>', unsafe_allow_html=True)
-    st.caption("メールアドレスを入力すると、保存された過去データとUN残高を自動で読み込みます。")
-    with st.form("login_form"):
-        email_input = st.text_input("メールアドレス", placeholder="example@gmail.com")
-        if st.form_submit_button("自分のダッシュボードを開く", use_container_width=True):
-            if "@" in email_input and "." in email_input:
-                st.session_state["user_email"] = email_input.strip().lower()
-                st.rerun()
-            else:
-                st.warning("正しいメールアドレスを入力してください。")
+if not st.session_state["user_email"] or not st.session_state["access_token"]:
+    tab_login, tab_signup = st.tabs(["ログイン", "はじめての方（新規登録）"])
+
+    with tab_login:
+        with st.form("login_form"):
+            email_in = st.text_input("メールアドレス", placeholder="example@gmail.com")
+            pw_in = st.text_input("パスワード", type="password", placeholder="6文字以上")
+            if st.form_submit_button("ラウンジへ入る", use_container_width=True):
+                if not email_in or not pw_in:
+                    st.warning("メールアドレスとパスワードを入力してください。")
+                else:
+                    try:
+                        res = sb_signin(email_in, pw_in)
+                        token = res.get("access_token", "")
+                        if token:
+                            st.session_state["user_email"] = email_in.strip().lower()
+                            st.session_state["access_token"] = token
+                            st.rerun()
+                        else:
+                            st.error("ログインに失敗しました。入力内容をご確認ください。")
+                    except Exception as exc:
+                        st.error(f"ログインエラー：{exc}")
+
+    with tab_signup:
+        st.caption("メールアドレスとパスワード（6文字以上）を登録すると、専用のデータ領域が作成されます。")
+        with st.form("signup_form"):
+            new_email = st.text_input("メールアドレス", placeholder="example@gmail.com", key="su_email")
+            new_pw = st.text_input("パスワード（6文字以上）", type="password", key="su_pw")
+            new_pw2 = st.text_input("パスワード（確認用）", type="password", key="su_pw2")
+            if st.form_submit_button("アカウントを作成する", use_container_width=True):
+                if "@" not in new_email or "." not in new_email:
+                    st.warning("正しいメールアドレスを入力してください。")
+                elif len(new_pw) < 6:
+                    st.warning("パスワードは6文字以上で設定してください。")
+                elif new_pw != new_pw2:
+                    st.warning("確認用パスワードが一致していません。")
+                else:
+                    try:
+                        res = sb_signup(new_email, new_pw)
+                        token = res.get("access_token", "")
+                        if token:
+                            st.session_state["user_email"] = new_email.strip().lower()
+                            st.session_state["access_token"] = token
+                            st.success("アカウントを作成しました！")
+                            st.rerun()
+                        else:
+                            st.success("仮登録が完了しました。確認メールのリンクを開いたあと、ログインしてください。")
+                    except Exception as exc:
+                        st.error(f"登録エラー：{exc}")
     st.stop()
 
 current_email = st.session_state["user_email"]
@@ -552,8 +621,9 @@ try:
     user_row, tx_rows, wallet_logs = load_user_data(current_email)
 except Exception as exc:
     st.error(f"データベース接続エラー: {exc}")
-    if st.button("別のメールアドレスでやり直す"):
+    if st.button("ログアウトしてやり直す"):
         st.session_state["user_email"] = ""
+        st.session_state["access_token"] = ""
         st.rerun()
     st.stop()
 
@@ -627,8 +697,9 @@ st.markdown(
 
 col_u1, col_u2 = st.columns([4, 1])
 col_u1.caption(f"{current_email} ・ クラウド自動保存中")
-if col_u2.button("切替", use_container_width=True):
+if col_u2.button("ログアウト", use_container_width=True):
     st.session_state["user_email"] = ""
+    st.session_state["access_token"] = ""
     st.rerun()
 
 tab_dash, tab_import, tab_vessels, tab_data, tab_admin = st.tabs(
