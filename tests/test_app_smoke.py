@@ -29,6 +29,7 @@ except Exception:  # streamlit 未導入の環境では skip
     AppTest = None
 
 MEMBER_EMAIL = "member@example.com"
+MONITOR_EMAIL = "monitor@example.com"
 FREE_EMAIL = "free@example.com"
 
 USER_ROW = {
@@ -36,6 +37,7 @@ USER_ROW = {
     "tax_reserve_rate": 20,
     "un_balance": 0,
     "current_stage": "Stage 1：整頓のはじまり",
+    "monthly_fixed_income": 250000,
 }
 
 TX_ROWS = [
@@ -89,11 +91,12 @@ class _FakeSupabaseHandler(BaseHTTPRequestHandler):
     def _read_body(self):
         length = int(self.headers.get("Content-Length") or 0)
         if length:
-            self.rfile.read(length)
+            return self.rfile.read(length)
+        return b""
 
     def do_GET(self):
         if "un_users" in self.path:
-            self._send_json([USER_ROW])
+            self._send_json([_STATE.get("user_row", dict(USER_ROW))])
         elif "un_transactions" in self.path:
             self._send_json(TX_ROWS)
         else:
@@ -104,7 +107,14 @@ class _FakeSupabaseHandler(BaseHTTPRequestHandler):
         self._send_json([])
 
     def do_PATCH(self):
-        self._read_body()
+        body = self._read_body()
+        if "un_users" in self.path:
+            try:
+                payload = json.loads(body or b"{}")
+            except ValueError:
+                payload = {}
+            if isinstance(payload, dict):
+                _STATE.setdefault("user_row", dict(USER_ROW)).update(payload)
         self._send_json([])
 
 
@@ -126,6 +136,8 @@ def _main_order(at):
 @unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
 class _AppSmokeBase(unittest.TestCase):
     def run_app(self, filename: str, session_state: dict):
+        # 各アプリ実行のたびに DB のユーザー行を初期値に戻す（テスト間の独立性）
+        _STATE["user_row"] = dict(USER_ROW)
         at = AppTest.from_file(str(REPO / filename), default_timeout=90)
         for key, value in session_state.items():
             at.session_state[key] = value
@@ -162,6 +174,7 @@ def setUpModule():
         old_cwd=os.getcwd(),
         server=server,
         thread=thread,
+        user_row=dict(USER_ROW),
     )
     os.chdir(tmpdir)
 
@@ -192,6 +205,18 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("納税リザーブ目安", text)
         self.assertIn("安心の余白（Runway）", text)
 
+        # UN Score と 2つのRunway（今のまま / 会社を辞めたら）
+        self.assertIn("UN SCORE", text)
+        self.assertIn("2つのRunway", text)
+        self.assertIn("今のペースなら", text)
+        self.assertIn("会社を辞めたら（固定収入ゼロ）", text)
+        self.assertIn("黒字ペース", text)
+
+        # 毎月の固定収入が読み込まれ、入力欄が「記録・取込」にある
+        self.assertIn("毎月の固定収入 ¥250,000", text)
+        number_labels = [field.label for field in at.number_input]
+        self.assertIn("毎月の固定収入（手取り・税引後・円）", number_labels)
+
         # 詳細テーブルは折りたたみの中
         expander_labels = [expander.label for expander in at.expander]
         self.assertIn("月別の詳細データを見る", expander_labels)
@@ -208,14 +233,28 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         )
         self.assertGreater(contract_index, tab_index)
 
-        # 全幅の濃い解約ボタンは無く、控えめなリンクだけ
+        # モニター特別枠（Stripe 契約なし）には請求管理リンクを出さない
         self.assertNotIn("契約管理・停止画面を開く", text)
         self.assertNotIn("契約管理・停止画面を開く", [b.label for b in at.link_button])
-        self.assertIn("Stripe ご契約管理ページを開く", text)
+        self.assertNotIn("Stripe ご契約管理ページを開く", text)
+        self.assertIn("モニター特別枠としてご利用中です（Stripe決済不要）", text)
 
         # メールアドレスは生のまま描画しない（mailto 自動リンク防止）
         self.assertNotIn(MEMBER_EMAIL, text)
         self.assertNotIn("mailto", text)
+
+    def test_fixed_income_saves_without_error(self):
+        at = self._run(MEMBER_EMAIL)
+        field = next(
+            n for n in at.number_input if n.label == "毎月の固定収入（手取り・税引後・円）"
+        )
+        field.set_value(320000)
+        button = next(b for b in at.button if b.label == "固定収入を保存")
+        button.click().run()
+
+        self.assertEqual([], list(at.exception))
+        self.assertIn("毎月の固定収入を保存しました。", _ui_text(at))
+        self.assertEqual(at.session_state["monthly_fixed_income"], 320000)
 
     def test_free_preview_copy_and_muted_cards(self):
         at = self._run(FREE_EMAIL)
@@ -228,6 +267,9 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("無料プレビュー", text)
         # 無料ユーザーには契約管理欄を出さない
         self.assertNotIn("ご契約・お支払い情報の確認", [e.label for e in at.expander])
+        # プレビューでもスコアと2つのRunwayの存在は見える（中身は沈める）
+        self.assertIn("UN SCORE", text)
+        self.assertIn("2つのRunway", text)
         # メールは生のまま描画しない
         self.assertNotIn(FREE_EMAIL, text)
         self.assertNotIn("mailto", text)
@@ -242,6 +284,7 @@ class KakuteiProSmokeTest(_AppSmokeBase):
                 "un_access_token": "test-access-token",
                 "is_pro": True,
                 "pro_plan_label": "UN メンバーシップ有効中（月額プラン）",
+                "pro_membership_kind": "stripe",
             },
         )
         self.assertEqual([], list(at.exception))
@@ -253,6 +296,26 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertIn("Stripe ご契約管理ページを開く", text)
 
         self.assertNotIn(MEMBER_EMAIL, text)
+        self.assertNotIn("mailto", text)
+
+    def test_monitor_member_does_not_see_stripe_portal(self):
+        at = self.run_app(
+            "kakutei_pro.py",
+            {
+                "un_sync_email": MONITOR_EMAIL,
+                "un_access_token": "test-access-token",
+                "is_pro": True,
+                "pro_plan_label": "UN メンバーシップ有効中（特別枠）",
+                "pro_membership_kind": "monitor",
+            },
+        )
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+
+        self.assertIn("UN Member", text)
+        self.assertNotIn("Stripe ご契約管理ページを開く", text)
+        self.assertIn("モニター特別枠としてご利用中です（Stripe決済不要）", text)
+        self.assertNotIn(MONITOR_EMAIL, text)
         self.assertNotIn("mailto", text)
 
 

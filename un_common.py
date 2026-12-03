@@ -386,6 +386,199 @@ def lookup_membership(
 
 
 # ==========================================
+# 会員の種類（Stripe 顧客 / モニター特別枠 / 無料）
+# ==========================================
+# モニター（MONITOR_EMAILS）は Stripe 決済なしで会員機能を使う特別枠。
+# 「会員かどうか」だけでなく「Stripe の契約者かどうか」を分けて持たないと、
+# 決済していないモニターにまで請求管理（Customer Portal）のリンクを出してしまう。
+MEMBERSHIP_STRIPE = "stripe"      # 実際に Stripe で契約している顧客
+MEMBERSHIP_MONITOR = "monitor"    # モニター特別枠（Stripe 契約なし）
+MEMBERSHIP_PASSCODE = "passcode"  # パスコードで解放した枠（Stripe 契約なし）
+MEMBERSHIP_FREE = "free"          # 無料プレビュー
+
+MONITOR_PORTAL_NOTE = "モニター特別枠としてご利用中です（Stripe決済不要）"
+PASSCODE_PORTAL_NOTE = "パスコード枠としてご利用中です（Stripe決済不要）"
+
+
+def classify_membership(email, monitor_emails=(), stripe_member: bool = False) -> str:
+    """会員の種類を返す（stripe / monitor / free）。
+
+    Stripe で有効な契約が確認できた人を最優先で MEMBERSHIP_STRIPE とする。
+    モニター枠の人でも実際に Stripe で契約していれば、解約やカード変更の
+    導線を消さないよう Stripe 顧客として扱う。
+    """
+    if stripe_member:
+        return MEMBERSHIP_STRIPE
+    em = clean_text(email).lower()
+    if em and em in {clean_text(m).lower() for m in (monitor_emails or ())}:
+        return MEMBERSHIP_MONITOR
+    return MEMBERSHIP_FREE
+
+
+def should_show_stripe_portal(kind: str) -> bool:
+    """Stripe のご契約管理ページを出してよいか（実際の Stripe 顧客だけ True）。"""
+    return clean_text(kind).lower() == MEMBERSHIP_STRIPE
+
+
+def membership_portal_note(kind: str) -> str:
+    """Stripe 顧客以外に出す、静かな案内文。"""
+    normalized = clean_text(kind).lower()
+    if normalized == MEMBERSHIP_MONITOR:
+        return MONITOR_PORTAL_NOTE
+    if normalized == MEMBERSHIP_PASSCODE:
+        return PASSCODE_PORTAL_NOTE
+    return ""
+
+
+# ==========================================
+# UN Score（支出効率と資産ステージ）
+# ==========================================
+# 「いくら稼いだか」ではなく「収入に対してどれだけ残せているか（黒字率）」と
+# 「支出の質（未来への投資 / 見直し余地）」で 0–100 にまとめる。
+# 数字を責めるためではなく、次に1つだけ整える場所を示すためのスコア。
+WEALTH_STAGES = (
+    (75, "Stage 4：資産が働く"),
+    (50, "Stage 3：循環（好機待機）"),
+    (25, "Stage 2：流れの安定"),
+    (0, "Stage 1：整頓のはじまり"),
+)
+
+
+def _ratio(value: float, full: float) -> float:
+    """value/full を 0.0–1.0 に丸める（full<=0 なら 0）。"""
+    if full <= 0:
+        return 0.0
+    return max(0.0, min(1.0, float(value) / float(full)))
+
+
+def calculate_un_score(income=0, expense=0, invest=0, watch=0) -> dict:
+    """支出効率と支出の質から UN Score（0–100）と資産ステージを出す。
+
+    income / expense / invest / watch は同じ期間の合計（円）。
+    - 黒字率（(income - expense) / income）で最大 60 点
+    - 未来への投資の比率で最大 25 点
+    - 見直し余地の比率で最大 25 点を減点
+    収入・支出のどちらかが 0 のときは判断材料が足りないので 0 点にする。
+    """
+    income = max(0, parse_yen(income))
+    expense = max(0, parse_yen(expense))
+    invest = max(0, parse_yen(invest))
+    watch = max(0, parse_yen(watch))
+
+    surplus = income - expense
+    surplus_rate = (surplus / income * 100.0) if income > 0 else 0.0
+    invest_ratio = (invest / expense * 100.0) if expense > 0 else 0.0
+    watch_ratio = (watch / expense * 100.0) if expense > 0 else 0.0
+
+    if income <= 0 or expense <= 0:
+        score = 0
+        if income <= 0 and expense <= 0:
+            feedback = "入出金の記録がまだありません。まずは1ヶ月分を見える化するところから。"
+        elif income <= 0:
+            feedback = "毎月の固定収入を設定すると、支出効率を測れるようになります。"
+        else:
+            feedback = "支出の記録がまだありません。1ヶ月分そろうとスコアが出ます。"
+    else:
+        surplus_points = 60.0 * _ratio(surplus_rate, 30.0)
+        invest_points = 25.0 * _ratio(invest_ratio, 15.0)
+        watch_penalty = 25.0 * _ratio(watch_ratio, 20.0)
+        score = int(round(max(0.0, min(100.0, surplus_points + invest_points - watch_penalty))))
+
+        if watch_ratio >= 20:
+            feedback = (
+                f"見直し余地の支出が {watch_ratio:.0f}%。ここを1つ整えるだけでスコアが上がります。"
+            )
+        elif surplus_rate < 0:
+            feedback = (
+                f"支出が収入を {abs(surplus_rate):.0f}% 上回っています。固定費を1つ見直すと流れが軽くなります。"
+            )
+        elif invest_ratio < 5:
+            feedback = "未来への投資がまだ少なめ。小さな学びや仕組みへの投資が次の循環をつくります。"
+        elif surplus_rate >= 30:
+            feedback = (
+                f"黒字率 {surplus_rate:.0f}%・見直し支出 {watch_ratio:.0f}%。余白がしっかり育っています。"
+            )
+        else:
+            feedback = (
+                f"黒字率 {surplus_rate:.0f}%。固定収入と支出のバランスは落ち着いています。"
+            )
+
+    stage = next(name for threshold, name in WEALTH_STAGES if score >= threshold)
+    return {
+        "score": score,
+        "stage": stage,
+        "feedback": feedback,
+        "surplus": surplus,
+        "surplus_rate": round(surplus_rate, 1),
+        "invest_ratio": round(invest_ratio, 1),
+        "watch_ratio": round(watch_ratio, 1),
+    }
+
+
+# ==========================================
+# 2つの Runway（今のまま / 会社を辞めたら）
+# ==========================================
+
+def _runway_months(net_cash: int, monthly_burn: float) -> float | None:
+    """余白が何ヶ月もつか。burn<=0 なら None（尽きない）。"""
+    if monthly_burn <= 0:
+        return None
+    return max(0.0, float(net_cash) / float(monthly_burn))
+
+
+def calculate_dual_runway(
+    current_cash=0,
+    tax_reserve=0,
+    avg_monthly_out=0,
+    monthly_fixed_income=0,
+    avg_variable_income=0,
+) -> dict:
+    """「今のまま」と「会社を辞めたら」の2つの余白を同じ土台で計算する。
+
+    - 今のまま: 固定収入＋平均の変動収入 と 平均支出 の差。黒字なら月次の余りを返す。
+    - 会社を辞めたら: 固定収入ゼロ。納税リザーブを除いた手元資金 ÷ 平均支出。
+    金額はすべて円。月数は小数第1位までの文字列にしておく。
+    """
+    cash = parse_yen(current_cash)
+    tax_reserve = max(0, parse_yen(tax_reserve))
+    monthly_out = max(0, parse_yen(avg_monthly_out))
+    fixed = max(0, parse_yen(monthly_fixed_income))
+    variable = max(0, parse_yen(avg_variable_income))
+
+    monthly_income = fixed + variable
+    monthly_surplus = monthly_income - monthly_out
+    net_cash = max(0, cash - tax_reserve)
+
+    if monthly_out <= 0:
+        now_label, now_months = "—", None
+        quit_label, quit_months = "—", None
+    else:
+        if monthly_surplus > 0:
+            now_label, now_months = f"黒字ペース（毎月 +¥{monthly_surplus:,}）", None
+        elif monthly_surplus == 0:
+            now_label, now_months = "収支均衡（余白キープ）", None
+        else:
+            now_months = _runway_months(net_cash, -monthly_surplus)
+            now_label = f"あと {now_months:.1f} ヶ月" if now_months is not None else "—"
+        quit_months = _runway_months(net_cash, monthly_out)
+        quit_label = f"あと {quit_months:.1f} ヶ月" if quit_months is not None else "—"
+
+    return {
+        "net_cash": net_cash,
+        "monthly_fixed_income": fixed,
+        "avg_variable_income": variable,
+        "monthly_income": monthly_income,
+        "monthly_out": monthly_out,
+        "monthly_surplus": monthly_surplus,
+        "tax_reserve": tax_reserve,
+        "now_months": now_months,
+        "now_label": now_label,
+        "quit_months": quit_months,
+        "quit_label": quit_label,
+    }
+
+
+# ==========================================
 # Pro 明細編集 → un_transactions 差分（PATCH 用）
 # ==========================================
 # row_hash を構成する列。ここが変わると別取引扱いになるため row_hash も更新する。

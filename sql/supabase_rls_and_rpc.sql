@@ -37,6 +37,13 @@ create unique index if not exists un_tx_user_hash_uniq
   on public.un_transactions (user_email, row_hash);
 
 -- ------------------------------------------------------------
+-- 1-b) 毎月の固定収入（手取り・税引後）
+--      何度実行しても安全な冪等マイグレーション。
+-- ------------------------------------------------------------
+alter table public.un_users
+  add column if not exists monthly_fixed_income integer not null default 0;
+
+-- ------------------------------------------------------------
 -- 2) RLS 有効化（3 テーブル）
 -- ------------------------------------------------------------
 alter table public.un_users        enable row level security;

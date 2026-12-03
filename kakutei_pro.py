@@ -20,10 +20,15 @@ from PIL import Image, ImageOps
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from un_common import (
+    MEMBERSHIP_MONITOR,
+    MEMBERSHIP_PASSCODE,
+    MEMBERSHIP_STRIPE,
     clean_text,
+    classify_membership,
     dedupe_row_hashes,
     lookup_membership,
     make_row_hash,
+    membership_portal_note,
     normalize_date,
     parse_id_list,
     parse_yen,
@@ -278,6 +283,7 @@ def clear_un_login_state():
     st.session_state["is_pro"] = False
     st.session_state["pro_email"] = ""
     st.session_state["pro_plan_label"] = ""
+    st.session_state["pro_membership_kind"] = ""
 
 
 def _un_send(method: str, url: str, headers: dict, data):
@@ -358,37 +364,50 @@ def un_rest_get_all(path: str, params: dict = None, page_size: int = 1000, max_p
     return rows
 
 
-def verify_email_subscription(email: str) -> tuple[bool, str, str]:
-    """Pro 側の会員判定。判定規則は un_common.lookup_membership（UN と完全共通）。"""
+def verify_email_subscription(email: str) -> tuple[bool, str, str, str]:
+    """Pro 側の会員判定。戻り値は (会員か, プラン表示, メッセージ, 会員の種類)。
+
+    判定規則は un_common.lookup_membership（UN と完全共通）。Stripe の契約者が
+    MEMBERSHIP_STRIPE、Stripe 契約のないモニター枠が MEMBERSHIP_MONITOR。
+    """
     em = normalize_email(email)
     if not em or "@" not in em:
-        return False, "", "有効なメールアドレスを入力してください。"
+        return False, "", "有効なメールアドレスを入力してください。", ""
 
-    if em in get_monitor_emails():
-        return True, "UN メンバーシップ有効中（特別枠）", "特別メンバー枠で確認しました。"
-
+    stripe_member = False
+    plan_label = ""
     api_key = get_secret("STRIPE_SECRET_KEY")
-    if not api_key or stripe is None:
-        return False, "", "現在、無料お試し枠でご利用中です。"
+    if api_key and stripe is not None:
+        try:
+            stripe_member, plan_label = lookup_membership(
+                stripe,
+                api_key,
+                em,
+                price_ids=get_membership_price_ids(),
+                product_ids=get_membership_product_ids(),
+            )
+        except Exception as exc:
+            # 照合失敗でもモニター枠の判定は続ける（決済障害で締め出さない）
+            stripe_member, plan_label = False, ""
+            api_error = f"契約照合エラー: {exc}"
+        else:
+            api_error = ""
+    else:
+        api_error = ""
 
-    try:
-        is_member, plan_label = lookup_membership(
-            stripe,
-            api_key,
-            em,
-            price_ids=get_membership_price_ids(),
-            product_ids=get_membership_product_ids(),
-        )
-    except Exception as exc:
-        return False, "", f"契約照合エラー: {exc}"
-
-    if is_member:
+    kind = classify_membership(em, get_monitor_emails(), stripe_member=stripe_member)
+    if kind == MEMBERSHIP_STRIPE:
         return (
             True,
             f"UN メンバーシップ有効中（{plan_label}）",
             "契約を確認しました。",
+            kind,
         )
-    return False, "", "このアカウントは現在「無料お試し枠」です。"
+    if kind == MEMBERSHIP_MONITOR:
+        return True, "UN メンバーシップ有効中（特別枠）", "特別メンバー枠で確認しました。", kind
+    if api_error:
+        return False, "", api_error, kind
+    return False, "", "このアカウントは現在「無料お試し枠」です。", kind
 
 
 def record_to_transaction(record: dict, email: str, row_hash: str = "") -> dict:
@@ -671,6 +690,7 @@ def init_session():
         "is_pro": False,
         "pro_email": "",
         "pro_plan_label": "",
+        "pro_membership_kind": "",
         "un_sync_email": "",
         "un_access_token": "",
         "un_refresh_token": "",
@@ -1015,20 +1035,26 @@ if logged_email and st.session_state.get("un_access_token"):
             if monthly_url:
                 c_m.link_button("月額 880円", monthly_url, use_container_width=True)
             if st.button("決済完了後にステータスを更新する", use_container_width=True):
-                ok, plan_label, msg = verify_email_subscription(logged_email)
+                ok, plan_label, msg, kind = verify_email_subscription(logged_email)
                 if ok:
                     st.session_state["is_pro"] = True
                     st.session_state["pro_email"] = logged_email
                     st.session_state["pro_plan_label"] = plan_label
+                    st.session_state["pro_membership_kind"] = kind
                     st.session_state["last_status"] = ("success", msg)
                     st.rerun()
                 else:
                     st.info(msg)
         else:
-            portal_url = get_secret("STRIPE_PORTAL_URL")
-            if portal_url:
-                st.caption("お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちら")
-                st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
+            kind = st.session_state.get("pro_membership_kind", "")
+            if kind and kind != MEMBERSHIP_STRIPE:
+                # モニター特別枠など Stripe で決済していない枠には請求管理リンクを出さない
+                st.caption(membership_portal_note(kind) or "現在の枠では Stripe 決済は不要です。")
+            else:
+                portal_url = get_secret("STRIPE_PORTAL_URL")
+                if portal_url:
+                    st.caption("お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちら")
+                    st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
 
         if st.button("ログアウトする", use_container_width=True):
             clear_un_login_state()
@@ -1061,10 +1087,11 @@ else:
                                 st.session_state["un_sync_email"] = em
                                 st.session_state["un_access_token"] = token
                                 st.session_state["un_refresh_token"] = res.get("refresh_token", "")
-                                ok, plan_label, _ = verify_email_subscription(em)
+                                ok, plan_label, _, kind = verify_email_subscription(em)
                                 st.session_state["is_pro"] = ok
                                 st.session_state["pro_email"] = em if ok else ""
                                 st.session_state["pro_plan_label"] = plan_label if ok else ""
+                                st.session_state["pro_membership_kind"] = kind if ok else ""
                                 synced_existing = 0
                                 if st.session_state["records"]:
                                     try:
@@ -1100,10 +1127,11 @@ else:
                                 st.session_state["un_sync_email"] = em
                                 st.session_state["un_access_token"] = token
                                 st.session_state["un_refresh_token"] = res.get("refresh_token", "")
-                                ok, plan_label, _ = verify_email_subscription(em)
+                                ok, plan_label, _, kind = verify_email_subscription(em)
                                 st.session_state["is_pro"] = ok
                                 st.session_state["pro_email"] = em if ok else ""
                                 st.session_state["pro_plan_label"] = plan_label if ok else ""
+                                st.session_state["pro_membership_kind"] = kind if ok else ""
                                 st.session_state["last_status"] = ("success", "アカウントを作成しました。")
                                 st.rerun()
                             else:
@@ -1127,6 +1155,7 @@ else:
                 if entered_code.strip() in valid_codes:
                     st.session_state["is_pro"] = True
                     st.session_state["pro_plan_label"] = "Pro版有効中（パスコード認証）"
+                    st.session_state["pro_membership_kind"] = MEMBERSHIP_PASSCODE
                     st.session_state["last_status"] = ("success", "Pro版を有効化しました。")
                     st.rerun()
                 else:
