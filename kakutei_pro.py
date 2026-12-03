@@ -14,6 +14,8 @@ from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
 
+from un_common import dedupe_row_hashes, make_row_hash, normalize_date, parse_yen
+
 try:
     import stripe
 except ImportError:
@@ -122,8 +124,18 @@ def build_checkout_url(base_url: str, email: str = "") -> str:
     return f"{base_url}{sep}prefilled_email={urllib.parse.quote(normalize_email(email))}"
 
 
+def get_admin_emails() -> set[str]:
+    """管理者メールは Secrets の ADMIN_EMAILS のみで管理する。"""
+    emails: set[str] = set()
+    for part in get_secret("ADMIN_EMAILS").replace("\n", ",").split(","):
+        em = normalize_email(part)
+        if em:
+            emails.add(em)
+    return emails
+
+
 def get_monitor_emails() -> set[str]:
-    emails = {"onlee0152@gmail.com"}
+    emails = get_admin_emails()
     for k in ("MONITOR_EMAILS", "ALLOWLIST_EMAILS", "TEST_EMAILS"):
         v = get_secret(k)
         if v:
@@ -177,7 +189,52 @@ def un_auth_request(endpoint: str, payload: dict) -> dict:
         raise RuntimeError(msg)
 
 
-def un_rest_request(method: str, path: str, params: dict = None, payload=None, prefer: str = ""):
+def un_refresh_session() -> bool:
+    """refresh_token で access_token を更新する。成功したら True。"""
+    refresh_token = st.session_state.get("un_refresh_token", "")
+    if not refresh_token:
+        return False
+    try:
+        res = un_auth_request("token?grant_type=refresh_token", {"refresh_token": refresh_token})
+    except Exception:
+        return False
+    new_token = (res or {}).get("access_token", "")
+    if not new_token:
+        return False
+    st.session_state["un_access_token"] = new_token
+    if res.get("refresh_token"):
+        st.session_state["un_refresh_token"] = res["refresh_token"]
+    return True
+
+
+def clear_un_login_state():
+    st.session_state["un_sync_email"] = ""
+    st.session_state["un_access_token"] = ""
+    st.session_state["un_refresh_token"] = ""
+    st.session_state["is_pro"] = False
+    st.session_state["pro_email"] = ""
+    st.session_state["pro_plan_label"] = ""
+
+
+def _un_send(method: str, url: str, headers: dict, data):
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", errors="ignore")
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"UNサーバーに接続できません: {e.reason}")
+
+
+def un_rest_request(
+    method: str,
+    path: str,
+    params: dict = None,
+    payload=None,
+    prefer: str = "",
+    extra_headers: dict = None,
+):
     base_url = get_secret("SUPABASE_URL").rstrip("/")
     api_key = get_secret("SUPABASE_KEY")
     if not base_url or not api_key:
@@ -187,20 +244,54 @@ def un_rest_request(method: str, path: str, params: dict = None, payload=None, p
     if params:
         url += "?" + urllib.parse.urlencode(params)
 
-    token = st.session_state.get("un_access_token") or api_key
-    headers = {
-        "apikey": api_key,
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-    }
-    if prefer:
-        headers["Prefer"] = prefer
+    token = st.session_state.get("un_access_token", "")
+    if not token:
+        # anon キーへのフォールバックはしない
+        raise RuntimeError("UNログインが必要です。ログインし直してください。")
 
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        body = resp.read().decode("utf-8")
-        return json.loads(body) if body else []
+
+    def _headers(current_token: str) -> dict:
+        headers = {
+            "apikey": api_key,
+            "Authorization": f"Bearer {current_token}",
+            "Content-Type": "application/json",
+        }
+        if prefer:
+            headers["Prefer"] = prefer
+        if extra_headers:
+            headers.update(extra_headers)
+        return headers
+
+    status, body = _un_send(method, url, _headers(token), data)
+    if status == 401 and un_refresh_session():
+        status, body = _un_send(method, url, _headers(st.session_state["un_access_token"]), data)
+    if status >= 400:
+        if status == 401:
+            clear_un_login_state()
+            raise RuntimeError("セッションの有効期限が切れました。再度UNログインしてください。")
+        raise RuntimeError(f"UN通信エラー ({status}): {body}")
+    return json.loads(body) if body else []
+
+
+def un_rest_get_all(path: str, params: dict = None, page_size: int = 1000, max_pages: int = 100) -> list:
+    """PostgREST の 1,000 件上限を超えても欠けないよう Range ヘッダで全件取得する。"""
+    rows: list = []
+    offset = 0
+    for _ in range(max_pages):
+        chunk = un_rest_request(
+            "GET",
+            path,
+            params,
+            extra_headers={"Range-Unit": "items", "Range": f"{offset}-{offset + page_size - 1}"},
+        )
+        if not isinstance(chunk, list) or not chunk:
+            break
+        rows.extend(chunk)
+        if len(chunk) < page_size:
+            break
+        offset += page_size
+    return rows
 
 
 def verify_email_subscription(email: str) -> tuple[bool, str, str]:
@@ -249,19 +340,16 @@ def sync_records_to_un(items: list[dict]) -> int:
 
     rows = []
     for it in items:
-        d_str = str(it.get("日付") or datetime.now().strftime("%Y-%m-%d")).strip()[:10]
+        d_str = normalize_date(it.get("日付"))
         partner = str(it.get("取引先・店名") or "").strip()
         cat = str(it.get("勘定科目") or "雑費").strip()
-        try:
-            amt = int(float(it.get("税込金額") or 0))
-        except Exception:
-            amt = 0
+        amt = parse_yen(it.get("税込金額"))
         memo = str(it.get("摘要・品目") or "").strip()
         if amt <= 0:
             continue
 
-        raw_key = f"{d_str}|出金|{partner.lower()}|{amt}"
-        row_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+        # 登録時に付けたハッシュがあればそれを使う（再同期しても同じ行になる）
+        row_hash = str(it.get("_row_hash") or "") or make_row_hash(d_str, "出金", partner, amt)
         if cat in UN_INVEST_CATEGORIES:
             cf_attr = "未来への投資"
         elif cat in UN_WATCH_CATEGORIES:
@@ -287,6 +375,7 @@ def sync_records_to_un(items: list[dict]) -> int:
     if not rows:
         return 0
 
+    dedupe_row_hashes(rows)
     res = un_rest_request(
         "POST",
         "un_transactions",
@@ -297,25 +386,9 @@ def sync_records_to_un(items: list[dict]) -> int:
     added = len(res) if isinstance(res, list) else 0
     if added > 0:
         bonus_un = added * 20
-        un_rest_request(
-            "POST",
-            "un_wallet_logs",
-            payload={
-                "user_email": email,
-                "delta_un": bonus_un,
-                "reason": f"確定申告Pro自動連携（{added}件）",
-            },
-        )
-        users = un_rest_request("GET", "un_users", {"user_email": f"eq.{email}", "select": "un_balance"})
-        if users:
-            new_bal = int(users[0].get("un_balance", 0)) + bonus_un
-            un_rest_request(
-                "PATCH",
-                "un_users",
-                {"user_email": f"eq.{email}"},
-                payload={"un_balance": new_bal, "updated_at": datetime.utcnow().isoformat() + "Z"},
-            )
-        else:
+        reason = f"確定申告Pro自動連携（{added}件）"
+        users = un_rest_request("GET", "un_users", {"user_email": f"eq.{email}", "select": "user_email"})
+        if not users:
             un_rest_request(
                 "POST",
                 "un_users",
@@ -323,11 +396,90 @@ def sync_records_to_un(items: list[dict]) -> int:
                     "user_email": email,
                     "opening_balance": 500000,
                     "tax_reserve_rate": 20,
-                    "un_balance": bonus_un,
+                    "un_balance": 0,
                     "current_stage": "Stage 1：整頓のはじまり",
                 },
             )
+        try:
+            # RLS 有効下でも競合しないようサーバー側で原子的に加算
+            un_rest_request("POST", "rpc/un_award", payload={"amount": bonus_un, "reason": reason})
+        except Exception as exc:
+            message = str(exc)
+            if not any(token in message for token in ("404", "PGRST202", "un_award")):
+                raise
+            # 過渡期フォールバック: RPC 未作成の間だけ従来方式
+            un_rest_request(
+                "POST",
+                "un_wallet_logs",
+                payload={"user_email": email, "delta_un": bonus_un, "reason": reason},
+            )
+            current = un_rest_request("GET", "un_users", {"user_email": f"eq.{email}", "select": "un_balance"})
+            if current:
+                new_bal = int(current[0].get("un_balance", 0)) + bonus_un
+                un_rest_request(
+                    "PATCH",
+                    "un_users",
+                    {"user_email": f"eq.{email}"},
+                    payload={"un_balance": new_bal, "updated_at": datetime.utcnow().isoformat() + "Z"},
+                )
     return added
+
+
+def load_records_from_un(email: str) -> list[dict]:
+    """クラウド上の Pro 明細を画面用レコードに戻す（リロード・無料枠復元用）。"""
+    if not email or not st.session_state.get("un_access_token"):
+        return []
+    rows = un_rest_get_all(
+        "un_transactions",
+        {
+            "user_email": f"eq.{normalize_email(email)}",
+            "source": "eq.kakutei_pro",
+            "order": "tx_date.asc,id.asc",
+            "select": "*",
+        },
+    )
+    if not isinstance(rows, list):
+        return []
+    records = []
+    for r in rows:
+        records.append(
+            {
+                "日付": str(r.get("tx_date") or "")[:10],
+                "取引先・店名": str(r.get("partner") or ""),
+                "勘定科目": str(r.get("category") or "雑費"),
+                "税込金額": parse_yen(r.get("amount")),
+                "税率(%)": "",
+                "消費税額": "",
+                "インボイス番号": "",
+                "支払方法": "",
+                "摘要・品目": str(r.get("memo") or ""),
+                "画像ファイル名": "",
+                "_row_hash": str(r.get("row_hash") or ""),
+            }
+        )
+    return records
+
+
+def ensure_records_loaded():
+    """ログイン済みで画面が空のとき、クラウドから明細を一度だけ復元する。
+    これがないとリロードのたびに一覧と無料お試しカウントが 0 に戻る。"""
+    email = normalize_email(st.session_state.get("un_sync_email", ""))
+    if not email or not st.session_state.get("un_access_token"):
+        return
+    flag_key = f"records_loaded::{email}"
+    if st.session_state.get(flag_key):
+        return
+    st.session_state[flag_key] = True
+    if st.session_state.get("records"):
+        return
+    try:
+        loaded = load_records_from_un(email)
+    except Exception as exc:
+        st.session_state["last_status"] = ("warning", f"クラウドのデータ読込に失敗しました: {exc}")
+        return
+    if loaded:
+        st.session_state["records"] = loaded
+        st.session_state["export_dirty"] = True
 
 
 def init_session():
@@ -337,6 +489,7 @@ def init_session():
         "pro_plan_label": "",
         "un_sync_email": "",
         "un_access_token": "",
+        "un_refresh_token": "",
         "records": [],
         "saved_images": {},
         "keep_images": False,
@@ -356,6 +509,7 @@ def init_session():
 
 
 init_session()
+ensure_records_loaded()
 
 
 def apply_camera_capture_preference():
@@ -541,6 +695,26 @@ def analyze_receipt(data_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
     return json.loads(raw_text)
 
 
+def _record_key(date_str, store, amount) -> tuple:
+    return (
+        normalize_date(date_str, default=""),
+        str(store or "").strip().lower(),
+        parse_yen(amount),
+    )
+
+
+def next_record_hash(existing: list[dict], date_str: str, store, amount) -> str:
+    """同じ日付・店名・金額のレシートが既にある場合、2件目以降に別キーを振る。"""
+    key = _record_key(date_str, store, amount)
+    seq = sum(
+        1
+        for rec in existing
+        if isinstance(rec, dict)
+        and _record_key(rec.get("日付"), rec.get("取引先・店名"), rec.get("税込金額")) == key
+    )
+    return make_row_hash(key[0], "出金", key[1], key[2], seq=seq)
+
+
 def register_file(uploaded_file):
     raw_bytes = uploaded_file.getvalue()
     if not raw_bytes:
@@ -571,21 +745,24 @@ def register_file(uploaded_file):
     parsed = analyze_receipt(payload_bytes, mime_type=mime_type)
 
     seq = len(st.session_state["records"]) + 1
-    date_str = str(parsed.get("date") or datetime.now().strftime("%Y-%m-%d")).replace("-", "")
+    date_str = normalize_date(parsed.get("date")).replace("-", "")
     img_filename = f"{date_str}_{seq:03d}.{ext}" if st.session_state["keep_images"] else ""
 
     row = {
-        "日付": str(parsed.get("date") or ""),
+        "日付": normalize_date(parsed.get("date"), default=""),
         "取引先・店名": str(parsed.get("store") or ""),
         "勘定科目": str(parsed.get("category") or "雑費"),
-        "税込金額": int(parsed.get("amount") or 0),
+        "税込金額": parse_yen(parsed.get("amount")),
         "税率(%)": int(parsed.get("tax_rate") or 10),
-        "消費税額": int(parsed.get("tax_amount") or 0),
+        "消費税額": parse_yen(parsed.get("tax_amount")),
         "インボイス番号": str(parsed.get("invoice_no") or ""),
         "支払方法": str(parsed.get("payment_method") or ""),
         "摘要・品目": str(parsed.get("summary") or ""),
         "画像ファイル名": img_filename,
     }
+    row["_row_hash"] = next_record_hash(
+        st.session_state["records"], row["日付"], row["取引先・店名"], row["税込金額"]
+    )
 
     st.session_state["records"].append(row)
     st.session_state["processed_hashes"].add(digest)
@@ -654,11 +831,7 @@ if logged_email and st.session_state.get("un_access_token"):
                 st.link_button("契約管理・停止画面を開く", portal_url, use_container_width=True)
 
         if st.button("ログアウトする", use_container_width=True):
-            st.session_state["un_sync_email"] = ""
-            st.session_state["un_access_token"] = ""
-            st.session_state["is_pro"] = False
-            st.session_state["pro_email"] = ""
-            st.session_state["pro_plan_label"] = ""
+            clear_un_login_state()
             st.session_state["last_status"] = ("warning", "ログアウトしました。")
             st.rerun()
 else:
@@ -687,6 +860,7 @@ else:
                                 em = normalize_email(u_mail)
                                 st.session_state["un_sync_email"] = em
                                 st.session_state["un_access_token"] = token
+                                st.session_state["un_refresh_token"] = res.get("refresh_token", "")
                                 ok, plan_label, _ = verify_email_subscription(em)
                                 st.session_state["is_pro"] = ok
                                 st.session_state["pro_email"] = em if ok else ""
@@ -725,6 +899,7 @@ else:
                                 em = normalize_email(s_mail)
                                 st.session_state["un_sync_email"] = em
                                 st.session_state["un_access_token"] = token
+                                st.session_state["un_refresh_token"] = res.get("refresh_token", "")
                                 ok, plan_label, _ = verify_email_subscription(em)
                                 st.session_state["is_pro"] = ok
                                 st.session_state["pro_email"] = em if ok else ""
@@ -804,7 +979,7 @@ with tab_input:
             key=f"up_{st.session_state['up_key']}",
         )
         if picked_files:
-            processed_any = False
+            attempted = False
             for f in picked_files:
                 raw_check = f.getvalue()
                 if not raw_check:
@@ -814,14 +989,16 @@ with tab_input:
                     continue
                 if not st.session_state["is_pro"] and len(st.session_state["records"]) >= FREE_TRIAL_LIMIT:
                     st.session_state["last_status"] = ("warning", f"無料お試し枠（{FREE_TRIAL_LIMIT}件）に達しました。")
+                    attempted = True
                     break
+                attempted = True
                 with st.spinner(f"解析中: {f.name}"):
                     try:
                         register_file(f)
-                        processed_any = True
                     except Exception as exc:
                         st.session_state["last_status"] = ("error", f"{f.name}: {exc}")
-            if processed_any:
+            if attempted:
+                # 失敗してもアップローダを空にする（同じファイルの無限再解析を防ぐ）
                 st.session_state["up_key"] += 1
                 st.rerun()
 
@@ -844,7 +1021,12 @@ with tab_export:
         ):
             rebuild_export_files()
 
-        df_view = pd.DataFrame(st.session_state["records"])
+        visible_records = [
+            {key: value for key, value in rec.items() if not str(key).startswith("_")}
+            for rec in st.session_state["records"]
+            if isinstance(rec, dict)
+        ]
+        df_view = pd.DataFrame(visible_records)
         sum_amount = int(pd.to_numeric(df_view["税込金額"], errors="coerce").fillna(0).sum())
         col1, col2 = st.columns(2)
         col1.metric("件数", f"{len(df_view)}")
@@ -857,7 +1039,15 @@ with tab_export:
             key="detail_editor",
         )
         if not edited.equals(df_view):
-            st.session_state["records"] = edited.to_dict(orient="records")
+            previous = st.session_state["records"]
+            new_records = edited.to_dict(orient="records")
+            for index, rec in enumerate(new_records):
+                if index < len(previous) and isinstance(previous[index], dict):
+                    if previous[index].get("_row_hash"):
+                        rec["_row_hash"] = previous[index]["_row_hash"]
+                    if not rec.get("画像ファイル名") and previous[index].get("画像ファイル名"):
+                        rec["画像ファイル名"] = previous[index]["画像ファイル名"]
+            st.session_state["records"] = new_records
             rebuild_export_files()
 
         if st.session_state["keep_images"] and st.session_state["zip_bytes"]:
