@@ -18,7 +18,17 @@ from PIL import Image, ImageOps
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from un_common import dedupe_row_hashes, make_row_hash, normalize_date, parse_yen
+from un_common import (
+    clean_text,
+    dedupe_row_hashes,
+    lookup_membership,
+    make_row_hash,
+    normalize_date,
+    parse_id_list,
+    parse_yen,
+    records_signature,
+    transaction_patch_payload,
+)
 
 try:
     import stripe
@@ -162,6 +172,16 @@ def get_valid_passcodes() -> list[str]:
     return codes
 
 
+def get_membership_price_ids() -> list[str]:
+    """Secrets の STRIPE_PRICE_IDS（カンマ区切り）。未設定なら空 list（従来互換）。"""
+    return parse_id_list(get_secret("STRIPE_PRICE_IDS"))
+
+
+def get_membership_product_ids() -> list[str]:
+    """Secrets の STRIPE_PRODUCT_IDS（カンマ区切り）。未設定なら空 list（従来互換）。"""
+    return parse_id_list(get_secret("STRIPE_PRODUCT_IDS"))
+
+
 # ==========================================
 # UN 認証・クラウド同期・Stripe会員判定（統合）
 # ==========================================
@@ -299,6 +319,7 @@ def un_rest_get_all(path: str, params: dict = None, page_size: int = 1000, max_p
 
 
 def verify_email_subscription(email: str) -> tuple[bool, str, str]:
+    """Pro 側の会員判定。判定規則は un_common.lookup_membership（UN と完全共通）。"""
     em = normalize_email(email)
     if not em or "@" not in em:
         return False, "", "有効なメールアドレスを入力してください。"
@@ -311,29 +332,172 @@ def verify_email_subscription(email: str) -> tuple[bool, str, str]:
         return False, "", "現在、無料お試し枠でご利用中です。"
 
     try:
-        stripe.api_key = api_key
-        customers = stripe.Customer.list(email=em, limit=20)
-        for cust in getattr(customers, "data", []) or []:
-            cust_id = cust.get("id") if isinstance(cust, dict) else getattr(cust, "id", None)
-            if not cust_id:
-                continue
-            subs = stripe.Subscription.list(customer=cust_id, status="all", limit=20)
-            for sub in getattr(subs, "data", []) or []:
-                status = sub.get("status") if isinstance(sub, dict) else getattr(sub, "status", "")
-                if status in ("active", "trialing"):
-                    interval = ""
-                    try:
-                        items = sub["items"]["data"]
-                        if items:
-                            interval = items[0]["plan"]["interval"]
-                    except Exception:
-                        pass
-                    plan_name = "年額プラン" if interval == "year" else "月額プラン"
-                    return True, f"UN メンバーシップ有効中（{plan_name}）", f"契約を確認しました（{em}）。"
-
-        return False, "", "このアカウントは現在「無料お試し枠」です。"
+        is_member, plan_label = lookup_membership(
+            stripe,
+            api_key,
+            em,
+            price_ids=get_membership_price_ids(),
+            product_ids=get_membership_product_ids(),
+        )
     except Exception as exc:
         return False, "", f"契約照合エラー: {exc}"
+
+    if is_member:
+        return (
+            True,
+            f"UN メンバーシップ有効中（{plan_label}）",
+            f"契約を確認しました（{em}）。",
+        )
+    return False, "", "このアカウントは現在「無料お試し枠」です。"
+
+
+def record_to_transaction(record: dict, email: str, row_hash: str = "") -> dict:
+    """画面の1行（日本語カラム）を un_transactions の1行に変換する。"""
+    d_str = normalize_date(record.get("日付"))
+    partner = clean_text(record.get("取引先・店名"))
+    cat = clean_text(record.get("勘定科目")) or "雑費"
+    amt = parse_yen(record.get("税込金額"))
+    memo = clean_text(record.get("摘要・品目"))
+
+    if cat in UN_INVEST_CATEGORIES:
+        cf_attr = "未来への投資"
+    elif cat in UN_WATCH_CATEGORIES:
+        cf_attr = "見直し余地"
+    else:
+        cf_attr = "日々のベース"
+
+    return {
+        "user_email": email,
+        "row_hash": row_hash or make_row_hash(d_str, "出金", partner, amt),
+        "tx_date": d_str,
+        "flow_type": "出金",
+        "partner": partner,
+        "category": cat,
+        "cf_attribute": cf_attr,
+        "amount": amt,
+        "memo": memo,
+        "source": "kakutei_pro",
+    }
+
+
+def un_patch_transaction(email: str, row_hash: str, payload: dict) -> int:
+    """1行を row_hash で特定して PATCH する。更新件数を返す。"""
+    if not email or not row_hash or not payload:
+        return 0
+    res = un_rest_request(
+        "PATCH",
+        "un_transactions",
+        {"user_email": f"eq.{email}", "row_hash": f"eq.{row_hash}"},
+        payload=payload,
+        prefer="return=representation",
+    )
+    return len(res) if isinstance(res, list) else 0
+
+
+def is_duplicate_row_hash_error(exc) -> bool:
+    """PATCH の row_hash 変更が既存行と衝突したか。"""
+    message = str(exc).lower()
+    return "409" in message or "23505" in message or "duplicate key" in message
+
+
+def sync_edited_records(previous: list[dict], current: list[dict]) -> dict:
+    """data_editor の編集結果を un_transactions に反映する。
+
+    - 既存行の変更 → PATCH（user_email + row_hash）
+    - 日付/取引先/金額が変わったら row_hash も更新する（衝突時は旧 hash のまま再送）
+    - 新規行 → 従来の重複スキップ付き INSERT
+    - 行削除はクラウドに反映しない（誤操作で消さないため UI で告知する）
+    """
+    email = normalize_email(st.session_state.get("un_sync_email", ""))
+    if not email or not st.session_state.get("un_access_token"):
+        return {
+            "updated": 0,
+            "added": 0,
+            "deleted": 0,
+            "failed": [],
+            "skipped": True,
+            "hash_updates": {},
+        }
+
+    result = {
+        "updated": 0,
+        "added": 0,
+        "deleted": 0,
+        "failed": [],
+        "skipped": False,
+        "hash_updates": {},
+    }
+    previous = previous or []
+    current = current or []
+    prev_by_hash = {
+        clean_text(rec.get("_row_hash")): rec
+        for rec in previous
+        if isinstance(rec, dict) and clean_text(rec.get("_row_hash"))
+    }
+    current_hashes = set()
+
+    for record in current:
+        if not isinstance(record, dict):
+            continue
+        row_hash = clean_text(record.get("_row_hash"))
+
+        if not row_hash:
+            # 新規追加行（金額があれば保存）。識別キーを振って、次回の編集で PATCH できるようにする
+            if parse_yen(record.get("税込金額")) <= 0:
+                continue
+            record["_row_hash"] = make_row_hash(
+                normalize_date(record.get("日付")),
+                "出金",
+                clean_text(record.get("取引先・店名")),
+                parse_yen(record.get("税込金額")),
+            )
+            try:
+                result["added"] += sync_records_to_un([record])
+            except Exception as exc:
+                result["failed"].append(f"追加: {exc}")
+            continue
+
+        current_hashes.add(row_hash)
+        old = prev_by_hash.get(row_hash)
+        if old is None:
+            continue
+
+        old_tx = record_to_transaction(old, email, row_hash=row_hash)
+        new_tx = record_to_transaction(record, email, row_hash=row_hash)
+        new_hash = make_row_hash(
+            new_tx["tx_date"], new_tx.get("flow_type", "出金"), new_tx["partner"], new_tx["amount"]
+        )
+        payload = transaction_patch_payload(old_tx, new_tx, new_row_hash=new_hash)
+        if not payload:
+            continue
+        if parse_yen(new_tx["amount"]) <= 0:
+            result["failed"].append(
+                f"{new_tx['tx_date']} / {new_tx['partner'] or '（取引先なし）'}: 金額が 0 のためクラウドに反映していません"
+            )
+            continue
+
+        try:
+            updated = un_patch_transaction(email, row_hash, payload)
+            result["updated"] += updated
+            if updated > 0 and payload.get("row_hash"):
+                # 画面側の識別キーも新しくする（次回編集の PATCH 先が消えないように）
+                result["hash_updates"][row_hash] = payload["row_hash"]
+        except Exception as exc:
+            if "row_hash" in payload and is_duplicate_row_hash_error(exc):
+                # 同じ内容の別行が既にある → 識別キーは変えずに内容だけ更新
+                payload.pop("row_hash", None)
+                try:
+                    result["updated"] += un_patch_transaction(email, row_hash, payload)
+                    result["failed"].append(
+                        "同じ日付・取引先・金額の明細がすでにあるため、識別キーは旧のままで保存しました"
+                    )
+                except Exception as retry_exc:
+                    result["failed"].append(f"更新: {retry_exc}")
+            else:
+                result["failed"].append(f"更新: {exc}")
+
+    result["deleted"] = len(set(prev_by_hash) - current_hashes)
+    return result
 
 
 def sync_records_to_un(items: list[dict]) -> int:
@@ -344,37 +508,13 @@ def sync_records_to_un(items: list[dict]) -> int:
 
     rows = []
     for it in items:
-        d_str = normalize_date(it.get("日付"))
-        partner = str(it.get("取引先・店名") or "").strip()
-        cat = str(it.get("勘定科目") or "雑費").strip()
-        amt = parse_yen(it.get("税込金額"))
-        memo = str(it.get("摘要・品目") or "").strip()
-        if amt <= 0:
+        if not isinstance(it, dict):
             continue
-
         # 登録時に付けたハッシュがあればそれを使う（再同期しても同じ行になる）
-        row_hash = str(it.get("_row_hash") or "") or make_row_hash(d_str, "出金", partner, amt)
-        if cat in UN_INVEST_CATEGORIES:
-            cf_attr = "未来への投資"
-        elif cat in UN_WATCH_CATEGORIES:
-            cf_attr = "見直し余地"
-        else:
-            cf_attr = "日々のベース"
-
-        rows.append(
-            {
-                "user_email": email,
-                "row_hash": row_hash,
-                "tx_date": d_str,
-                "flow_type": "出金",
-                "partner": partner,
-                "category": cat,
-                "cf_attribute": cf_attr,
-                "amount": amt,
-                "memo": memo,
-                "source": "kakutei_pro",
-            }
-        )
+        tx = record_to_transaction(it, email, row_hash=clean_text(it.get("_row_hash")))
+        if parse_yen(tx.get("amount")) <= 0:
+            continue
+        rows.append(tx)
 
     if not rows:
         return 0
@@ -504,6 +644,7 @@ def init_session():
         "excel_bytes": None,
         "excel_name": "",
         "export_dirty": False,
+        "export_signature": "",
         "cam_key": 0,
         "up_key": 0,
     }
@@ -616,12 +757,14 @@ def build_excel_bytes(records: list) -> bytes:
 
 def rebuild_export_files():
     records = st.session_state["records"]
+    signature = records_signature(records)
     if not records:
         st.session_state["excel_bytes"] = None
         st.session_state["excel_name"] = ""
         st.session_state["zip_bytes"] = None
         st.session_state["zip_name"] = ""
         st.session_state["export_dirty"] = False
+        st.session_state["export_signature"] = signature
         return
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
@@ -643,6 +786,7 @@ def rebuild_export_files():
         st.session_state["zip_name"] = ""
 
     st.session_state["export_dirty"] = False
+    st.session_state["export_signature"] = signature
 
 
 def analyze_receipt(data_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
@@ -1019,10 +1163,16 @@ with tab_export:
     if not st.session_state["records"]:
         st.info("データがありません。")
     else:
-        if st.session_state["export_dirty"] or (
-            st.session_state["excel_bytes"] is None
-            and st.session_state["zip_bytes"] is None
-        ):
+        current_signature = records_signature(st.session_state["records"])
+        needs_rebuild = (
+            st.session_state["export_dirty"]
+            or st.session_state.get("export_signature") != current_signature
+            or (
+                st.session_state["excel_bytes"] is None
+                and st.session_state["zip_bytes"] is None
+            )
+        )
+        if needs_rebuild:
             rebuild_export_files()
 
         visible_records = [
@@ -1042,6 +1192,10 @@ with tab_export:
             use_container_width=True,
             key="detail_editor",
         )
+        st.caption(
+            "表を直接編集すると、内容は UN（クラウド）にも自動で反映されます。"
+            "行の削除だけはクラウドに反映されないため、出力前にご確認ください。"
+        )
         if not edited.equals(df_view):
             previous = st.session_state["records"]
             new_records = edited.to_dict(orient="records")
@@ -1051,7 +1205,49 @@ with tab_export:
                         rec["_row_hash"] = previous[index]["_row_hash"]
                     if not rec.get("画像ファイル名") and previous[index].get("画像ファイル名"):
                         rec["画像ファイル名"] = previous[index]["画像ファイル名"]
+
+            # クラウド（un_transactions）へ差分を反映
+            try:
+                sync_result = sync_edited_records(previous, new_records)
+            except Exception as exc:
+                sync_result = {
+                    "updated": 0,
+                    "added": 0,
+                    "deleted": 0,
+                    "failed": [str(exc)],
+                    "skipped": False,
+                    "hash_updates": {},
+                }
+            for old_hash, new_hash in (sync_result.get("hash_updates") or {}).items():
+                for rec in new_records:
+                    if clean_text(rec.get("_row_hash")) == old_hash:
+                        rec["_row_hash"] = new_hash
+                        break
+
             st.session_state["records"] = new_records
+            st.session_state["export_dirty"] = True
+
+            if sync_result.get("skipped"):
+                st.warning(
+                    "表の変更はこの画面には反映しましたが、UN未ログインのためクラウドには保存していません。"
+                    "ログインすると次回から同期されます。"
+                )
+            else:
+                parts = []
+                if sync_result.get("updated"):
+                    parts.append(f"{sync_result['updated']} 件を更新")
+                if sync_result.get("added"):
+                    parts.append(f"{sync_result['added']} 件を追加")
+                if parts:
+                    st.success("UN（クラウド）へ" + "・".join(parts) + "しました。")
+                if sync_result.get("deleted"):
+                    st.info(
+                        f"{sync_result['deleted']} 行が表から削除されました。"
+                        "クラウド側は安全のため残しています（必要なときは再ログインで復元されます）。"
+                    )
+                for message in sync_result.get("failed") or []:
+                    st.warning(f"クラウドに反映できませんでした: {message}")
+
             rebuild_export_files()
 
         if st.session_state["keep_images"] and st.session_state["zip_bytes"]:

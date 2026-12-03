@@ -16,7 +16,15 @@ from PIL import Image, ImageOps
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from un_common import dedupe_row_hashes, is_missing, make_row_hash, normalize_date, parse_yen
+from un_common import (
+    dedupe_row_hashes,
+    is_missing,
+    lookup_membership,
+    make_row_hash,
+    normalize_date,
+    parse_id_list,
+    parse_yen,
+)
 
 try:
     import stripe
@@ -351,6 +359,43 @@ def get_monitor_emails() -> set[str]:
     return emails
 
 
+def get_membership_price_ids() -> list[str]:
+    """Secrets の STRIPE_PRICE_IDS（カンマ区切り）。未設定なら空 list。"""
+    return parse_id_list(get_secret("STRIPE_PRICE_IDS"))
+
+
+def get_membership_product_ids() -> list[str]:
+    """Secrets の STRIPE_PRODUCT_IDS（カンマ区切り）。未設定なら空 list。"""
+    return parse_id_list(get_secret("STRIPE_PRODUCT_IDS"))
+
+
+# ==========================================
+# フラッシュメッセージ（rerun で消えない通知）
+# ==========================================
+FLASH_LEVELS = ("success", "info", "warning", "error")
+
+
+def set_flash(level: str, message: str) -> None:
+    """st.rerun() を挿む操作の前に予約する。次の描画の先頭で表示される。"""
+    if level not in FLASH_LEVELS:
+        level = "info"
+    st.session_state[f"flash_{level}"] = str(message)
+
+
+def show_flash_messages() -> None:
+    """予約されたメッセージを出して消す（1描画につき先頭で1回だけ呼ぶ）。"""
+    renderers = {
+        "success": st.success,
+        "info": st.info,
+        "warning": st.warning,
+        "error": st.error,
+    }
+    for level in FLASH_LEVELS:
+        message = st.session_state.pop(f"flash_{level}", "")
+        if message:
+            renderers[level](message)
+
+
 def build_checkout_url(base_url: str, email: str) -> str:
     if not base_url:
         return ""
@@ -360,6 +405,7 @@ def build_checkout_url(base_url: str, email: str) -> str:
 
 @st.cache_data(ttl=120, show_spinner=False)
 def check_un_membership(email: str) -> tuple[bool, str]:
+    """UN 会員判定。判定規則は un_common.lookup_membership（Pro と完全共通）。"""
     em = email.strip().lower()
     if not em:
         return False, "無料プレビュー"
@@ -371,28 +417,35 @@ def check_un_membership(email: str) -> tuple[bool, str]:
         return False, "無料プレビュー"
 
     try:
-        stripe.api_key = api_key
-        customers = stripe.Customer.list(email=em, limit=10)
-        for cust in getattr(customers, "data", []) or []:
-            cid = cust.get("id") if isinstance(cust, dict) else getattr(cust, "id", None)
-            if not cid:
-                continue
-            subs = stripe.Subscription.list(customer=cid, status="all", limit=10)
-            for sub in getattr(subs, "data", []) or []:
-                status = sub.get("status") if isinstance(sub, dict) else getattr(sub, "status", "")
-                if status in ("active", "trialing"):
-                    interval = ""
-                    try:
-                        items = sub["items"]["data"]
-                        if items:
-                            interval = items[0]["plan"]["interval"]
-                    except Exception:
-                        pass
-                    plan_name = "年額プラン" if interval == "year" else "月額プラン"
-                    return True, f"UN メンバーシップ有効中（{plan_name}）"
+        is_member, plan_label = lookup_membership(
+            stripe,
+            api_key,
+            em,
+            price_ids=get_membership_price_ids(),
+            product_ids=get_membership_product_ids(),
+        )
     except Exception:
-        pass
+        return False, "無料プレビュー"
+    if is_member:
+        return True, f"UN メンバーシップ有効中（{plan_label}）"
     return False, "無料プレビュー"
+
+
+def checkout_returned() -> bool:
+    """Stripe 決済から戻ってきた直後か（?checkout=success / ?session_id=...）。
+
+    同じ戻りで何度もキャッシュを消さないよう、一度だけ True を返す。
+    """
+    flag = str(
+        st.query_params.get("checkout", "") or st.query_params.get("session_id", "") or ""
+    ).strip()
+    if not flag:
+        return False
+    token = f"{st.session_state.get('user_email', '')}|{flag}"
+    if st.session_state.get("membership_refresh_token") == token:
+        return False
+    st.session_state["membership_refresh_token"] = token
+    return True
 
 
 def render_upgrade_gate(email: str, feature_name: str):
@@ -421,7 +474,17 @@ def render_upgrade_gate(email: str, feature_name: str):
 
     st.caption(f"※ 決済画面ではログイン中の「{email}」が自動入力されます。")
     if st.button("決済完了後にステータスを更新する", key=f"recheck_{feature_name}", use_container_width=True):
+        # 2分キャッシュを捨ててその場で再判定し、結果を次の描画で知らせる
         check_un_membership.clear()
+        ok, label = check_un_membership(email)
+        if ok:
+            set_flash("success", f"{label} を確認しました。全機能が解放されています。")
+        else:
+            set_flash(
+                "info",
+                "まだ契約を確認できませんでした。決済直後は反映に数十秒かかることがあります。"
+                "少し待ってからもう一度お試しください。",
+            )
         st.rerun()
 
 
@@ -833,6 +896,49 @@ def build_cf_excel(df_all: pd.DataFrame, monthly_df: pd.DataFrame) -> bytes:
     return out.getvalue()
 
 
+def available_years(df) -> list[str]:
+    """明細に存在する年（新しい順）。"""
+    if df is None or getattr(df, "empty", True) or "日付" not in df.columns:
+        return []
+    years = {str(value)[:4] for value in df["日付"] if str(value)[:4].isdigit()}
+    return sorted(years, reverse=True)
+
+
+def default_tax_year(years: list[str]) -> str:
+    """「今年」があれば今年、なければ明細の最新年。明細がなければ全期間。"""
+    if not years:
+        return "全期間"
+    current_year = str(datetime.now().year)
+    return current_year if current_year in years else years[0]
+
+
+def period_net_cf(df, year: str) -> int:
+    """指定年の純キャッシュフロー（入金−出金）。year="全期間" なら累計。"""
+    if df is None or getattr(df, "empty", True):
+        return 0
+    target = df
+    if year != "全期間":
+        target = df[df["日付"].astype(str).str.slice(0, 4) == str(year)]
+    inflow = int(target.loc[target["区分"] == "入金", "金額"].sum()) if not target.empty else 0
+    outflow = int(target.loc[target["区分"] == "出金", "金額"].sum()) if not target.empty else 0
+    return inflow - outflow
+
+
+def persist_tax_reserve_rate(email: str, rate: int) -> bool:
+    """スライダー変更を un_users に保存する。失敗しても画面は止めない。"""
+    try:
+        update_user_profile(
+            email,
+            int(st.session_state.get("opening_balance", 500000)),
+            int(rate),
+            int(st.session_state.get("un_balance", 0)),
+            st.session_state.get("current_stage", "Stage 1：整頓のはじまり"),
+        )
+        return True
+    except Exception:
+        return False
+
+
 # ==========================================
 # ヘッダー＆正規ログイン画面
 # ==========================================
@@ -853,6 +959,8 @@ if "access_token" not in st.session_state:
     st.session_state["access_token"] = ""
 if "refresh_token" not in st.session_state:
     st.session_state["refresh_token"] = ""
+if "shot_up_key" not in st.session_state:
+    st.session_state["shot_up_key"] = 0
 
 if not st.session_state["user_email"] or not st.session_state["access_token"]:
     if st.query_params.get("verified") == "1":
@@ -910,7 +1018,22 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
 
 current_email = st.session_state["user_email"]
 is_admin = current_email in get_admin_emails()
+
+# Stripe 決済から戻ってきたら 2分キャッシュを捨てて即時に再判定する
+from_checkout = checkout_returned()
+if from_checkout:
+    check_un_membership.clear()
 is_member, member_label = check_un_membership(current_email)
+if from_checkout:
+    if is_member:
+        set_flash("success", "メンバーシップを確認しました。すべての機能が解放されています。")
+    else:
+        set_flash(
+            "info",
+            "決済直後は反映に数十秒かかることがあります。"
+            "しばらく待って「決済完了後にステータスを更新する」を押してください。",
+        )
+show_flash_messages()
 
 try:
     user_row, tx_rows, wallet_logs = load_user_data(current_email)
@@ -1086,7 +1209,11 @@ with tab_import:
             st.warning(f"UN付与の記録に失敗しました（明細は保存済みです）: {award_error}")
 
         st.markdown('<div class="section-title">1. スマート決済（PayPay・クレカ等）のスクショ読取</div>', unsafe_allow_html=True)
-        shot_file = st.file_uploader("利用履歴スクショを選択", type=["jpg", "jpeg", "png", "webp"])
+        shot_file = st.file_uploader(
+            "利用履歴スクショを選択",
+            type=["jpg", "jpeg", "png", "webp"],
+            key=f"shot_up_{st.session_state['shot_up_key']}",
+        )
         if shot_file is not None and st.button("スクショから抽出して保存", use_container_width=True):
             with st.spinner("履歴を読み取っています..."):
                 try:
@@ -1117,7 +1244,9 @@ with tab_import:
                     added = save_transactions_to_db(current_email, rows_to_save)
                     if added > 0:
                         award_un_db(current_email, 150, f"スクショ保存（{added}件）")
-                        st.success(f"{added} 件を保存しました（+150 UN）")
+                        # アップローダのキーを回し、保存済み画像が残らないようにする
+                        st.session_state["shot_up_key"] += 1
+                        set_flash("success", f"{added} 件を保存しました（+150 UN）")
                         st.rerun()
                     else:
                         st.warning("新規で保存できる履歴が見つかりませんでした。")
@@ -1155,7 +1284,7 @@ with tab_import:
                     )
                     if added > 0:
                         award_un_db(current_email, 100, f"入金記録（¥{int(in_amt):,}）")
-                        st.success(f"入金 ¥{int(in_amt):,} を保存しました（+100 UN）")
+                        set_flash("success", f"入金 ¥{int(in_amt):,} を保存しました（+100 UN）")
                         st.rerun()
                     else:
                         st.warning("同じ内容の入金がすでに登録されています。")
@@ -1172,7 +1301,7 @@ with tab_import:
                 st.session_state["un_balance"],
                 stage_label,
             )
-            st.success("スタート時の手元資金を保存しました。")
+            set_flash("success", "スタート時の手元資金を保存しました。")
             st.rerun()
 
         st.markdown("")
@@ -1227,7 +1356,7 @@ with tab_import:
                 added = save_transactions_to_db(current_email, rows_to_save)
                 if added > 0:
                     award_un_db(current_email, 200, f"Excel保存（{added}件）")
-                    st.success(f"{added} 件を保存しました（+200 UN）")
+                    set_flash("success", f"{added} 件を保存しました（+200 UN）")
                     st.rerun()
                 elif rows_to_save:
                     st.info("新規データはありませんでした（重複は自動でスキップされます）。")
@@ -1242,8 +1371,43 @@ with tab_vessels:
         render_upgrade_gate(current_email, "3つの器（納税リザーブ・資産配分シミュレーション）")
     else:
         st.markdown('<div class="section-title">混ぜないための配分（3つの器）</div>', unsafe_allow_html=True)
-        base_profit = max(0, net_cf)
-        tax_rate = st.slider("納税リザーブ率（%）", 0, 40, st.session_state["tax_reserve_rate"])
+
+        # 納税リザーブは「全期間累計」ではなく、選んだ年の純CFから計算する
+        years = available_years(df_all)
+        year_options = ["全期間"] + years
+        default_year = default_tax_year(years)
+        default_index = year_options.index(default_year) if default_year in year_options else 0
+        selected_year = st.selectbox(
+            "対象期間（納税リザーブの計算元）",
+            year_options,
+            index=default_index,
+            key="tax_reserve_year",
+            help="その年の純キャッシュフロー（入金−出金）の黒字分から納税リザーブを計算します。",
+        )
+        period_cf = period_net_cf(df_all, selected_year)
+        period_label = "全期間累計" if selected_year == "全期間" else f"{selected_year} 年"
+        st.caption(f"{period_label}の純キャッシュフロー：¥{period_cf:+,}（この黒字分から計算）")
+
+        base_profit = max(0, period_cf)
+        saved_tax_rate = int(st.session_state["tax_reserve_rate"])
+        tax_rate = st.slider(
+            "納税リザーブ率（%）",
+            0,
+            40,
+            saved_tax_rate,
+            key="tax_reserve_slider",
+            help="変更すると自動で保存され、次回ログイン時も同じ率で開きます。",
+        )
+        if tax_rate != saved_tax_rate:
+            # 画面を戻さないよう即時反映し、DB へも保存する（失敗時はその場で知らせる）
+            st.session_state["tax_reserve_rate"] = tax_rate
+            if persist_tax_reserve_rate(current_email, tax_rate):
+                st.caption(f"納税リザーブ率 {tax_rate}% で保存しました。")
+            else:
+                st.warning(
+                    "納税リザーブ率をクラウドに保存できませんでした。"
+                    "この画面では反映されていますが、次回ログイン時に元に戻る可能性があります。"
+                )
         tax_reserve = int(base_profit * (tax_rate / 100.0))
         free_cash = max(0, base_profit - tax_reserve)
 
@@ -1252,7 +1416,7 @@ with tab_vessels:
             <div class="balance-card">
               <div class="balance-label">最優先：納税リザーブ（手をつけないお金）</div>
               <div class="balance-value">¥{tax_reserve:,}</div>
-              <div class="balance-note">残りの自由配分キャッシュ：¥{free_cash:,}</div>
+              <div class="balance-note">{period_label}の黒字 ¥{base_profit:,} のうち {tax_rate}% ／ 残りの自由配分キャッシュ：¥{free_cash:,}</div>
             </div>
             """,
             unsafe_allow_html=True,

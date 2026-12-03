@@ -10,7 +10,19 @@ from datetime import date, datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from un_common import dedupe_row_hashes, is_missing, make_row_hash, normalize_date, parse_yen  # noqa: E402
+from un_common import (  # noqa: E402
+    clean_text,
+    dedupe_row_hashes,
+    is_missing,
+    lookup_membership,
+    make_row_hash,
+    normalize_date,
+    parse_id_list,
+    parse_yen,
+    records_signature,
+    choose_membership,
+    transaction_patch_payload,
+)
 
 
 class ParseYenTest(unittest.TestCase):
@@ -135,6 +147,214 @@ class IsMissingTest(unittest.TestCase):
         self.assertFalse(is_missing(0))
         self.assertFalse(is_missing("0"))
         self.assertFalse(is_missing("店名"))
+
+
+class CleanTextTest(unittest.TestCase):
+    def test_missing_becomes_empty_string(self):
+        self.assertEqual(clean_text(None), "")
+        self.assertEqual(clean_text(float("nan")), "")
+        self.assertEqual(clean_text("  "), "")
+        self.assertEqual(clean_text("  セブン  "), "セブン")
+        self.assertEqual(clean_text(0), "0")
+
+
+class ParseIdListTest(unittest.TestCase):
+    def test_comma_and_newline(self):
+        self.assertEqual(parse_id_list("price_a, price_b\nprice_c"), ["price_a", "price_b", "price_c"])
+        self.assertEqual(parse_id_list("price_a,price_a"), ["price_a"])
+
+    def test_empty(self):
+        self.assertEqual(parse_id_list(""), [])
+        self.assertEqual(parse_id_list(None), [])
+        self.assertEqual(parse_id_list([None, "  ", "p"]), ["p"])
+
+
+class RecordsSignatureTest(unittest.TestCase):
+    def test_same_content_same_signature(self):
+        a = [{"日付": "2026-12-01", "税込金額": 500}]
+        b = [{"税込金額": 500, "日付": "2026-12-01"}]
+        self.assertEqual(records_signature(a), records_signature(b))
+
+    def test_change_detected(self):
+        a = [{"日付": "2026-12-01", "税込金額": 500}]
+        b = [{"日付": "2026-12-01", "税込金額": 501}]
+        self.assertNotEqual(records_signature(a), records_signature(b))
+
+    def test_internal_keys_ignored(self):
+        a = [{"日付": "2026-12-01", "_row_hash": "aaa"}]
+        b = [{"日付": "2026-12-01", "_row_hash": "bbb"}]
+        self.assertEqual(records_signature(a), records_signature(b))
+
+    def test_empty(self):
+        self.assertEqual(records_signature([]), records_signature(None))
+
+
+def _sub(status="active", price_id="price_x", product_id="prod_1", interval="month"):
+    return {
+        "id": "sub_1",
+        "status": status,
+        "items": {
+            "data": [
+                {
+                    "price": {
+                        "id": price_id,
+                        "product": product_id,
+                        "recurring": {"interval": interval},
+                    }
+                }
+            ]
+        },
+    }
+
+
+class ChooseMembershipTest(unittest.TestCase):
+    def test_active_and_trialing_are_members(self):
+        self.assertEqual(choose_membership([_sub("active")]), (True, "月額プラン"))
+        self.assertEqual(choose_membership([_sub("trialing", interval="year")]), (True, "年額プラン"))
+
+    def test_past_due_keeps_membership(self):
+        # カード再試行中でも即ロックアウトしない
+        self.assertEqual(choose_membership([_sub("past_due")]), (True, "月額プラン"))
+
+    def test_inactive_statuses_are_not_members(self):
+        for status in ("canceled", "unpaid", "incomplete", "incomplete_expired", "paused"):
+            self.assertEqual(choose_membership([_sub(status)]), (False, ""), status)
+
+    def test_without_filters_any_active_subscription_counts(self):
+        # STRIPE_PRICE_IDS / STRIPE_PRODUCT_IDS 未設定＝従来互換
+        self.assertTrue(choose_membership([_sub("active", price_id="price_unknown")])[0])
+
+    def test_price_filter(self):
+        sub = _sub("active", price_id="price_other")
+        self.assertFalse(choose_membership([sub], price_ids=["price_x"])[0])
+        self.assertTrue(choose_membership([sub], price_ids=["price_x", "price_other"])[0])
+
+    def test_product_filter(self):
+        sub = _sub("active", product_id="prod_un")
+        self.assertTrue(choose_membership([sub], product_ids=["prod_un"])[0])
+        self.assertFalse(choose_membership([sub], product_ids=["prod_other"])[0])
+
+    def test_price_or_product_match(self):
+        sub = _sub("active", price_id="price_un", product_id="prod_un")
+        self.assertTrue(choose_membership([sub], price_ids=["price_un"], product_ids=["prod_zzz"])[0])
+
+    def test_active_preferred_over_past_due(self):
+        subs = [_sub("past_due", interval="month"), _sub("active", interval="year")]
+        self.assertEqual(choose_membership(subs), (True, "年額プラン"))
+
+    def test_legacy_plan_shape(self):
+        legacy = {
+            "status": "active",
+            "items": {"data": [{"plan": {"id": "plan_y", "product": "prod_y", "interval": "year"}}]},
+        }
+        self.assertEqual(choose_membership([legacy], product_ids=["prod_y"]), (True, "年額プラン"))
+
+
+class _Obj(dict):
+    def __getattr__(self, item):
+        try:
+            return self[item]
+        except KeyError:
+            raise AttributeError(item)
+
+
+class _FakeStripe:
+    def __init__(self, customers, subs_by_customer):
+        self.api_key = ""
+        self.customer_calls = []
+        self.Customer = type(
+            "Customer",
+            (),
+            {"list": staticmethod(lambda email, limit=20: _Obj({"data": customers}))},
+        )
+        self.Subscription = type(
+            "Subscription",
+            (),
+            {
+                "list": staticmethod(
+                    lambda customer, status="all", limit=20: _Obj(
+                        {"data": subs_by_customer.get(customer, [])}
+                    )
+                )
+            },
+        )
+
+
+class LookupMembershipTest(unittest.TestCase):
+    def test_found_on_second_customer(self):
+        fake = _FakeStripe(
+            [_Obj({"id": "cus_1"}), _Obj({"id": "cus_2"})],
+            {"cus_1": [], "cus_2": [_sub("active", interval="year")]},
+        )
+        self.assertEqual(lookup_membership(fake, "sk_test", "a@example.com"), (True, "年額プラン"))
+        self.assertEqual(fake.api_key, "sk_test")
+
+    def test_no_customer(self):
+        fake = _FakeStripe([], {})
+        self.assertEqual(lookup_membership(fake, "sk_test", "a@example.com"), (False, ""))
+
+    def test_missing_config(self):
+        fake = _FakeStripe([_Obj({"id": "cus_1"})], {"cus_1": [_sub("active")]})
+        self.assertEqual(lookup_membership(None, "sk_test", "a@example.com"), (False, ""))
+        self.assertEqual(lookup_membership(fake, "", "a@example.com"), (False, ""))
+        self.assertEqual(lookup_membership(fake, "sk_test", ""), (False, ""))
+
+
+class TransactionPatchPayloadTest(unittest.TestCase):
+    def base(self, **overrides):
+        tx = {
+            "tx_date": "2026-12-01",
+            "partner": "セブンイレブン",
+            "category": "消耗品費",
+            "cf_attribute": "日々のベース",
+            "amount": 500,
+            "memo": "",
+        }
+        tx.update(overrides)
+        return tx
+
+    def test_no_change(self):
+        self.assertEqual(transaction_patch_payload(self.base(), self.base()), {})
+
+    def test_normalized_equivalents_are_not_changes(self):
+        old = self.base(tx_date="2026-12-01T00:00:00Z", amount="1,000")
+        new = self.base(tx_date="2026-12-01", amount=1000)
+        self.assertEqual(transaction_patch_payload(old, new), {})
+
+    def test_category_change_only(self):
+        payload = transaction_patch_payload(self.base(), self.base(category="旅費交通費"))
+        self.assertEqual(payload, {"category": "旅費交通費"})
+
+    def test_cf_attribute_follows_category_edit(self):
+        payload = transaction_patch_payload(
+            self.base(), self.base(category="広告宣伝費", cf_attribute="未来への投資")
+        )
+        self.assertEqual(
+            payload, {"category": "広告宣伝費", "cf_attribute": "未来への投資"}
+        )
+
+    def test_amount_change_updates_identity_hash(self):
+        payload = transaction_patch_payload(
+            self.base(), self.base(amount=800), new_row_hash="newhash"
+        )
+        self.assertEqual(payload["amount"], 800)
+        self.assertEqual(payload["row_hash"], "newhash")
+
+    def test_partner_change_updates_identity_hash(self):
+        payload = transaction_patch_payload(
+            self.base(), self.base(partner="ローソン"), new_row_hash="newhash"
+        )
+        self.assertEqual(payload["partner"], "ローソン")
+        self.assertEqual(payload["row_hash"], "newhash")
+
+    def test_memo_change_does_not_touch_hash(self):
+        payload = transaction_patch_payload(
+            self.base(), self.base(memo="打ち合わせ"), new_row_hash="newhash"
+        )
+        self.assertEqual(payload, {"memo": "打ち合わせ"})
+
+    def test_missing_new_field_is_ignored(self):
+        self.assertEqual(transaction_patch_payload(self.base(), {}), {})
 
 
 if __name__ == "__main__":
