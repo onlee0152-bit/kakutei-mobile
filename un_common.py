@@ -9,6 +9,7 @@ row_hash / 金額 / 日付の正規化と、Stripe 会員判定の「判定規�
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import math
 import re
@@ -49,6 +50,18 @@ def clean_text(value) -> str:
     if is_missing(value):
         return ""
     return str(value).strip()
+
+
+def safe_email_html(email) -> str:
+    """メールアドレスを画面表示用の HTML 断片にする（mailto 自動リンク防止）。
+
+    `@` を実体参照＋ゼロ幅スペースに置き換えるため、Streamlit の Markdown や
+    iOS / ブラウザのデータ検出がメールアドレスとして認識せず、青い mailto リンクに
+    ならない。呼び出し側は `unsafe_allow_html=True` の st.markdown 内で
+    `<span class="un-email">...</span>` に包んで使う。
+    """
+    text = html.escape(clean_text(email), quote=True)
+    return text.replace("@", "&#64;&#8203;")
 
 
 def parse_yen(value) -> int:

@@ -1,4 +1,5 @@
 import hashlib
+import html
 import io
 import json
 import os
@@ -27,6 +28,7 @@ from un_common import (
     parse_id_list,
     parse_yen,
     records_signature,
+    safe_email_html,
     transaction_patch_payload,
 )
 
@@ -94,6 +96,44 @@ st.markdown(
         display: inline-block;
         font-size: 0.95rem !important;
         line-height: 1.4 !important;
+    }
+
+    /* --- 会員バッジ（上品なゴールド） --- */
+    .un-member-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 3px 11px;
+        border-radius: 999px;
+        border: 1px solid rgba(176, 141, 87, 0.55);
+        background: rgba(176, 141, 87, 0.08);
+        color: #8c6b3b;
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 0.8rem;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+    }
+    .member-row {
+        margin: 4px 0 2px;
+    }
+    .account-line {
+        font-size: 0.86rem;
+        color: #6b6259;
+        line-height: 1.7;
+        padding: 2px 0 4px;
+    }
+    .un-email {
+        color: inherit;
+        text-decoration: none;
+        pointer-events: none;
+        cursor: text;
+        -webkit-user-select: text;
+        user-select: text;
+    }
+    [data-testid="stCaptionContainer"] a {
+        color: #7d7369 !important;
+        text-decoration: underline dotted !important;
+        font-size: 0.9rem !important;
     }
     </style>
     """,
@@ -325,7 +365,7 @@ def verify_email_subscription(email: str) -> tuple[bool, str, str]:
         return False, "", "有効なメールアドレスを入力してください。"
 
     if em in get_monitor_emails():
-        return True, "UN メンバーシップ有効中（特別枠）", f"特別メンバー枠で確認しました（{em}）。"
+        return True, "UN メンバーシップ有効中（特別枠）", "特別メンバー枠で確認しました。"
 
     api_key = get_secret("STRIPE_SECRET_KEY")
     if not api_key or stripe is None:
@@ -346,7 +386,7 @@ def verify_email_subscription(email: str) -> tuple[bool, str, str]:
         return (
             True,
             f"UN メンバーシップ有効中（{plan_label}）",
-            f"契約を確認しました（{em}）。",
+            "契約を確認しました。",
         )
     return False, "", "このアカウントは現在「無料お試し枠」です。"
 
@@ -938,18 +978,30 @@ def register_file(uploaded_file):
 # ヘッダー＆統合アカウント（UN連携 ＋ メンバーシップ）
 # ==========================================
 st.markdown("### 撮るだけ確定申告 Pro")
-st.caption("レシート入力・仕分けの下書きを最速で終わらせる相棒")
+st.caption("レシートを撮るだけ。確定申告の『あとでやる』をゼロに")
 
 logged_email = st.session_state.get("un_sync_email", "")
 
 if logged_email and st.session_state.get("un_access_token"):
     if st.session_state["is_pro"]:
         status_text = st.session_state.get("pro_plan_label") or "UN メンバーシップ有効中"
-        st.caption(f"{status_text}（{logged_email} ・ UN自動同期中）")
+        st.markdown(
+            '<div class="member-row"><span class="un-member-badge">◆ UN Member</span></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f'<div class="account-line">{html.escape(status_text)} ・ '
+            f'<span class="un-email">{safe_email_html(logged_email)}</span> ・ UN自動同期中</div>',
+            unsafe_allow_html=True,
+        )
     else:
         used_count = len(st.session_state["records"])
         rem_count = max(0, FREE_TRIAL_LIMIT - used_count)
-        st.caption(f"無料お試し 残り {rem_count}/{FREE_TRIAL_LIMIT} 件（{logged_email} ・ UN自動同期中）")
+        st.markdown(
+            f'<div class="account-line">無料お試し 残り {rem_count}/{FREE_TRIAL_LIMIT} 件 ・ '
+            f'<span class="un-email">{safe_email_html(logged_email)}</span> ・ UN自動同期中</div>',
+            unsafe_allow_html=True,
+        )
 
     with st.expander("アカウント管理・プラン変更 / ログアウト", expanded=(not st.session_state["is_pro"] and len(st.session_state["records"]) >= FREE_TRIAL_LIMIT)):
         if not st.session_state["is_pro"]:
@@ -976,7 +1028,7 @@ if logged_email and st.session_state.get("un_access_token"):
             portal_url = get_secret("STRIPE_PORTAL_URL")
             if portal_url:
                 st.caption("お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちら")
-                st.link_button("契約管理・停止画面を開く", portal_url, use_container_width=True)
+                st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
 
         if st.button("ログアウトする", use_container_width=True):
             clear_un_login_state()

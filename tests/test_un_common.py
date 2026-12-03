@@ -21,6 +21,7 @@ from un_common import (  # noqa: E402
     parse_yen,
     records_signature,
     choose_membership,
+    safe_email_html,
     transaction_patch_payload,
 )
 
@@ -355,6 +356,25 @@ class TransactionPatchPayloadTest(unittest.TestCase):
 
     def test_missing_new_field_is_ignored(self):
         self.assertEqual(transaction_patch_payload(self.base(), {}), {})
+
+
+class SafeEmailHtmlTest(unittest.TestCase):
+    def test_at_is_broken_so_mailto_does_not_form(self):
+        html_text = safe_email_html("member@example.com")
+        self.assertNotIn("@", html_text)
+        self.assertIn("&#64;", html_text)
+        self.assertIn("member", html_text)
+        self.assertIn("example.com", html_text)
+        self.assertNotIn("mailto", html_text)
+
+    def test_escapes_markup(self):
+        html_text = safe_email_html('<script>@example.com')
+        self.assertNotIn("<script>", html_text)
+        self.assertIn("&lt;script&gt;", html_text)
+
+    def test_missing_value(self):
+        self.assertEqual(safe_email_html(None), "")
+        self.assertEqual(safe_email_html(""), "")
 
 
 if __name__ == "__main__":
