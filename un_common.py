@@ -200,6 +200,110 @@ def dedupe_row_hashes(rows: list[dict]) -> list[dict]:
 
 
 # ==========================================
+# 毎月の固定収支（手取りの固定収入 / 固定支出）
+# ==========================================
+# un_users.fixed_items は次の形の jsonb 配列。
+#   [{"id": "fx_ab12cd34", "flow_type": "入金" | "出金", "name": "給与", "amount": 250000}, ...]
+# 旧スキーマ（monthly_fixed_income だけ）のユーザーは、読み込み時に
+# 「固定収入（手取り）」1 件として救済する（DB 側の移行を待たせない）。
+FIXED_FLOW_INCOME = "入金"
+FIXED_FLOW_EXPENSE = "出金"
+LEGACY_FIXED_INCOME_ID = "legacy_income"
+LEGACY_FIXED_INCOME_NAME = "固定収入（手取り）"
+
+
+def _fixed_item_id(flow_type: str, name: str, amount: int, seq: int = 0) -> str:
+    """短い安定 id。同じ内容・同じ seq なら同じ id になる。"""
+    raw = f"{flow_type}|{name}|{amount}|{int(seq)}"
+    return "fx_" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+
+
+def _load_fixed_items_json(raw_items):
+    """jsonb を文字列のまま受け取った場合も list にする。"""
+    if isinstance(raw_items, str):
+        text = raw_items.strip()
+        if not text:
+            return []
+        try:
+            return json.loads(text)
+        except ValueError:
+            return []
+    return raw_items
+
+
+def normalize_fixed_items(raw_items, legacy_fixed_income=0) -> list[dict]:
+    """fixed_items を安全な list[dict] に正規化する。
+
+    - 文字列（jsonb）・list・None のどれでも受け付ける
+    - flow_type は「入金」「出金」だけ。それ以外は「入金」に寄せる
+    - 金額は parse_yen。0 以下は捨てる
+    - id が無い・重複する場合は短い id を振り直す
+    - 後方互換: 配列が空で legacy_fixed_income > 0 のときだけ、
+      {"id": "legacy_income", "flow_type": "入金", "name": "固定収入（手取り）", "amount": legacy}
+      を 1 件返す（旧 monthly_fixed_income 列だけのユーザーを消さないため）
+    """
+    raw_list = _load_fixed_items_json(raw_items)
+    if not isinstance(raw_list, (list, tuple)):
+        raw_list = []
+
+    items: list[dict] = []
+    seen_ids: set[str] = set()
+    for raw in raw_list:
+        if not isinstance(raw, dict):
+            continue
+        flow_type = clean_text(raw.get("flow_type"))
+        if flow_type not in (FIXED_FLOW_INCOME, FIXED_FLOW_EXPENSE):
+            flow_type = FIXED_FLOW_INCOME
+        amount = max(0, parse_yen(raw.get("amount")))
+        if amount <= 0:
+            continue
+        name = clean_text(raw.get("name"))
+        if not name:
+            name = "固定収入" if flow_type == FIXED_FLOW_INCOME else "固定支出"
+        item_id = clean_text(raw.get("id"))[:40]
+        if not item_id or item_id in seen_ids:
+            seq = 0
+            item_id = _fixed_item_id(flow_type, name, amount, seq)
+            while item_id in seen_ids:
+                seq += 1
+                item_id = _fixed_item_id(flow_type, name, amount, seq)
+        seen_ids.add(item_id)
+        items.append(
+            {"id": item_id, "flow_type": flow_type, "name": name, "amount": amount}
+        )
+
+    legacy = max(0, parse_yen(legacy_fixed_income))
+    if not items and legacy > 0:
+        items.append(
+            {
+                "id": LEGACY_FIXED_INCOME_ID,
+                "flow_type": FIXED_FLOW_INCOME,
+                "name": LEGACY_FIXED_INCOME_NAME,
+                "amount": legacy,
+            }
+        )
+    return items
+
+
+def summarize_fixed_items(items) -> tuple[int, int]:
+    """固定収支の合計 (固定収入合計, 固定支出合計) を返す（円）。"""
+    raw_list = _load_fixed_items_json(items)
+    if not isinstance(raw_list, (list, tuple)):
+        raw_list = []
+    income_total = 0
+    expense_total = 0
+    for item in raw_list:
+        if not isinstance(item, dict):
+            continue
+        amount = max(0, parse_yen(item.get("amount")))
+        if clean_text(item.get("flow_type")) == FIXED_FLOW_EXPENSE:
+            expense_total += amount
+        else:
+            income_total += amount
+    return income_total, expense_total
+
+
+# ==========================================
 # Stripe 会員判定（UN / Pro 共通の唯一の規則）
 # ==========================================
 # Secrets 例:
@@ -451,17 +555,20 @@ def _ratio(value: float, full: float) -> float:
     return max(0.0, min(1.0, float(value) / float(full)))
 
 
-def calculate_un_score(income=0, expense=0, invest=0, watch=0) -> dict:
+def calculate_un_score(income=0, expense=0, invest=0, watch=0, fixed_monthly_expense=0) -> dict:
     """支出効率と支出の質から UN Score（0–100）と資産ステージを出す。
 
     income / expense / invest / watch は同じ期間の合計（円）。
+    expense は変動支出（記録した出金）の合計で、fixed_monthly_expense（毎月の固定支出）は
+    そこに足して評価する。
     - 黒字率（(income - expense) / income）で最大 60 点
     - 未来への投資の比率で最大 25 点
     - 見直し余地の比率で最大 25 点を減点
     収入・支出のどちらかが 0 のときは判断材料が足りないので 0 点にする。
     """
     income = max(0, parse_yen(income))
-    expense = max(0, parse_yen(expense))
+    fixed_expense = max(0, parse_yen(fixed_monthly_expense))
+    expense = max(0, parse_yen(expense)) + fixed_expense
     invest = max(0, parse_yen(invest))
     watch = max(0, parse_yen(watch))
 
@@ -512,6 +619,7 @@ def calculate_un_score(income=0, expense=0, invest=0, watch=0) -> dict:
         "surplus_rate": round(surplus_rate, 1),
         "invest_ratio": round(invest_ratio, 1),
         "watch_ratio": round(watch_ratio, 1),
+        "fixed_monthly_expense": fixed_expense,
     }
 
 
@@ -532,16 +640,20 @@ def calculate_dual_runway(
     avg_monthly_out=0,
     monthly_fixed_income=0,
     avg_variable_income=0,
+    fixed_monthly_expense=0,
 ) -> dict:
     """「今のまま」と「会社を辞めたら」の2つの余白を同じ土台で計算する。
 
-    - 今のまま: 固定収入＋平均の変動収入 と 平均支出 の差。黒字なら月次の余りを返す。
-    - 会社を辞めたら: 固定収入ゼロ。納税リザーブを除いた手元資金 ÷ 平均支出。
+    - 毎月の支出 = 変動支出の平均（avg_monthly_out）＋ 固定支出（fixed_monthly_expense）
+    - 今のまま: 固定収入＋平均の変動収入 と 毎月の支出 の差。黒字なら月次の余りを返す。
+    - 会社を辞めたら: 固定収入ゼロ。納税リザーブを除いた手元資金 ÷ 毎月の支出。
     金額はすべて円。月数は小数第1位までの文字列にしておく。
     """
     cash = parse_yen(current_cash)
     tax_reserve = max(0, parse_yen(tax_reserve))
-    monthly_out = max(0, parse_yen(avg_monthly_out))
+    variable_out = max(0, parse_yen(avg_monthly_out))
+    fixed_expense = max(0, parse_yen(fixed_monthly_expense))
+    monthly_out = variable_out + fixed_expense
     fixed = max(0, parse_yen(monthly_fixed_income))
     variable = max(0, parse_yen(avg_variable_income))
 
@@ -569,6 +681,8 @@ def calculate_dual_runway(
         "avg_variable_income": variable,
         "monthly_income": monthly_income,
         "monthly_out": monthly_out,
+        "avg_variable_out": variable_out,
+        "fixed_monthly_expense": fixed_expense,
         "monthly_surplus": monthly_surplus,
         "tax_reserve": tax_reserve,
         "now_months": now_months,

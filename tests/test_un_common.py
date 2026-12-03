@@ -11,6 +11,9 @@ from datetime import date, datetime
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from un_common import (  # noqa: E402
+    FIXED_FLOW_EXPENSE,
+    FIXED_FLOW_INCOME,
+    LEGACY_FIXED_INCOME_ID,
     MONITOR_PORTAL_NOTE,
     calculate_dual_runway,
     calculate_un_score,
@@ -22,12 +25,14 @@ from un_common import (  # noqa: E402
     make_row_hash,
     membership_portal_note,
     normalize_date,
+    normalize_fixed_items,
     parse_id_list,
     parse_yen,
     records_signature,
     choose_membership,
     safe_email_html,
     should_show_stripe_portal,
+    summarize_fixed_items,
     transaction_patch_payload,
 )
 
@@ -454,6 +459,146 @@ class CalculateDualRunwayTest(unittest.TestCase):
         self.assertEqual(result["net_cash"], 0)
         self.assertEqual(result["monthly_fixed_income"], 0)
         self.assertEqual(result["now_label"], "—")
+
+    def test_fixed_expense_adds_to_monthly_out(self):
+        result = calculate_dual_runway(
+            current_cash=1_000_000,
+            tax_reserve=100_000,
+            avg_monthly_out=200_000,
+            fixed_monthly_expense=100_000,
+            monthly_fixed_income=250_000,
+            avg_variable_income=50_000,
+        )
+        self.assertEqual(result["monthly_out"], 300_000)
+        self.assertEqual(result["avg_variable_out"], 200_000)
+        self.assertEqual(result["fixed_monthly_expense"], 100_000)
+        self.assertEqual(result["monthly_surplus"], 0)
+        self.assertEqual(result["now_label"], "収支均衡（余白キープ）")
+        self.assertEqual(result["quit_label"], "あと 3.0 ヶ月")
+
+    def test_fixed_expense_alone_drives_both_runways(self):
+        result = calculate_dual_runway(
+            current_cash=600_000, avg_monthly_out=0, fixed_monthly_expense=200_000
+        )
+        self.assertEqual(result["monthly_out"], 200_000)
+        self.assertEqual(result["now_label"], "あと 3.0 ヶ月")
+        self.assertEqual(result["quit_label"], "あと 3.0 ヶ月")
+
+    def test_negative_fixed_expense_is_clamped(self):
+        result = calculate_dual_runway(
+            current_cash=500_000, avg_monthly_out=100_000, fixed_monthly_expense=-50_000
+        )
+        self.assertEqual(result["fixed_monthly_expense"], 0)
+        self.assertEqual(result["monthly_out"], 100_000)
+
+
+class NormalizeFixedItemsTest(unittest.TestCase):
+    def test_multiple_items_are_kept(self):
+        items = normalize_fixed_items(
+            [
+                {"id": "a1", "flow_type": "入金", "name": "給与", "amount": 250_000},
+                {"id": "b2", "flow_type": "出金", "name": "家賃", "amount": "80,000"},
+            ]
+        )
+        self.assertEqual([item["id"] for item in items], ["a1", "b2"])
+        self.assertEqual(items[1]["amount"], 80_000)
+        self.assertEqual(items[1]["flow_type"], FIXED_FLOW_EXPENSE)
+
+    def test_legacy_income_is_recovered_only_when_empty(self):
+        items = normalize_fixed_items(None, legacy_fixed_income=250_000)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["id"], LEGACY_FIXED_INCOME_ID)
+        self.assertEqual(items[0]["flow_type"], FIXED_FLOW_INCOME)
+        self.assertEqual(items[0]["name"], "固定収入（手取り）")
+        self.assertEqual(items[0]["amount"], 250_000)
+
+    def test_existing_items_win_over_legacy_column(self):
+        items = normalize_fixed_items(
+            [{"flow_type": "出金", "name": "家賃", "amount": 90_000}],
+            legacy_fixed_income=250_000,
+        )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["name"], "家賃")
+
+    def test_jsonb_string_is_parsed(self):
+        items = normalize_fixed_items(
+            '[{"flow_type":"入金","name":"給与","amount":300000}]'
+        )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["amount"], 300_000)
+
+    def test_unknown_flow_and_zero_amount(self):
+        items = normalize_fixed_items(
+            [
+                {"flow_type": "その他", "name": "謎の項目", "amount": 1_000},
+                {"flow_type": "出金", "name": "0円", "amount": 0},
+                {"flow_type": "出金", "name": "", "amount": -500},
+            ]
+        )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["flow_type"], FIXED_FLOW_INCOME)
+        self.assertTrue(items[0]["id"])
+
+    def test_missing_name_gets_default_label(self):
+        items = normalize_fixed_items([{"flow_type": "出金", "amount": 5_000}])
+        self.assertEqual(items[0]["name"], "固定支出")
+
+    def test_ids_are_unique_even_for_identical_items(self):
+        items = normalize_fixed_items(
+            [
+                {"flow_type": "出金", "name": "サブスク", "amount": 1_000},
+                {"flow_type": "出金", "name": "サブスク", "amount": 1_000},
+            ]
+        )
+        self.assertEqual(len(items), 2)
+        self.assertNotEqual(items[0]["id"], items[1]["id"])
+
+    def test_non_list_input_is_empty(self):
+        self.assertEqual([], normalize_fixed_items({"a": 1}))
+        self.assertEqual([], normalize_fixed_items("壊れた json"))
+        self.assertEqual([], normalize_fixed_items([]))
+
+
+class SummarizeFixedItemsTest(unittest.TestCase):
+    def test_income_and_expense_totals(self):
+        items = [
+            {"id": "a1", "flow_type": "入金", "name": "給与", "amount": 250_000},
+            {"id": "a2", "flow_type": "入金", "name": "家賃収入", "amount": 100_000},
+            {"id": "b1", "flow_type": "出金", "name": "家賃", "amount": 90_000},
+            {"id": "b2", "flow_type": "出金", "name": "通信費", "amount": 15_000},
+        ]
+        self.assertEqual(summarize_fixed_items(items), (350_000, 105_000))
+
+    def test_empty(self):
+        self.assertEqual(summarize_fixed_items([]), (0, 0))
+        self.assertEqual(summarize_fixed_items(None), (0, 0))
+        self.assertEqual(summarize_fixed_items("[]"), (0, 0))
+
+    def test_legacy_income_counts_as_income(self):
+        items = normalize_fixed_items(None, legacy_fixed_income=180_000)
+        self.assertEqual(summarize_fixed_items(items), (180_000, 0))
+
+
+class CalculateUnScoreFixedExpenseTest(unittest.TestCase):
+    def test_fixed_expense_is_included_in_expense(self):
+        without_fixed = calculate_un_score(income=500_000, expense=400_000)
+        with_fixed = calculate_un_score(
+            income=500_000, expense=400_000, fixed_monthly_expense=100_000
+        )
+        self.assertEqual(with_fixed["surplus"], 0)
+        self.assertEqual(with_fixed["fixed_monthly_expense"], 100_000)
+        self.assertLess(with_fixed["score"], without_fixed["score"])
+
+    def test_only_fixed_expense_still_scores(self):
+        result = calculate_un_score(income=500_000, expense=0, fixed_monthly_expense=200_000)
+        self.assertEqual(result["surplus"], 300_000)
+        self.assertGreater(result["score"], 0)
+        self.assertNotIn("支出の記録がまだありません", result["feedback"])
+
+    def test_negative_fixed_expense_is_clamped(self):
+        result = calculate_un_score(income=500_000, expense=100_000, fixed_monthly_expense=-80_000)
+        self.assertEqual(result["fixed_monthly_expense"], 0)
+        self.assertEqual(result["surplus"], 400_000)
 
 
 class TransactionPatchPayloadTest(unittest.TestCase):

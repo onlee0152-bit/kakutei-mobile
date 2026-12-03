@@ -11,6 +11,7 @@ Supabase REST はローカルの偽サーバーで応答し、Secrets は一時�
 
 実行: python3 -m unittest discover -s tests -v
 """
+import copy
 import json
 import os
 import sys
@@ -32,7 +33,22 @@ MEMBER_EMAIL = "member@example.com"
 MONITOR_EMAIL = "monitor@example.com"
 FREE_EMAIL = "free@example.com"
 
+FIXED_ITEMS = [
+    {"id": "fx_salary", "flow_type": "入金", "name": "給与（手取り）", "amount": 250000},
+    {"id": "fx_rent", "flow_type": "出金", "name": "事務所家賃", "amount": 90000},
+]
+
 USER_ROW = {
+    "opening_balance": 500000,
+    "tax_reserve_rate": 20,
+    "un_balance": 0,
+    "current_stage": "Stage 1：整頓のはじまり",
+    "monthly_fixed_income": 250000,
+    "fixed_items": FIXED_ITEMS,
+}
+
+# 旧スキーマ（fixed_items 列なし・monthly_fixed_income だけ）のユーザー
+LEGACY_USER_ROW = {
     "opening_balance": 500000,
     "tax_reserve_rate": 20,
     "un_balance": 0,
@@ -135,9 +151,9 @@ def _main_order(at):
 
 @unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
 class _AppSmokeBase(unittest.TestCase):
-    def run_app(self, filename: str, session_state: dict):
+    def run_app(self, filename: str, session_state: dict, user_row: dict | None = None):
         # 各アプリ実行のたびに DB のユーザー行を初期値に戻す（テスト間の独立性）
-        _STATE["user_row"] = dict(USER_ROW)
+        _STATE["user_row"] = copy.deepcopy(user_row or USER_ROW)
         at = AppTest.from_file(str(REPO / filename), default_timeout=90)
         for key, value in session_state.items():
             at.session_state[key] = value
@@ -188,10 +204,11 @@ def tearDownModule():
 
 
 class UnCashflowSmokeTest(_AppSmokeBase):
-    def _run(self, email: str):
+    def _run(self, email: str, user_row: dict | None = None):
         return self.run_app(
             "un_cashflow.py",
             {"user_email": email, "access_token": "test-access-token"},
+            user_row=user_row,
         )
 
     def test_member_dashboard_and_quiet_contract_area(self):
@@ -212,10 +229,23 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("会社を辞めたら（固定収入ゼロ）", text)
         self.assertIn("黒字ペース", text)
 
-        # 毎月の固定収入が読み込まれ、入力欄が「記録・取込」にある
-        self.assertIn("毎月の固定収入 ¥250,000", text)
-        number_labels = [field.label for field in at.number_input]
-        self.assertIn("毎月の固定収入（手取り・税引後・円）", number_labels)
+        # 毎月の固定収支が読み込まれ、ダッシュボードに固定収入と固定支出が両方出る
+        self.assertIn("毎月の固定収入 ¥250,000・固定支出 ¥90,000", text)
+        self.assertIn("毎月の支出 ¥165,000/月", text)
+
+        # 「記録・取込」に固定収支の項目一覧と追加フォームがある
+        self.assertIn("給与（手取り）", text)
+        self.assertIn("事務所家賃", text)
+        self.assertIn("固定収入（入金）", text)
+        self.assertIn("固定支出（出金）", text)
+        self.assertIn("合計 ¥250,000/月", text)
+        self.assertIn("合計 ¥90,000/月", text)
+        self.assertNotIn("まだ登録はありません。", text)
+        self.assertIn("種別", [select.label for select in at.selectbox])
+        self.assertIn("項目名", [field.label for field in at.text_input])
+        self.assertIn("月額・円", [field.label for field in at.number_input])
+        self.assertIn("追加して保存", [button.label for button in at.button])
+        self.assertEqual(2, len([b for b in at.button if b.label == "削除"]))
 
         # 詳細テーブルは折りたたみの中
         expander_labels = [expander.label for expander in at.expander]
@@ -243,18 +273,62 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertNotIn(MEMBER_EMAIL, text)
         self.assertNotIn("mailto", text)
 
-    def test_fixed_income_saves_without_error(self):
+    def test_add_fixed_expense_item_saves_and_lists(self):
         at = self._run(MEMBER_EMAIL)
-        field = next(
-            n for n in at.number_input if n.label == "毎月の固定収入（手取り・税引後・円）"
-        )
-        field.set_value(320000)
-        button = next(b for b in at.button if b.label == "固定収入を保存")
-        button.click().run()
+        next(s for s in at.selectbox if s.label == "種別").set_value("固定支出（家賃・通信費等）")
+        next(f for f in at.text_input if f.label == "項目名").set_value("通信費")
+        next(n for n in at.number_input if n.label == "月額・円").set_value(8000)
+        next(b for b in at.button if b.label == "追加して保存").click().run()
 
         self.assertEqual([], list(at.exception))
-        self.assertIn("毎月の固定収入を保存しました。", _ui_text(at))
-        self.assertEqual(at.session_state["monthly_fixed_income"], 320000)
+        self.assertIn("「通信費」を追加しました。", _ui_text(at))
+        names = [item["name"] for item in at.session_state["fixed_items"]]
+        self.assertEqual(["給与（手取り）", "事務所家賃", "通信費"], names)
+        # monthly_fixed_income は「入金」合計と同期したまま
+        self.assertEqual(at.session_state["monthly_fixed_income"], 250000)
+        text = _ui_text(at)
+        self.assertIn("通信費", text)
+        self.assertIn("合計 ¥98,000/月", text)
+
+    def test_add_fixed_income_item_keeps_monthly_total_in_sync(self):
+        at = self._run(MEMBER_EMAIL)
+        next(s for s in at.selectbox if s.label == "種別").set_value("固定収入（手取り）")
+        next(f for f in at.text_input if f.label == "項目名").set_value("家賃収入")
+        next(n for n in at.number_input if n.label == "月額・円").set_value(120000)
+        next(b for b in at.button if b.label == "追加して保存").click().run()
+
+        self.assertEqual([], list(at.exception))
+        self.assertIn("「家賃収入」を追加しました。", _ui_text(at))
+        self.assertEqual(at.session_state["monthly_fixed_income"], 370000)
+        self.assertIn("毎月の固定収入 ¥370,000・固定支出 ¥90,000", _ui_text(at))
+
+    def test_delete_fixed_item_updates_totals(self):
+        at = self._run(MEMBER_EMAIL)
+        delete_buttons = [b for b in at.button if b.label == "削除"]
+        self.assertEqual(2, len(delete_buttons))
+        # 2つ目＝固定支出（事務所家賃）を削除
+        delete_buttons[1].click().run()
+
+        self.assertEqual([], list(at.exception))
+        self.assertIn("「事務所家賃」を削除しました。", _ui_text(at))
+        self.assertEqual(
+            ["給与（手取り）"], [item["name"] for item in at.session_state["fixed_items"]]
+        )
+        text = _ui_text(at)
+        self.assertIn("まだ登録はありません。", text)
+        self.assertIn("合計 ¥0/月", text)
+        self.assertIn("毎月の固定収入 ¥250,000・固定支出 ¥0", text)
+        self.assertEqual(at.session_state["monthly_fixed_income"], 250000)
+
+    def test_legacy_monthly_fixed_income_is_shown_as_item(self):
+        at = self._run(MEMBER_EMAIL, user_row=LEGACY_USER_ROW)
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("固定収入（手取り）", text)
+        self.assertIn("毎月の固定収入 ¥250,000・固定支出 ¥0", text)
+        self.assertEqual(
+            ["legacy_income"], [item["id"] for item in at.session_state["fixed_items"]]
+        )
 
     def test_free_preview_copy_and_muted_cards(self):
         at = self._run(FREE_EMAIL)
