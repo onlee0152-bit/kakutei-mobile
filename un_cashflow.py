@@ -1,6 +1,8 @@
-import hashlib
+import hmac
 import io
 import json
+import os
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -11,6 +13,10 @@ import streamlit as st
 from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from un_common import dedupe_row_hashes, is_missing, make_row_hash, normalize_date, parse_yen
 
 try:
     import stripe
@@ -305,7 +311,6 @@ st.markdown(
 )
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
-ADMIN_EMAILS = {"onlee0152@gmail.com"}
 
 INVEST_CATEGORIES = {"広告宣伝費", "外注工賃", "新聞図書費"}
 WATCH_CATEGORIES = {"接待交際費", "会議費", "雑費"}
@@ -324,8 +329,18 @@ def get_secret(key: str, default: str = "") -> str:
         return default
 
 
+def get_admin_emails() -> set[str]:
+    """管理者メールは Secrets の ADMIN_EMAILS のみで管理する（コードに実メールを残さない）。"""
+    emails: set[str] = set()
+    for part in get_secret("ADMIN_EMAILS").replace("\n", ",").split(","):
+        em = part.strip().lower()
+        if em:
+            emails.add(em)
+    return emails
+
+
 def get_monitor_emails() -> set[str]:
-    emails = set(ADMIN_EMAILS)
+    emails = get_admin_emails()
     for k in ("MONITOR_EMAILS", "ALLOWLIST_EMAILS", "TEST_EMAILS"):
         raw = get_secret(k)
         if raw:
@@ -451,7 +466,49 @@ def sb_signin(email: str, password: str) -> dict:
 # ==========================================
 # Supabase REST API ヘルパー
 # ==========================================
-def sb_request(method: str, path: str, params: dict = None, payload=None, prefer: str = ""):
+def clear_login_state():
+    st.session_state["user_email"] = ""
+    st.session_state["access_token"] = ""
+    st.session_state["refresh_token"] = ""
+
+
+def sb_refresh_session() -> bool:
+    """refresh_token で access_token を更新する。成功したら True。"""
+    refresh_token = st.session_state.get("refresh_token", "")
+    if not refresh_token:
+        return False
+    try:
+        res = sb_auth_request("token?grant_type=refresh_token", {"refresh_token": refresh_token})
+    except Exception:
+        return False
+    new_token = (res or {}).get("access_token", "")
+    if not new_token:
+        return False
+    st.session_state["access_token"] = new_token
+    if res.get("refresh_token"):
+        st.session_state["refresh_token"] = res["refresh_token"]
+    return True
+
+
+def _sb_send(method: str, url: str, headers: dict, data):
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", errors="ignore")
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Supabaseに接続できません: {e.reason}")
+
+
+def sb_request(
+    method: str,
+    path: str,
+    params: dict = None,
+    payload=None,
+    prefer: str = "",
+    extra_headers: dict = None,
+):
     base_url = get_secret("SUPABASE_URL").rstrip("/")
     api_key = get_secret("SUPABASE_KEY")
     if not base_url or not api_key:
@@ -461,24 +518,55 @@ def sb_request(method: str, path: str, params: dict = None, payload=None, prefer
     if params:
         url += "?" + urllib.parse.urlencode(params)
 
-    access_token = st.session_state.get("access_token") or api_key
-    headers = {
-        "apikey": api_key,
-        "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/json",
-    }
-    if prefer:
-        headers["Prefer"] = prefer
+    access_token = st.session_state.get("access_token", "")
+    if not access_token:
+        # anon キーへのフォールバックはしない（RLS 有効時に他人のデータへ届く事故を防ぐ）
+        raise RuntimeError("ログインが必要です。ログインし直してください。")
 
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            body = resp.read().decode("utf-8")
-            return json.loads(body) if body else []
-    except urllib.error.HTTPError as e:
-        err_body = e.read().decode("utf-8", errors="ignore")
-        raise RuntimeError(f"Supabase通信エラー ({e.code}): {err_body}")
+
+    def _headers(token: str) -> dict:
+        headers = {
+            "apikey": api_key,
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        }
+        if prefer:
+            headers["Prefer"] = prefer
+        if extra_headers:
+            headers.update(extra_headers)
+        return headers
+
+    status, body = _sb_send(method, url, _headers(access_token), data)
+    if status == 401 and sb_refresh_session():
+        # 1回だけ refresh_token で更新して再試行する
+        status, body = _sb_send(method, url, _headers(st.session_state["access_token"]), data)
+    if status >= 400:
+        if status == 401:
+            clear_login_state()
+            raise RuntimeError("セッションの有効期限が切れました。お手数ですが再度ログインしてください。")
+        raise RuntimeError(f"Supabase通信エラー ({status}): {body}")
+    return json.loads(body) if body else []
+
+
+def sb_get_all(path: str, params: dict = None, page_size: int = 1000, max_pages: int = 100) -> list:
+    """PostgREST の 1,000 件上限を超えても欠けないよう Range ヘッダで全件取得する。"""
+    rows: list = []
+    offset = 0
+    for _ in range(max_pages):
+        chunk = sb_request(
+            "GET",
+            path,
+            params,
+            extra_headers={"Range-Unit": "items", "Range": f"{offset}-{offset + page_size - 1}"},
+        )
+        if not isinstance(chunk, list) or not chunk:
+            break
+        rows.extend(chunk)
+        if len(chunk) < page_size:
+            break
+        offset += page_size
+    return rows
 
 
 def load_user_data(email: str):
@@ -506,8 +594,7 @@ def load_user_data(email: str):
     else:
         user_row = users[0]
 
-    txs = sb_request(
-        "GET",
+    txs = sb_get_all(
         "un_transactions",
         {"user_email": f"eq.{email_clean}", "order": "tx_date.desc,id.desc", "select": "*"},
     )
@@ -535,26 +622,84 @@ def update_user_profile(email: str, opening_balance: int, tax_reserve_rate: int,
 
 
 def save_transactions_to_db(email: str, rows: list[dict]) -> int:
+    """明細を保存する。1件の不正行で全体を落とさないよう 200 件ずつ送り、
+    失敗したチャンクは 1 件ずつ再試行して原因行だけ切り分ける。"""
     if not rows:
         return 0
-    res = sb_request(
-        "POST",
-        "un_transactions",
-        {"on_conflict": "user_email,row_hash"},
-        payload=rows,
-        prefer="resolution=ignore-duplicates,return=representation",
-    )
-    return len(res) if isinstance(res, list) else 0
+    dedupe_row_hashes(rows)
+    total = 0
+    failures: list[tuple] = []
+    for start in range(0, len(rows), 200):
+        chunk = rows[start : start + 200]
+        try:
+            res = sb_request(
+                "POST",
+                "un_transactions",
+                {"on_conflict": "user_email,row_hash"},
+                payload=chunk,
+                prefer="resolution=ignore-duplicates,return=representation",
+            )
+            total += len(res) if isinstance(res, list) else 0
+        except Exception:
+            for row in chunk:
+                try:
+                    res = sb_request(
+                        "POST",
+                        "un_transactions",
+                        {"on_conflict": "user_email,row_hash"},
+                        payload=[row],
+                        prefer="resolution=ignore-duplicates,return=representation",
+                    )
+                    total += len(res) if isinstance(res, list) else 0
+                except Exception as exc:
+                    failures.append(
+                        (
+                            row.get("tx_date"),
+                            row.get("partner"),
+                            parse_yen(row.get("amount")),
+                            str(exc),
+                        )
+                    )
+    st.session_state["import_failures"] = failures
+    return total
+
+
+def show_import_failures():
+    failures = st.session_state.pop("import_failures", [])
+    if not failures:
+        return
+    st.warning(f"{len(failures)} 件を保存できませんでした（他の明細は保存済みです）。")
+    with st.expander("保存できなかった明細"):
+        for tx_date, partner, amount, message in failures[:20]:
+            st.caption(f"{tx_date} / {partner} / ¥{amount:,} → {message}")
 
 
 def award_un_db(email: str, amount: int, reason: str):
+    """UN を付与する。RPC un_award があればサーバー側で原子的に加算する。
+    （RPC 未作成の過渡期だけ従来方式にフォールバック）"""
     email_clean = email.strip().lower()
+    amount = int(amount)
+    try:
+        new_balance = sb_request("POST", "rpc/un_award", payload={"amount": amount, "reason": reason})
+        if isinstance(new_balance, int):
+            st.session_state["un_balance"] = new_balance
+        else:
+            st.session_state["un_balance"] = int(st.session_state.get("un_balance", 0)) + amount
+        return
+    except Exception as exc:
+        message = str(exc)
+        rpc_missing = any(token in message for token in ("404", "PGRST202", "un_award"))
+        if not rpc_missing:
+            # 付与だけの失敗で明細保存を巻き戻さない。UI に一行だけ残す。
+            st.session_state["award_error"] = message
+            return
+
     sb_request(
         "POST",
         "un_wallet_logs",
-        payload={"user_email": email_clean, "delta_un": int(amount), "reason": reason},
+        payload={"user_email": email_clean, "delta_un": amount, "reason": reason},
     )
-    st.session_state["un_balance"] = int(st.session_state.get("un_balance", 0)) + int(amount)
+    st.session_state["un_balance"] = int(st.session_state.get("un_balance", 0)) + amount
     update_user_profile(
         email_clean,
         st.session_state["opening_balance"],
@@ -574,9 +719,39 @@ def map_cf_attribute(category: str, flow_type: str) -> str:
     return "日々のベース"
 
 
-def make_row_hash(date_str: str, flow_type: str, store: str, amount: int) -> str:
-    raw = f"{str(date_str).strip()}|{flow_type}|{str(store).strip().lower()}|{int(amount)}"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+def pick_cell(row, names, default=None):
+    """行から最初に見つかった非欠損値を返す（列名の揺れを吸収）。"""
+    for name in names:
+        try:
+            if name not in row:
+                continue
+            value = row[name]
+        except Exception:
+            continue
+        if is_missing(value):
+            continue
+        return value
+    return default
+
+
+def read_import_table(uploaded):
+    """取り込みファイル（xlsx / csv）を DataFrame にする。"""
+    name = (getattr(uploaded, "name", "") or "").lower()
+    if name.endswith(".csv"):
+        raw = uploaded.getvalue()
+        last_error = None
+        for encoding in ("utf-8-sig", "utf-8", "cp932"):
+            try:
+                return pd.read_csv(io.BytesIO(raw), encoding=encoding)
+            except UnicodeDecodeError as exc:
+                last_error = exc
+                continue
+        if last_error:
+            raise last_error
+        return pd.read_csv(io.BytesIO(raw))
+    xls = pd.ExcelFile(uploaded)
+    sheet = "経費明細一覧" if "経費明細一覧" in xls.sheet_names else xls.sheet_names[0]
+    return pd.read_excel(xls, sheet_name=sheet)
 
 
 def optimize_image(file_bytes: bytes, max_px: int = 1400, quality: int = 80) -> bytes:
@@ -676,6 +851,8 @@ if "user_email" not in st.session_state:
     st.session_state["user_email"] = ""
 if "access_token" not in st.session_state:
     st.session_state["access_token"] = ""
+if "refresh_token" not in st.session_state:
+    st.session_state["refresh_token"] = ""
 
 if not st.session_state["user_email"] or not st.session_state["access_token"]:
     if st.query_params.get("verified") == "1":
@@ -696,6 +873,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                         if token:
                             st.session_state["user_email"] = email_in.strip().lower()
                             st.session_state["access_token"] = token
+                            st.session_state["refresh_token"] = res.get("refresh_token", "")
                             st.rerun()
                         else:
                             st.error("ログインに失敗しました。入力内容をご確認ください。")
@@ -722,6 +900,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                         if token:
                             st.session_state["user_email"] = new_email.strip().lower()
                             st.session_state["access_token"] = token
+                            st.session_state["refresh_token"] = res.get("refresh_token", "")
                             st.rerun()
                         else:
                             st.success("仮登録が完了しました。確認メールのリンクを開いたあと、ログインしてください。")
@@ -730,7 +909,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
     st.stop()
 
 current_email = st.session_state["user_email"]
-is_admin = current_email in ADMIN_EMAILS
+is_admin = current_email in get_admin_emails()
 is_member, member_label = check_un_membership(current_email)
 
 try:
@@ -738,8 +917,7 @@ try:
 except Exception as exc:
     st.error(f"データベース接続エラー: {exc}")
     if st.button("ログアウトしてやり直す"):
-        st.session_state["user_email"] = ""
-        st.session_state["access_token"] = ""
+        clear_login_state()
         st.rerun()
     st.stop()
 
@@ -814,8 +992,7 @@ st.markdown(
 col_u1, col_u2 = st.columns([4, 1])
 col_u1.caption(f"{current_email} ・ {member_label}")
 if col_u2.button("ログアウト", use_container_width=True):
-    st.session_state["user_email"] = ""
-    st.session_state["access_token"] = ""
+    clear_login_state()
     st.rerun()
 
 if is_member:
@@ -903,6 +1080,11 @@ with tab_import:
     if not is_member:
         render_upgrade_gate(current_email, "決済スクショ読取・入金記録・手元資金設定")
     else:
+        show_import_failures()
+        award_error = st.session_state.pop("award_error", "")
+        if award_error:
+            st.warning(f"UN付与の記録に失敗しました（明細は保存済みです）: {award_error}")
+
         st.markdown('<div class="section-title">1. スマート決済（PayPay・クレカ等）のスクショ読取</div>', unsafe_allow_html=True)
         shot_file = st.file_uploader("利用履歴スクショを選択", type=["jpg", "jpeg", "png", "webp"])
         if shot_file is not None and st.button("スクショから抽出して保存", use_container_width=True):
@@ -911,10 +1093,10 @@ with tab_import:
                     items = parse_smartpay_screenshot(optimize_image(shot_file.getvalue()))
                     rows_to_save = []
                     for it in items:
-                        amt = int(it.get("amount", 0) or 0)
+                        amt = parse_yen(it.get("amount", 0))
                         if amt <= 0:
                             continue
-                        d_str = str(it.get("date", datetime.now().strftime("%Y-%m-%d")))[:10]
+                        d_str = normalize_date(it.get("date"))
                         ft = it.get("flow_type", "出金")
                         pt = str(it.get("partner", ""))
                         cat = str(it.get("category", "雑費"))
@@ -979,7 +1161,9 @@ with tab_import:
                         st.warning("同じ内容の入金がすでに登録されています。")
 
         st.markdown('<div class="section-title">3. スタート時の手元資金</div>', unsafe_allow_html=True)
-        new_bal = st.number_input("口座＋現金の合計（円）", min_value=0, step=50000, value=st.session_state["opening_balance"])
+        st.caption("「記録を開始した時点」の口座＋現金の合計です。現在の残高ではありません。")
+        new_bal = st.number_input("記録開始時点の手元資金（円）", min_value=0, step=50000, value=st.session_state["opening_balance"])
+        st.caption("※ ここを変えると、その後に登録済みの取引が改めて加算されます。")
         if st.button("手元資金を保存", use_container_width=True):
             update_user_profile(
                 current_email,
@@ -992,50 +1176,63 @@ with tab_import:
             st.rerun()
 
         st.markdown("")
-        with st.expander("過去のExcelデータを一括取り込み（移行・バックアップ用）"):
-            st.caption("確定申告 Pro で作成した過去のExcelファイルがある場合は、ここからまとめて合体できます（重複は自動除外）。")
-            excel_files = st.file_uploader("Excelファイル (.xlsx) を選択", type=["xlsx"], accept_multiple_files=True)
+        with st.expander("過去のExcel / CSVデータを一括取り込み（移行・バックアップ用）"):
+            st.caption("確定申告 Pro で作成した過去の Excel / CSV がある場合は、ここからまとめて合体できます（重複は自動でスキップ）。")
+            excel_files = st.file_uploader(
+                "Excel (.xlsx) / CSV ファイルを選択",
+                type=["xlsx", "csv"],
+                accept_multiple_files=True,
+            )
             if excel_files and st.button("クラウドへ一括保存する", use_container_width=True):
                 rows_to_save = []
+                file_errors = []
                 for f in excel_files:
                     try:
-                        xls = pd.ExcelFile(f)
-                        sheet = "経費明細一覧" if "経費明細一覧" in xls.sheet_names else xls.sheet_names[0]
-                        df = pd.read_excel(xls, sheet_name=sheet)
+                        df = read_import_table(f)
                         for _, row in df.iterrows():
-                            date_val = str(row.get("日付", datetime.now().strftime("%Y-%m-%d"))).strip()[:10]
-                            partner = str(row.get("取引先・店名", row.get("取引先・内容", ""))).strip()
-                            cat = str(row.get("勘定科目", "雑費")).strip()
-                            amt = int(pd.to_numeric(row.get("税込金額", row.get("金額", 0)), errors="coerce") or 0)
-                            memo = str(row.get("摘要・品目", row.get("メモ", ""))).strip()
-                            flow_type = str(row.get("区分", "出金")).strip()
+                            amt = parse_yen(pick_cell(row, ("税込金額", "金額", "出金額", "入金額", "合計")))
+                            if amt <= 0:
+                                continue
+                            flow_type = str(pick_cell(row, ("区分", "種別", "入出金"), "") or "").strip()
                             if flow_type not in ("入金", "出金"):
                                 flow_type = "出金"
-                            if amt > 0:
-                                rows_to_save.append(
-                                    {
-                                        "user_email": current_email,
-                                        "row_hash": make_row_hash(date_val, flow_type, partner, amt),
-                                        "tx_date": date_val,
-                                        "flow_type": flow_type,
-                                        "partner": partner,
-                                        "category": cat,
-                                        "cf_attribute": map_cf_attribute(cat, flow_type),
-                                        "amount": amt,
-                                        "memo": memo,
-                                        "source": "excel_import",
-                                    }
-                                )
+                            date_val = normalize_date(
+                                pick_cell(row, ("日付", "発生日", "取引日", "利用日", "日時"))
+                            )
+                            partner = str(
+                                pick_cell(row, ("取引先・店名", "取引先・内容", "取引先", "店名", "内容"), "")
+                            ).strip()
+                            cat = str(pick_cell(row, ("勘定科目", "科目", "分類"), "雑費")).strip() or "雑費"
+                            memo = str(pick_cell(row, ("摘要・品目", "摘要", "メモ"), "")).strip()
+                            rows_to_save.append(
+                                {
+                                    "user_email": current_email,
+                                    "row_hash": make_row_hash(date_val, flow_type, partner, amt),
+                                    "tx_date": date_val,
+                                    "flow_type": flow_type,
+                                    "partner": partner,
+                                    "category": cat,
+                                    "cf_attribute": map_cf_attribute(cat, flow_type),
+                                    "amount": amt,
+                                    "memo": memo,
+                                    "source": "excel_import",
+                                }
+                            )
                     except Exception as exc:
-                        st.error(f"{f.name} の読込エラー: {exc}")
+                        file_errors.append(f"{f.name}: {exc}")
+
+                for message in file_errors:
+                    st.error(f"読込エラー: {message}")
 
                 added = save_transactions_to_db(current_email, rows_to_save)
                 if added > 0:
                     award_un_db(current_email, 200, f"Excel保存（{added}件）")
                     st.success(f"{added} 件を保存しました（+200 UN）")
                     st.rerun()
-                else:
+                elif rows_to_save:
                     st.info("新規データはありませんでした（重複は自動でスキップされます）。")
+                else:
+                    st.info("取り込める明細が見つかりませんでした。")
 
 # ==========================================
 # タブ3：3つの器
@@ -1146,41 +1343,66 @@ with tab_data:
 if is_admin:
     with tab_admin:
         st.markdown('<div class="section-title">UN 運営・匿名データモニター</div>', unsafe_allow_html=True)
-        admin_pw = get_secret("ADMIN_PASSWORD", "un2026")
-        entered_pw = st.text_input("管理者パスワード", type="password")
-        if entered_pw == admin_pw:
-            all_users = sb_request("GET", "un_users", {"select": "un_balance,current_stage"})
-            all_txs = sb_request("GET", "un_transactions", {"select": "tx_date,flow_type,category,cf_attribute,amount,source"})
+        admin_pw = get_secret("ADMIN_PASSWORD")
+        if not admin_pw:
+            # fail-closed: Secrets 未設定なら管理画面を開かない（コードに既定値を持たない）
+            st.error("ADMIN_PASSWORD が Secrets に設定されていないため、管理画面は無効化されています。")
+        else:
+            entered_pw = st.text_input("管理者パスワード", type="password")
+            summary = None
+            if entered_pw and hmac.compare_digest(
+                entered_pw.encode("utf-8"), admin_pw.encode("utf-8")
+            ):
+                try:
+                    # RLS 有効でも動くよう、集計は security definer 関数側で行う
+                    summary = sb_request("POST", "rpc/un_admin_summary", payload={})
+                except Exception as exc:
+                    message = str(exc)
+                    if "not allowed" in message:
+                        st.error(
+                            "管理者として登録されていません。Supabase の un_admins テーブルに、"
+                            "ログイン中のメールアドレスを追加してください（sql/supabase_rls_and_rpc.sql）。"
+                        )
+                    elif any(token in message for token in ("404", "PGRST202", "un_admin_summary")):
+                        st.error(
+                            "集計関数 un_admin_summary() が Supabase にまだ作成されていません。"
+                            "リポジトリの sql/supabase_rls_and_rpc.sql を Supabase の SQL Editor で実行してください。"
+                        )
+                    else:
+                        st.error(f"集計の取得に失敗しました: {message}")
+            elif entered_pw:
+                st.error("パスワードが違います。")
 
-            total_un_issued = sum(int(u.get("un_balance", 0)) for u in all_users)
-            st.markdown(
-                f"""
-                <div class="kpi-grid">
-                  <div class="kpi-card">
-                    <div class="kpi-label">総ユーザー数</div>
-                    <div class="kpi-val">{len(all_users):,} 名</div>
-                  </div>
-                  <div class="kpi-card">
-                    <div class="kpi-label">総データ蓄積数</div>
-                    <div class="kpi-val">{len(all_txs):,} 件</div>
-                  </div>
-                  <div class="kpi-card">
-                    <div class="kpi-label">総UN発行量</div>
-                    <div class="kpi-val accent">{total_un_issued:,} UN</div>
-                  </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+            if isinstance(summary, dict):
+                total_users = int(summary.get("users", 0) or 0)
+                total_txs = int(summary.get("txs", 0) or 0)
+                total_un_issued = int(summary.get("total_un", 0) or 0)
+                st.markdown(
+                    f"""
+                    <div class="kpi-grid">
+                      <div class="kpi-card">
+                        <div class="kpi-label">総ユーザー数</div>
+                        <div class="kpi-val">{total_users:,} 名</div>
+                      </div>
+                      <div class="kpi-card">
+                        <div class="kpi-label">総データ蓄積数</div>
+                        <div class="kpi-val">{total_txs:,} 件</div>
+                      </div>
+                      <div class="kpi-card">
+                        <div class="kpi-label">総UN発行量</div>
+                        <div class="kpi-val accent">{total_un_issued:,} UN</div>
+                      </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
 
-            if all_txs:
-                adf = pd.DataFrame(all_txs)
-                adf["amount"] = pd.to_numeric(adf["amount"], errors="coerce").fillna(0).astype(int)
-                out_adf = adf[adf["flow_type"] == "出金"]
-                if not out_adf.empty:
+                categories = summary.get("categories") or []
+                if categories:
                     st.markdown('<div class="section-title">匿名トレンド：カテゴリ別 支出総額</div>', unsafe_allow_html=True)
-                    cat_sum = out_adf.groupby("category", as_index=False)["amount"].sum().sort_values("amount", ascending=False)
+                    cat_sum = pd.DataFrame(categories)
+                    if "amount" in cat_sum.columns:
+                        cat_sum["amount"] = pd.to_numeric(cat_sum["amount"], errors="coerce").fillna(0).astype(int)
                     st.bar_chart(cat_sum.set_index("category")["amount"], color="#b08d57")
                     st.dataframe(cat_sum, use_container_width=True, hide_index=True)
-        elif entered_pw:
-            st.error("パスワードが違います。")
+
