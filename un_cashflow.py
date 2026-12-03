@@ -1,4 +1,5 @@
 import hmac
+import html
 import io
 import json
 import os
@@ -24,6 +25,7 @@ from un_common import (
     normalize_date,
     parse_id_list,
     parse_yen,
+    safe_email_html,
 )
 
 try:
@@ -243,6 +245,163 @@ st.markdown(
         margin: 12px 0 16px;
         box-shadow: 0 8px 24px rgba(46, 40, 36, 0.06);
     }
+
+    /* --- 会員バッジ（上品なゴールド） --- */
+    .member-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 14px;
+        padding: 4px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(214, 188, 146, 0.55);
+        background: rgba(214, 188, 146, 0.10);
+        color: #e3cda6;
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 0.82rem;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+    }
+    .member-badge .diamond {
+        font-size: 0.58rem;
+        color: #d6bc92;
+    }
+    .preview-chip {
+        display: inline-block;
+        margin-top: 14px;
+        padding: 3px 11px;
+        border-radius: 999px;
+        border: 1px solid rgba(210, 200, 188, 0.32);
+        color: #c9beb1;
+        font-size: 0.72rem;
+        letter-spacing: 0.1em;
+    }
+
+    /* --- 無料プレビューの落ち着いた導入文 --- */
+    .preview-headline {
+        font-size: 1.14rem;
+        font-weight: 700;
+        line-height: 1.6;
+        color: var(--espresso);
+        margin: 2px 0 8px;
+        letter-spacing: 0.01em;
+    }
+    .preview-sub {
+        font-size: 0.84rem;
+        color: var(--text-muted);
+        line-height: 1.7;
+        margin-bottom: 4px;
+    }
+
+    /* --- 3つの判断カード --- */
+    .decision-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin: 4px 0 12px;
+    }
+    .decision-card {
+        background: var(--bg-card);
+        border: 1px solid var(--gold-light);
+        border-radius: 18px;
+        padding: 16px 16px 14px;
+        box-shadow: 0 8px 22px rgba(46, 40, 36, 0.05);
+        display: flex;
+        flex-direction: column;
+    }
+    .decision-kicker {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 0.64rem;
+        letter-spacing: 0.16em;
+        color: var(--gold);
+        margin-bottom: 8px;
+    }
+    .decision-label {
+        font-size: 0.78rem;
+        color: var(--text-muted);
+        margin-bottom: 6px;
+    }
+    .decision-value {
+        font-size: 1.42rem;
+        font-weight: 700;
+        color: var(--espresso);
+        letter-spacing: 0.01em;
+        line-height: 1.3;
+        word-break: break-all;
+    }
+    .decision-note {
+        font-size: 0.72rem;
+        color: var(--text-muted);
+        line-height: 1.6;
+        margin-top: auto;
+        padding-top: 10px;
+    }
+    .cushion-track {
+        background: var(--bg-soft);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        height: 9px;
+        overflow: hidden;
+        margin: 12px 0 4px;
+    }
+    .cushion-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #e2d3b4 0%, #b08d57 100%);
+    }
+    .decision-grid.preview .decision-card {
+        background: #fbf9f5;
+        border-color: var(--border);
+        box-shadow: none;
+    }
+    .decision-grid.preview .decision-value {
+        color: #9a9086;
+    }
+    .decision-grid.preview .decision-kicker {
+        color: #b4a795;
+    }
+
+    .balance-strip {
+        font-size: 0.78rem;
+        color: var(--text-muted);
+        background: var(--bg-soft);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 9px 14px;
+        margin-bottom: 16px;
+        line-height: 1.7;
+    }
+    .balance-strip strong {
+        color: var(--espresso);
+        font-weight: 700;
+    }
+
+    /* --- アカウント表示（メールはリンク化させない） --- */
+    .account-line {
+        font-size: 0.8rem;
+        color: var(--text-muted);
+        padding: 2px 0 6px;
+        line-height: 1.6;
+    }
+    .footer-divider {
+        height: 1px;
+        background: var(--border);
+        margin: 30px 0 4px;
+        border: none;
+    }
+    .un-email {
+        color: inherit;
+        text-decoration: none;
+        pointer-events: none;
+        cursor: text;
+        -webkit-user-select: text;
+        user-select: text;
+    }
+    [data-testid="stCaptionContainer"] a {
+        color: var(--text-muted) !important;
+        text-decoration: underline dotted !important;
+        font-size: 0.8rem;
+    }
     .upgrade-title {
         font-size: 1.05rem;
         font-weight: 700;
@@ -310,6 +469,9 @@ st.markdown(
 
     @media (max-width: 520px) {
         .kpi-grid {
+            grid-template-columns: 1fr;
+        }
+        .decision-grid {
             grid-template-columns: 1fr;
         }
     }
@@ -472,7 +634,10 @@ def render_upgrade_gate(email: str, feature_name: str):
     if monthly_url:
         c2.link_button("月額 880円（税込）", monthly_url, use_container_width=True)
 
-    st.caption(f"※ 決済画面ではログイン中の「{email}」が自動入力されます。")
+    st.markdown(
+        f'<div class="account-line">※ 決済画面ではログイン中の「<span class="un-email">{safe_email_html(email)}</span>」が自動入力されます。</div>',
+        unsafe_allow_html=True,
+    )
     if st.button("決済完了後にステータスを更新する", key=f"recheck_{feature_name}", use_container_width=True):
         # 2分キャッシュを捨ててその場で再判定し、結果を次の描画で知らせる
         check_un_membership.clear()
@@ -942,16 +1107,17 @@ def persist_tax_reserve_rate(email: str, rate: int) -> bool:
 # ==========================================
 # ヘッダー＆正規ログイン画面
 # ==========================================
-st.markdown(
-    """
+def hero_html(badge_html: str = "") -> str:
+    """ラウンジのヘッダー。会員はゴールドの UN Private Member バッジを添える。"""
+    return f"""
     <div class="lounge-hero">
       <div class="lounge-brand">UN — Private Wealth Lounge</div>
       <div class="lounge-title">金持ちのキャッシュフロー</div>
       <div class="lounge-sub">お金の流れと余白を、心地よく整える場所</div>
+      {badge_html}
     </div>
-    """,
-    unsafe_allow_html=True,
-)
+    """
+
 
 if "user_email" not in st.session_state:
     st.session_state["user_email"] = ""
@@ -963,6 +1129,7 @@ if "shot_up_key" not in st.session_state:
     st.session_state["shot_up_key"] = 0
 
 if not st.session_state["user_email"] or not st.session_state["access_token"]:
+    st.markdown(hero_html(), unsafe_allow_html=True)
     if st.query_params.get("verified") == "1":
         st.success("メールアドレスの確認が完了しました。下のフォームからログインしてください。")
     tab_login, tab_signup = st.tabs(["ログイン", "はじめての方（新規登録）"])
@@ -1033,6 +1200,15 @@ if from_checkout:
             "決済直後は反映に数十秒かかることがあります。"
             "しばらく待って「決済完了後にステータスを更新する」を押してください。",
         )
+if is_member:
+    st.markdown(
+        hero_html(
+            '<div class="member-badge"><span class="diamond">◆</span> UN Private Member</div>'
+        ),
+        unsafe_allow_html=True,
+    )
+else:
+    st.markdown(hero_html('<div class="preview-chip">無料プレビュー</div>'), unsafe_allow_html=True)
 show_flash_messages()
 
 try:
@@ -1099,6 +1275,19 @@ else:
 
 st.session_state["current_stage"] = stage_label
 
+# --- 「流れ」タブの3つの判断カード用の指標 ---
+# 納税リザーブは、記録のある今年（なければ最新年）の黒字から計算する。
+dash_years = available_years(df_all)
+dash_tax_year = default_tax_year(dash_years)
+dash_tax_base = period_net_cf(df_all, dash_tax_year) if dash_tax_year != "全期間" else net_cf
+dash_tax_rate = int(st.session_state.get("tax_reserve_rate", 20))
+dash_tax_reserve = int(max(0, dash_tax_base) * (dash_tax_rate / 100.0))
+dash_tax_label = "全期間" if dash_tax_year == "全期間" else f"{dash_tax_year}年"
+# 「今月使っていいお金」は、手元資金から納税リザーブと生活費1ヶ月分を引いた余白。
+monthly_buffer = int(round(avg_monthly_out))
+spendable = max(0, current_cash - dash_tax_reserve - monthly_buffer)
+runway_pct = max(0.0, min(100.0, runway_months / 12.0 * 100.0)) if avg_monthly_out > 0 else 0.0
+
 st.markdown(
     f"""
     <div class="lounge-status">
@@ -1113,17 +1302,13 @@ st.markdown(
 )
 
 col_u1, col_u2 = st.columns([4, 1])
-col_u1.caption(f"{current_email} ・ {member_label}")
+col_u1.markdown(
+    f'<div class="account-line"><span class="un-email">{safe_email_html(current_email)}</span> ・ {html.escape(member_label)}</div>',
+    unsafe_allow_html=True,
+)
 if col_u2.button("ログアウト", use_container_width=True):
     clear_login_state()
     st.rerun()
-
-if is_member:
-    portal_url = get_secret("STRIPE_PORTAL_URL")
-    if portal_url:
-        with st.expander("ご契約管理・自動更新の停止"):
-            st.caption("お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちらからお手続きいただけます。")
-            st.link_button("契約管理・停止画面を開く", portal_url, use_container_width=True)
 
 if is_admin:
     tab_dash, tab_import, tab_vessels, tab_data, tab_admin = st.tabs(
@@ -1141,26 +1326,45 @@ with tab_dash:
     runway_str = f"{runway_months:.1f} ヶ月" if avg_monthly_out > 0 else "—"
     ret_str = f"{retention_rate:.1f}%" if total_in > 0 else "—"
 
+    if is_member:
+        st.markdown('<div class="section-title">今月の判断</div>', unsafe_allow_html=True)
+        preview_class = ""
+    else:
+        st.markdown(
+            """
+            <div class="preview-headline">税金と生活費を混ぜない。<br>今月「使っていいお金」が一目でわかる</div>
+            <div class="preview-sub">UN メンバーシップなら、使っていいお金・納税リザーブ・安心の余白（Runway）の3つが、毎月ひと目で整います。</div>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.markdown('<div class="section-title">プレビュー：今月の判断</div>', unsafe_allow_html=True)
+        preview_class = " preview"
+
     st.markdown(
         f"""
-        <div class="balance-card">
-          <div class="balance-label">現在の手元資金（目安）</div>
-          <div class="balance-value">¥{current_cash:,}</div>
-          <div class="balance-note">スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,}</div>
+        <div class="decision-grid{preview_class}">
+          <div class="decision-card">
+            <div class="decision-kicker">01 / THIS MONTH</div>
+            <div class="decision-label">今月使っていいお金（目安）</div>
+            <div class="decision-value">¥{spendable:,}</div>
+            <div class="decision-note">手元資金 ¥{current_cash:,} から、納税リザーブと生活費1ヶ月分（¥{monthly_buffer:,}）を引いた余白</div>
+          </div>
+          <div class="decision-card">
+            <div class="decision-kicker">02 / TAX RESERVE</div>
+            <div class="decision-label">納税リザーブ目安（{dash_tax_label}）</div>
+            <div class="decision-value">¥{dash_tax_reserve:,}</div>
+            <div class="decision-note">黒字 ¥{max(0, dash_tax_base):,} の {dash_tax_rate}% を、生活費と混ぜずに確保</div>
+          </div>
+          <div class="decision-card">
+            <div class="decision-kicker">03 / RUNWAY</div>
+            <div class="decision-label">安心の余白（Runway）</div>
+            <div class="decision-value">{runway_str}</div>
+            <div class="cushion-track"><div class="cushion-fill" style="width:{runway_pct:.0f}%"></div></div>
+            <div class="decision-note">平均支出 ¥{monthly_buffer:,}/月 で計算（12ヶ月で満タン）</div>
+          </div>
         </div>
-        <div class="kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-label">累計のプラス（純CF）</div>
-            <div class="kpi-val accent">¥{net_cf:+,}</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">安心の余白（Runway）</div>
-            <div class="kpi-val">{runway_str}</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">未来へ残る比率</div>
-            <div class="kpi-val">{ret_str}</div>
-          </div>
+        <div class="balance-strip">
+          現在の手元資金 <strong>¥{current_cash:,}</strong>　スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,}
         </div>
         """,
         unsafe_allow_html=True,
@@ -1168,6 +1372,9 @@ with tab_dash:
 
     if not is_member:
         render_upgrade_gate(current_email, "全機能の解放（確定申告 Pro 無制限 ＋ UN フル機能）")
+
+    with st.expander("くわしい指標を見る"):
+        st.caption(f"累計のプラス（純CF）：¥{net_cf:+,} ／ 未来へ残る比率：{ret_str}")
 
     if df_all.empty:
         st.info("確定申告 Pro でレシートを撮影するか、「記録・取込」から登録すると、ここに美しい推移が描かれます。")
@@ -1187,14 +1394,16 @@ with tab_dash:
 
         st.markdown('<div class="section-title">月ごとの流れ</div>', unsafe_allow_html=True)
         st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#b08d57", "#9c8f84"])
-        st.dataframe(monthly_df, use_container_width=True, hide_index=True)
+        with st.expander("月別の詳細データを見る"):
+            st.dataframe(monthly_df, use_container_width=True, hide_index=True)
 
         st.markdown('<div class="section-title">お金の行き先（支出の質）</div>', unsafe_allow_html=True)
         out_df = df_all[df_all["区分"] == "出金"]
         if not out_df.empty:
             attr_df = out_df.groupby("CF属性", as_index=False)["金額"].sum()
             st.bar_chart(attr_df.set_index("CF属性")["金額"], color="#b08d57")
-            st.dataframe(attr_df, use_container_width=True, hide_index=True)
+            with st.expander("支出属性の内訳を見る"):
+                st.dataframe(attr_df, use_container_width=True, hide_index=True)
 
 # ==========================================
 # タブ2：記録・取込
@@ -1570,3 +1779,20 @@ if is_admin:
                     st.bar_chart(cat_sum.set_index("category")["amount"], color="#b08d57")
                     st.dataframe(cat_sum, use_container_width=True, hide_index=True)
 
+
+# ==========================================
+# フッター：ご契約・お支払い情報（控えめなアカウント欄）
+# ==========================================
+# 契約管理はページ下部に静かに置く（画面の主役は「今月の判断」であり、
+# 解約・停止に見える大きなボタンをメイン導線にしない）。
+if is_member:
+    portal_url = get_secret("STRIPE_PORTAL_URL")
+    st.markdown('<div class="footer-divider"></div>', unsafe_allow_html=True)
+    with st.expander("ご契約・お支払い情報の確認"):
+        st.caption(
+            "お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちらからお手続きいただけます。"
+        )
+        if portal_url:
+            st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
+        else:
+            st.caption("契約管理ページのリンクは現在準備中です。")
