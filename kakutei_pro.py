@@ -1,6 +1,8 @@
 import hashlib
 import io
 import json
+import os
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -13,6 +15,8 @@ import streamlit.components.v1 as components
 from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from un_common import dedupe_row_hashes, make_row_hash, normalize_date, parse_yen
 
