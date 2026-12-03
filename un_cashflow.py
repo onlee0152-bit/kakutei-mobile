@@ -18,14 +18,22 @@ from PIL import Image, ImageOps
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from un_common import (
+    MEMBERSHIP_FREE,
+    MEMBERSHIP_MONITOR,
+    MEMBERSHIP_STRIPE,
+    calculate_dual_runway,
+    calculate_un_score,
+    classify_membership,
     dedupe_row_hashes,
     is_missing,
     lookup_membership,
     make_row_hash,
+    membership_portal_note,
     normalize_date,
     parse_id_list,
     parse_yen,
     safe_email_html,
+    should_show_stripe_portal,
 )
 
 try:
@@ -360,6 +368,69 @@ st.markdown(
     .decision-grid.preview .decision-kicker {
         color: #b4a795;
     }
+    .decision-grid.two {
+        grid-template-columns: repeat(2, 1fr);
+    }
+    .decision-value.compact {
+        font-size: 1.05rem;
+    }
+
+    /* --- UN Score（支出効率と資産ステージ） --- */
+    .un-score-card {
+        background: var(--bg-card);
+        border: 1px solid var(--gold-light);
+        border-radius: 20px;
+        padding: 18px 20px 16px;
+        margin: 0 0 16px;
+        box-shadow: 0 6px 20px rgba(46, 40, 36, 0.04);
+    }
+    .un-score-kicker {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 0.66rem;
+        letter-spacing: 0.16em;
+        color: var(--gold);
+        margin-bottom: 8px;
+    }
+    .un-score-head {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 2px;
+    }
+    .un-score-value {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 2.1rem;
+        font-weight: 600;
+        line-height: 1;
+        color: var(--espresso);
+    }
+    .un-score-max {
+        font-size: 0.78rem;
+        color: var(--text-muted);
+    }
+    .un-score-stage {
+        margin-left: auto;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: #8c6b3b;
+        letter-spacing: 0.02em;
+    }
+    .un-score-reason {
+        font-size: 0.8rem;
+        color: var(--text-muted);
+        line-height: 1.7;
+        margin-top: 8px;
+    }
+    .un-score-card.preview {
+        background: #fbf9f5;
+        border-color: var(--border);
+        box-shadow: none;
+    }
+    .un-score-card.preview .un-score-value,
+    .un-score-card.preview .un-score-stage {
+        color: #9a9086;
+    }
 
     .balance-strip {
         font-size: 0.78rem;
@@ -471,7 +542,8 @@ st.markdown(
         .kpi-grid {
             grid-template-columns: 1fr;
         }
-        .decision-grid {
+        .decision-grid,
+        .decision-grid.two {
             grid-template-columns: 1fr;
         }
     }
@@ -566,31 +638,39 @@ def build_checkout_url(base_url: str, email: str) -> str:
 
 
 @st.cache_data(ttl=120, show_spinner=False)
-def check_un_membership(email: str) -> tuple[bool, str]:
-    """UN 会員判定。判定規則は un_common.lookup_membership（Pro と完全共通）。"""
+def check_un_membership(email: str) -> tuple[bool, str, str]:
+    """UN 会員判定。戻り値は (会員か, 表示ラベル, 会員の種類)。
+
+    判定規則は un_common.lookup_membership（Pro と完全共通）。Stripe の契約が
+    確認できた人を MEMBERSHIP_STRIPE、契約なしで MONITOR_EMAILS に載っている人を
+    MEMBERSHIP_MONITOR として区別する（モニターに請求管理リンクを出さないため）。
+    """
     em = email.strip().lower()
     if not em:
-        return False, "無料プレビュー"
-    if em in get_monitor_emails():
-        return True, "UN メンバーシップ（特別枠）"
+        return False, "無料プレビュー", MEMBERSHIP_FREE
 
+    stripe_member = False
+    plan_label = ""
     api_key = get_secret("STRIPE_SECRET_KEY")
-    if not api_key or stripe is None:
-        return False, "無料プレビュー"
+    if api_key and stripe is not None:
+        try:
+            stripe_member, plan_label = lookup_membership(
+                stripe,
+                api_key,
+                em,
+                price_ids=get_membership_price_ids(),
+                product_ids=get_membership_product_ids(),
+            )
+        except Exception:
+            # 照合できなくてもモニター枠の判定は続ける（決済障害で締め出さない）
+            stripe_member, plan_label = False, ""
 
-    try:
-        is_member, plan_label = lookup_membership(
-            stripe,
-            api_key,
-            em,
-            price_ids=get_membership_price_ids(),
-            product_ids=get_membership_product_ids(),
-        )
-    except Exception:
-        return False, "無料プレビュー"
-    if is_member:
-        return True, f"UN メンバーシップ有効中（{plan_label}）"
-    return False, "無料プレビュー"
+    kind = classify_membership(em, get_monitor_emails(), stripe_member=stripe_member)
+    if kind == MEMBERSHIP_STRIPE:
+        return True, f"UN メンバーシップ有効中（{plan_label}）", kind
+    if kind == MEMBERSHIP_MONITOR:
+        return True, "UN メンバーシップ（特別枠）", kind
+    return False, "無料プレビュー", kind
 
 
 def checkout_returned() -> bool:
@@ -641,7 +721,7 @@ def render_upgrade_gate(email: str, feature_name: str):
     if st.button("決済完了後にステータスを更新する", key=f"recheck_{feature_name}", use_container_width=True):
         # 2分キャッシュを捨ててその場で再判定し、結果を次の描画で知らせる
         check_un_membership.clear()
-        ok, label = check_un_membership(email)
+        ok, label, _kind = check_un_membership(email)
         if ok:
             set_flash("success", f"{label} を確認しました。全機能が解放されています。")
         else:
@@ -834,18 +914,33 @@ def load_user_data(email: str):
     return user_row, txs, logs
 
 
-def update_user_profile(email: str, opening_balance: int, tax_reserve_rate: int, un_balance: int, stage: str):
+def update_user_profile(
+    email: str,
+    opening_balance: int,
+    tax_reserve_rate: int,
+    un_balance: int,
+    stage: str,
+    monthly_fixed_income=None,
+):
+    """un_users の本人行を更新する。
+
+    monthly_fixed_income は明示的に渡したときだけ payload に載せる。
+    （SQL マイグレーション前の DB でも、他の保存が巻き添えで失敗しないように）
+    """
+    payload = {
+        "opening_balance": int(opening_balance),
+        "tax_reserve_rate": int(tax_reserve_rate),
+        "un_balance": int(un_balance),
+        "current_stage": stage,
+        "updated_at": datetime.utcnow().isoformat() + "Z",
+    }
+    if monthly_fixed_income is not None:
+        payload["monthly_fixed_income"] = int(monthly_fixed_income)
     sb_request(
         "PATCH",
         "un_users",
         {"user_email": f"eq.{email.strip().lower()}"},
-        payload={
-            "opening_balance": int(opening_balance),
-            "tax_reserve_rate": int(tax_reserve_rate),
-            "un_balance": int(un_balance),
-            "current_stage": stage,
-            "updated_at": datetime.utcnow().isoformat() + "Z",
-        },
+        payload=payload,
     )
 
 
@@ -1089,6 +1184,32 @@ def period_net_cf(df, year: str) -> int:
     return inflow - outflow
 
 
+def persist_monthly_fixed_income(email: str, amount: int) -> tuple[bool, str]:
+    """毎月の固定収入を保存する。列が未作成なら、何を実行すべきかを返す。"""
+    try:
+        update_user_profile(
+            email,
+            int(st.session_state.get("opening_balance", 500000)),
+            int(st.session_state.get("tax_reserve_rate", 20)),
+            int(st.session_state.get("un_balance", 0)),
+            st.session_state.get("current_stage", "Stage 1：整頓のはじまり"),
+            monthly_fixed_income=int(amount),
+        )
+        return True, ""
+    except Exception as exc:
+        message = str(exc)
+        if any(
+            token in message
+            for token in ("PGRST204", "monthly_fixed_income", "column", "Could not find")
+        ):
+            return False, (
+                "毎月の固定収入の列がデータベースにまだありません。"
+                "Supabase の SQL Editor で sql/supabase_rls_and_rpc.sql の"
+                "「monthly_fixed_income」の ALTER TABLE を実行してから、もう一度保存してください。"
+            )
+        return False, f"毎月の固定収入を保存できませんでした: {message}"
+
+
 def persist_tax_reserve_rate(email: str, rate: int) -> bool:
     """スライダー変更を un_users に保存する。失敗しても画面は止めない。"""
     try:
@@ -1190,7 +1311,7 @@ is_admin = current_email in get_admin_emails()
 from_checkout = checkout_returned()
 if from_checkout:
     check_un_membership.clear()
-is_member, member_label = check_un_membership(current_email)
+is_member, member_label, membership_kind = check_un_membership(current_email)
 if from_checkout:
     if is_member:
         set_flash("success", "メンバーシップを確認しました。すべての機能が解放されています。")
@@ -1223,6 +1344,8 @@ except Exception as exc:
 st.session_state["opening_balance"] = int(user_row.get("opening_balance", 500000))
 st.session_state["tax_reserve_rate"] = int(user_row.get("tax_reserve_rate", 20))
 st.session_state["un_balance"] = int(user_row.get("un_balance", 0))
+# 列がまだ無い DB（SQL マイグレーション前）でも 0 で動く。
+st.session_state["monthly_fixed_income"] = int(parse_yen(user_row.get("monthly_fixed_income", 0)))
 
 # --- 集計・計算 ---
 if tx_rows:
@@ -1259,19 +1382,18 @@ runway_months = (current_cash / avg_monthly_out) if avg_monthly_out > 0 else 0.0
 retention_rate = ((net_cf + invest_out) / total_in * 100.0) if total_in > 0 else 0.0
 watch_ratio = (watch_out / total_out * 100.0) if total_out > 0 else 0.0
 
-score = sum(
-    [
-        (total_in > 0) and (total_out > 0),
-        (retention_rate >= 10.0) and (watch_ratio < 20.0),
-        runway_months >= 3.0,
-    ]
+# 毎月の固定収入（給与など・手取り）。入金記録が無い月でも収入として数える。
+monthly_fixed_income = int(st.session_state["monthly_fixed_income"])
+avg_monthly_in = (total_in / months_count) if total_in > 0 else 0.0
+
+# UN Score（支出効率と資産ステージ）。固定収入は期間分を収入に足して評価する。
+un_score = calculate_un_score(
+    income=total_in + monthly_fixed_income * months_count,
+    expense=total_out,
+    invest=invest_out,
+    watch=watch_out,
 )
-if score == 3:
-    stage_label = "Stage 3：循環（好機待機）"
-elif score == 2:
-    stage_label = "Stage 2：流れの安定"
-else:
-    stage_label = "Stage 1：整頓のはじまり"
+stage_label = un_score["stage"]
 
 st.session_state["current_stage"] = stage_label
 
@@ -1287,6 +1409,15 @@ dash_tax_label = "全期間" if dash_tax_year == "全期間" else f"{dash_tax_ye
 monthly_buffer = int(round(avg_monthly_out))
 spendable = max(0, current_cash - dash_tax_reserve - monthly_buffer)
 runway_pct = max(0.0, min(100.0, runway_months / 12.0 * 100.0)) if avg_monthly_out > 0 else 0.0
+
+# 2つのRunway（今のまま / 会社を辞めたら）。納税リザーブを除いた手元資金が土台。
+runway_dual = calculate_dual_runway(
+    current_cash=current_cash,
+    tax_reserve=dash_tax_reserve,
+    avg_monthly_out=avg_monthly_out,
+    monthly_fixed_income=monthly_fixed_income,
+    avg_variable_income=avg_monthly_in,
+)
 
 st.markdown(
     f"""
@@ -1360,11 +1491,48 @@ with tab_dash:
             <div class="decision-label">安心の余白（Runway）</div>
             <div class="decision-value">{runway_str}</div>
             <div class="cushion-track"><div class="cushion-fill" style="width:{runway_pct:.0f}%"></div></div>
-            <div class="decision-note">平均支出 ¥{monthly_buffer:,}/月 で計算（12ヶ月で満タン）</div>
+            <div class="decision-note">平均支出 ¥{monthly_buffer:,}/月 で計算（12ヶ月で満タン）。下の「2つのRunway」で今のまま・退職後を比較できます</div>
           </div>
         </div>
         <div class="balance-strip">
-          現在の手元資金 <strong>¥{current_cash:,}</strong>　スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,}
+          現在の手元資金 <strong>¥{current_cash:,}</strong>　スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,} ／ 毎月の固定収入 ¥{monthly_fixed_income:,}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(
+        f"""
+        <div class="un-score-card{preview_class}">
+          <div class="un-score-kicker">UN SCORE — 支出効率と資産ステージ</div>
+          <div class="un-score-head">
+            <span class="un-score-value">{un_score['score']}</span>
+            <span class="un-score-max">/ 100</span>
+            <span class="un-score-stage">{html.escape(un_score['stage'])}</span>
+          </div>
+          <div class="cushion-track"><div class="cushion-fill" style="width:{un_score['score']}%"></div></div>
+          <div class="un-score-reason">{html.escape(un_score['feedback'])}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown('<div class="section-title">2つのRunway（余白の見方）</div>', unsafe_allow_html=True)
+    st.markdown(
+        f"""
+        <div class="decision-grid two{preview_class}">
+          <div class="decision-card">
+            <div class="decision-kicker">01 / KEEP GOING</div>
+            <div class="decision-label">今のペースなら（固定収入あり）</div>
+            <div class="decision-value compact">{html.escape(runway_dual['now_label'])}</div>
+            <div class="decision-note">毎月の収入：固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,} ／ 平均支出 ¥{monthly_buffer:,}</div>
+          </div>
+          <div class="decision-card">
+            <div class="decision-kicker">02 / IF YOU QUIT</div>
+            <div class="decision-label">会社を辞めたら（固定収入ゼロ）</div>
+            <div class="decision-value compact">{html.escape(runway_dual['quit_label'])}</div>
+            <div class="decision-note">納税リザーブを除いた手元資金 ¥{runway_dual['net_cash']:,} ÷ 平均支出 ¥{monthly_buffer:,}/月</div>
+          </div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -1393,6 +1561,11 @@ with tab_dash:
         monthly_df = pd.DataFrame(m_rows)
 
         st.markdown('<div class="section-title">月ごとの流れ</div>', unsafe_allow_html=True)
+        if monthly_fixed_income > 0:
+            st.caption(
+                f"グラフは入金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,} は、"
+                "上のスコアとRunwayに自動で反映しています（毎月の入金記録は不要）。"
+            )
         st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#b08d57", "#9c8f84"])
         with st.expander("月別の詳細データを見る"):
             st.dataframe(monthly_df, use_container_width=True, hide_index=True)
@@ -1498,7 +1671,27 @@ with tab_import:
                     else:
                         st.warning("同じ内容の入金がすでに登録されています。")
 
-        st.markdown('<div class="section-title">3. スタート時の手元資金</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-title">3. 毎月の固定収入とスタート時の手元資金</div>', unsafe_allow_html=True)
+        fixed_value = st.number_input(
+            "毎月の固定収入（手取り・税引後・円）",
+            min_value=0,
+            step=10000,
+            value=int(st.session_state.get("monthly_fixed_income", 0)),
+            help="給与など、毎月決まって入る金額（税引後）。一度設定すれば毎月入力する必要はありません。",
+        )
+        st.caption(
+            "給与を毎月「入金」としても記録している場合は、二重計上を避けるためどちらか一方にしてください。"
+        )
+        if st.button("固定収入を保存", use_container_width=True):
+            saved, message = persist_monthly_fixed_income(current_email, int(fixed_value))
+            if saved:
+                st.session_state["monthly_fixed_income"] = int(fixed_value)
+                set_flash("success", "毎月の固定収入を保存しました。")
+                st.rerun()
+            else:
+                st.warning(message)
+
+        st.markdown("")
         st.caption("「記録を開始した時点」の口座＋現金の合計です。現在の残高ではありません。")
         new_bal = st.number_input("記録開始時点の手元資金（円）", min_value=0, step=50000, value=st.session_state["opening_balance"])
         st.caption("※ ここを変えると、その後に登録済みの取引が改めて加算されます。")
@@ -1786,13 +1979,20 @@ if is_admin:
 # 契約管理はページ下部に静かに置く（画面の主役は「今月の判断」であり、
 # 解約・停止に見える大きなボタンをメイン導線にしない）。
 if is_member:
-    portal_url = get_secret("STRIPE_PORTAL_URL")
     st.markdown('<div class="footer-divider"></div>', unsafe_allow_html=True)
     with st.expander("ご契約・お支払い情報の確認"):
-        st.caption(
-            "お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちらからお手続きいただけます。"
-        )
-        if portal_url:
-            st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
+        if should_show_stripe_portal(membership_kind):
+            st.caption(
+                "お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちらからお手続きいただけます。"
+            )
+            portal_url = get_secret("STRIPE_PORTAL_URL")
+            if portal_url:
+                st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
+            else:
+                st.caption("契約管理ページのリンクは現在準備中です。")
         else:
-            st.caption("契約管理ページのリンクは現在準備中です。")
+            # モニター特別枠など、Stripe で決済していない枠では請求管理リンクを出さない
+            st.caption(
+                membership_portal_note(membership_kind)
+                or "現在の枠では Stripe 決済は不要です。"
+            )

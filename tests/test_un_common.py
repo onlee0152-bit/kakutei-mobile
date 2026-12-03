@@ -11,17 +11,23 @@ from datetime import date, datetime
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from un_common import (  # noqa: E402
+    MONITOR_PORTAL_NOTE,
+    calculate_dual_runway,
+    calculate_un_score,
+    classify_membership,
     clean_text,
     dedupe_row_hashes,
     is_missing,
     lookup_membership,
     make_row_hash,
+    membership_portal_note,
     normalize_date,
     parse_id_list,
     parse_yen,
     records_signature,
     choose_membership,
     safe_email_html,
+    should_show_stripe_portal,
     transaction_patch_payload,
 )
 
@@ -299,6 +305,155 @@ class LookupMembershipTest(unittest.TestCase):
         self.assertEqual(lookup_membership(None, "sk_test", "a@example.com"), (False, ""))
         self.assertEqual(lookup_membership(fake, "", "a@example.com"), (False, ""))
         self.assertEqual(lookup_membership(fake, "sk_test", ""), (False, ""))
+
+
+class MembershipKindTest(unittest.TestCase):
+    def test_stripe_member_wins_over_monitor_list(self):
+        # モニター枠でも実際に Stripe で契約していれば、解約導線を消さない
+        self.assertEqual(
+            classify_membership("a@example.com", ["a@example.com"], stripe_member=True),
+            "stripe",
+        )
+
+    def test_monitor_without_stripe_subscription(self):
+        self.assertEqual(
+            classify_membership("a@example.com", ["a@example.com"]), "monitor"
+        )
+
+    def test_free(self):
+        self.assertEqual(classify_membership("a@example.com", ["b@example.com"]), "free")
+        self.assertEqual(classify_membership("", []), "free")
+
+    def test_email_matching_is_case_and_space_insensitive(self):
+        self.assertEqual(
+            classify_membership(" A@Example.com ", ["a@example.com"]), "monitor"
+        )
+
+    def test_portal_only_for_stripe(self):
+        self.assertTrue(should_show_stripe_portal("stripe"))
+        self.assertFalse(should_show_stripe_portal("monitor"))
+        self.assertFalse(should_show_stripe_portal("passcode"))
+        self.assertFalse(should_show_stripe_portal("free"))
+        self.assertFalse(should_show_stripe_portal(""))
+        self.assertFalse(should_show_stripe_portal(None))
+
+    def test_monitor_note(self):
+        self.assertEqual(membership_portal_note("monitor"), MONITOR_PORTAL_NOTE)
+        self.assertEqual(MONITOR_PORTAL_NOTE, "モニター特別枠としてご利用中です（Stripe決済不要）")
+        self.assertEqual(membership_portal_note("stripe"), "")
+        self.assertEqual(membership_portal_note("free"), "")
+
+
+class CalculateUnScoreTest(unittest.TestCase):
+    def test_strong_surplus_without_waste(self):
+        result = calculate_un_score(income=1_300_000, expense=150_000)
+        self.assertEqual(result["score"], 60)
+        self.assertEqual(result["stage"], "Stage 3：循環（好機待機）")
+        self.assertTrue(result["feedback"])
+
+    def test_invest_ratio_adds_points(self):
+        base = calculate_un_score(income=1_000_000, expense=500_000)
+        invested = calculate_un_score(income=1_000_000, expense=500_000, invest=75_000)
+        self.assertGreater(invested["score"], base["score"])
+        self.assertEqual(invested["invest_ratio"], 15.0)
+
+    def test_watch_ratio_deducts_points(self):
+        clean = calculate_un_score(income=1_000_000, expense=500_000, invest=75_000)
+        wasted = calculate_un_score(
+            income=1_000_000, expense=500_000, invest=75_000, watch=100_000
+        )
+        self.assertLess(wasted["score"], clean["score"])
+        self.assertEqual(wasted["watch_ratio"], 20.0)
+
+    def test_negative_surplus_never_goes_below_zero(self):
+        result = calculate_un_score(
+            income=400_000, expense=600_000, invest=0, watch=300_000
+        )
+        self.assertEqual(result["score"], 0)
+        self.assertEqual(result["stage"], "Stage 1：整頓のはじまり")
+        self.assertLess(result["surplus"], 0)
+
+    def test_missing_data_gives_zero_with_guidance(self):
+        empty = calculate_un_score()
+        self.assertEqual(empty["score"], 0)
+        self.assertIn("記録", empty["feedback"])
+        no_income = calculate_un_score(income=0, expense=100_000)
+        self.assertIn("固定収入", no_income["feedback"])
+        no_expense = calculate_un_score(income=300_000, expense=0)
+        self.assertIn("支出", no_expense["feedback"])
+
+    def test_stage_follows_score(self):
+        best = calculate_un_score(income=1_000_000, expense=100_000, invest=100_000)
+        self.assertLessEqual(best["score"], 100)
+        self.assertEqual(best["stage"], "Stage 4：資産が働く")
+        for income, expense in ((300_000, 300_000), (1_000_000, 600_000), (1_000_000, 300_000)):
+            self.assertIn("Stage", calculate_un_score(income=income, expense=expense)["stage"])
+
+    def test_yen_strings_are_parsed(self):
+        result = calculate_un_score(income="¥1,000,000", expense="500,000")
+        self.assertEqual(result["surplus"], 500_000)
+
+
+class CalculateDualRunwayTest(unittest.TestCase):
+    def test_surplus_shows_monthly_plus(self):
+        result = calculate_dual_runway(
+            current_cash=1_000_000,
+            tax_reserve=200_000,
+            avg_monthly_out=300_000,
+            monthly_fixed_income=350_000,
+            avg_variable_income=20_000,
+        )
+        self.assertEqual(result["monthly_surplus"], 70_000)
+        self.assertEqual(result["now_label"], "黒字ペース（毎月 +¥70,000）")
+        self.assertIsNone(result["now_months"])
+        self.assertEqual(result["quit_label"], "あと 2.7 ヶ月")
+        self.assertEqual(result["net_cash"], 800_000)
+
+    def test_deficit_counts_down_both_scenarios(self):
+        result = calculate_dual_runway(
+            current_cash=900_000,
+            tax_reserve=100_000,
+            avg_monthly_out=250_000,
+            monthly_fixed_income=0,
+            avg_variable_income=100_000,
+        )
+        self.assertEqual(result["monthly_surplus"], -150_000)
+        self.assertEqual(result["now_label"], "あと 5.3 ヶ月")
+        self.assertEqual(result["quit_label"], "あと 3.2 ヶ月")
+
+    def test_quitting_uses_cash_after_tax_reserve(self):
+        result = calculate_dual_runway(
+            current_cash=600_000, tax_reserve=600_000, avg_monthly_out=100_000
+        )
+        self.assertEqual(result["net_cash"], 0)
+        self.assertEqual(result["quit_label"], "あと 0.0 ヶ月")
+
+    def test_break_even(self):
+        result = calculate_dual_runway(
+            current_cash=500_000,
+            avg_monthly_out=300_000,
+            monthly_fixed_income=300_000,
+        )
+        self.assertEqual(result["monthly_surplus"], 0)
+        self.assertEqual(result["now_label"], "収支均衡（余白キープ）")
+
+    def test_no_expense_history_is_dash(self):
+        result = calculate_dual_runway(
+            current_cash=500_000, avg_monthly_out=0, monthly_fixed_income=200_000
+        )
+        self.assertEqual(result["now_label"], "—")
+        self.assertEqual(result["quit_label"], "—")
+
+    def test_negative_values_are_clamped(self):
+        result = calculate_dual_runway(
+            current_cash=-100_000,
+            tax_reserve=-50_000,
+            avg_monthly_out=-300_000,
+            monthly_fixed_income=-200_000,
+        )
+        self.assertEqual(result["net_cash"], 0)
+        self.assertEqual(result["monthly_fixed_income"], 0)
+        self.assertEqual(result["now_label"], "—")
 
 
 class TransactionPatchPayloadTest(unittest.TestCase):
