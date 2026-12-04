@@ -502,9 +502,13 @@ st.markdown(
         font-size: 0.8rem;
     }
 
-    /* --- レシートの「撮影」「ファイル選択」ボタン（Pro と同じ表記） --- */
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"],
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"] {
+    /* --- アップローダは「日本語のボタン1つ」だけにする（Pro と同じ表記） ---
+       ラベル（同じ言葉の見出し）と英語の説明文は、ボタンと重複するので出さない。 */
+    [data-testid="stFileUploader"] label[data-testid="stWidgetLabel"],
+    [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"] {
+        display: none !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn] {
         font-size: 0 !important;
         line-height: 0 !important;
         background-color: var(--espresso) !important;
@@ -513,29 +517,29 @@ st.markdown(
         border-radius: 10px !important;
         padding: 8px 16px !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"] > *,
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"] svg,
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"] span,
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"] > *,
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"] svg,
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"] span {
+    [data-testid="stFileUploader"] button[data-pro-btn] > *,
+    [data-testid="stFileUploader"] button[data-pro-btn] svg,
+    [data-testid="stFileUploader"] button[data-pro-btn] span {
         display: none !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn]::after {
+        display: inline-block;
+        font-size: 0.9rem !important;
+        line-height: 1.4 !important;
+        font-weight: 600;
+        color: #faf7f2;
     }
     [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after {
         content: "撮影";
-        display: inline-block;
-        font-size: 0.9rem !important;
-        line-height: 1.4 !important;
-        font-weight: 600;
-        color: #faf7f2;
     }
     [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after {
-        content: "ファイル選択";
-        display: inline-block;
-        font-size: 0.9rem !important;
-        line-height: 1.4 !important;
-        font-weight: 600;
-        color: #faf7f2;
+        content: "画像・PDFを選択";
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="screenshot"]::after {
+        content: "スクショを選択";
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="excel"]::after {
+        content: "Excel・CSVを選択";
     }
     .upgrade-title {
         font-size: 1.05rem;
@@ -1167,35 +1171,54 @@ def apply_camera_capture_preference():
 
     st.camera_input は前後のカメラを選べず、PC・スマホで挙動が揃わないため、
     アップローダの input に capture="environment" を付けてカメラを起動する。
-    「画像・PDFを選ぶ」側はカメラを開かず、ファイル選択のままにする。
+    「画像・PDFを選択」「スクショを選択」側はカメラを開かず、ファイル選択のままにする。
     """
     components.html(
         """
         <script>
         (function() {
+            // ラベルは label_visibility="collapsed" で隠しているため、文字ではなく
+            // ウィジェットの key（st-key-...）と aria-label で種類を見分ける。
+            function keyOf(box) {
+                const holder = box.parentElement;
+                if (!holder) return "";
+                for (const cls of Array.from(holder.classList)) {
+                    if (cls.indexOf("st-key-") === 0) return cls.slice(7);
+                }
+                return "";
+            }
+            function kindOf(box) {
+                const key = keyOf(box);
+                if (key.indexOf("un_cam_up_") === 0 || key.indexOf("cam_up_") === 0) return "camera";
+                if (key.indexOf("shot_up_") === 0) return "screenshot";
+                if (key.indexOf("excel_") === 0) return "excel";
+                if (key.indexOf("un_receipt_upload_") === 0 || key.indexOf("up_") === 0) return "upload";
+                const zone = box.querySelector('[data-testid="stFileUploaderDropzone"]');
+                const label = (zone && zone.getAttribute("aria-label")) || box.innerText || "";
+                if (label.indexOf("撮影") >= 0) return "camera";
+                if (label.indexOf("スクショ") >= 0) return "screenshot";
+                if (label.indexOf("Excel") >= 0) return "excel";
+                if (label.indexOf("画像") >= 0 || label.indexOf("PDF") >= 0) return "upload";
+                return "";
+            }
             function bindCaptureInputs() {
                 const doc = (window.parent && window.parent.document) || document;
                 const uploaders = doc.querySelectorAll('[data-testid="stFileUploader"]');
                 uploaders.forEach(function(box) {
-                    const txt = box.innerText || "";
+                    const kind = kindOf(box);
+                    if (!kind) return;
                     const inp = box.querySelector('input[type="file"]');
                     const btn = box.querySelector('button');
-                    if (txt.includes("撮影")) {
-                        if (inp) {
+                    if (inp) {
+                        if (kind === "camera") {
                             inp.setAttribute("accept", "image/*");
                             inp.setAttribute("capture", "environment");
-                        }
-                        if (btn && btn.getAttribute("data-pro-btn") !== "camera") {
-                            btn.setAttribute("data-pro-btn", "camera");
-                        }
-                    } else if (txt.includes("画像・PDFを選ぶ")) {
-                        if (inp) {
+                        } else {
                             inp.removeAttribute("capture");
-                            inp.setAttribute("accept", "image/*,application/pdf,.heic");
                         }
-                        if (btn && btn.getAttribute("data-pro-btn") !== "upload") {
-                            btn.setAttribute("data-pro-btn", "upload");
-                        }
+                    }
+                    if (btn && btn.getAttribute("data-pro-btn") !== kind) {
+                        btn.setAttribute("data-pro-btn", kind);
                     }
                 });
             }
@@ -2014,6 +2037,7 @@ with tab_capture:
                 type=["jpg", "jpeg", "png", "webp", "heic"],
                 accept_multiple_files=False,
                 key=f"un_cam_up_{cam_key}",
+                label_visibility="collapsed",
             )
             if cam_file is not None:
                 raw_check = cam_file.getvalue() or b""
@@ -2045,10 +2069,11 @@ with tab_capture:
 
             up_key = st.session_state.setdefault("un_receipt_up_key", 0)
             picked = st.file_uploader(
-                "画像・PDFを選ぶ",
+                "画像・PDFを選択",
                 type=["jpg", "jpeg", "png", "webp", "heic", "pdf"],
                 accept_multiple_files=True,
                 key=f"un_receipt_upload_{up_key}",
+                label_visibility="collapsed",
             )
             if picked:
                 attempted = False
@@ -2216,9 +2241,10 @@ with tab_import:
 
         st.markdown('<div class="section-title">1. スマート決済（PayPay・クレカ等）のスクショ読取</div>', unsafe_allow_html=True)
         shot_file = st.file_uploader(
-            "利用履歴スクショを選択",
+            "スクショを選択",
             type=["jpg", "jpeg", "png", "webp"],
             key=f"shot_up_{st.session_state['shot_up_key']}",
+            label_visibility="collapsed",
         )
         if shot_file is not None and st.button("スクショから抽出して保存", use_container_width=True):
             with st.spinner("履歴を読み取っています..."):
@@ -2394,9 +2420,10 @@ with tab_import:
         with st.expander("過去のExcel / CSVデータを一括取り込み（移行・バックアップ用）"):
             st.caption("確定申告 Pro で作成した過去の Excel / CSV がある場合は、ここからまとめて合体できます（重複は自動でスキップ）。")
             excel_files = st.file_uploader(
-                "Excel (.xlsx) / CSV ファイルを選択",
+                "Excel・CSVを選択",
                 type=["xlsx", "csv"],
                 accept_multiple_files=True,
+                label_visibility="collapsed",
             )
             if excel_files and st.button("クラウドへ一括保存する", use_container_width=True):
                 rows_to_save = []
