@@ -53,6 +53,12 @@ st.set_page_config(
 st.markdown(
     """
     <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap');
+
+    html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
+        background-color: #faf7f2 !important;
+        font-family: "Noto Sans JP", -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif !important;
+    }
     [data-testid="stHeader"],
     [data-testid="stToolbar"],
     #MainMenu,
