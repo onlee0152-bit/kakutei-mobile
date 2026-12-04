@@ -42,7 +42,6 @@ from un_common import (
     parse_yen,
     safe_email_html,
     should_show_stripe_portal,
-    summarize_essential_items,
     summarize_fixed_items,
 )
 from un_edit import (
@@ -501,6 +500,42 @@ st.markdown(
         color: var(--text-muted) !important;
         text-decoration: underline dotted !important;
         font-size: 0.8rem;
+    }
+
+    /* --- レシートの「撮影」「ファイル選択」ボタン（Pro と同じ表記） --- */
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"],
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"] {
+        font-size: 0 !important;
+        line-height: 0 !important;
+        background-color: var(--espresso) !important;
+        color: #faf7f2 !important;
+        border: none !important;
+        border-radius: 10px !important;
+        padding: 8px 16px !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"] > *,
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"] svg,
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"] span,
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"] > *,
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"] svg,
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"] span {
+        display: none !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after {
+        content: "撮影";
+        display: inline-block;
+        font-size: 0.9rem !important;
+        line-height: 1.4 !important;
+        font-weight: 600;
+        color: #faf7f2;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after {
+        content: "ファイル選択";
+        display: inline-block;
+        font-size: 0.9rem !important;
+        line-height: 1.4 !important;
+        font-weight: 600;
+        color: #faf7f2;
     }
     .upgrade-title {
         font-size: 1.05rem;
@@ -1185,6 +1220,62 @@ def apply_camera_capture_preference():
     )
 
 
+def relax_text_input_autofill():
+    """ブラウザの自動入力（DEL-0000000015 など）を、ログイン以外の入力欄から外す。
+
+    メールアドレス・パスワードを含むフォーム（ログイン・新規登録）はそのままにし、
+    項目名・取引先・メモのような業務入力にだけ autocomplete="off" を付ける。
+    """
+    components.html(
+        """
+        <script>
+        (function() {
+            function relaxAutofill() {
+                const doc = (window.parent && window.parent.document) || document;
+                const fields = doc.querySelectorAll('input[type="text"], input:not([type]), textarea');
+                fields.forEach(function(el) {
+                    if (el.dataset.unAutofill === "1") {
+                        return;
+                    }
+                    if (el.type === "email" || el.type === "password") {
+                        return;
+                    }
+                    const form = el.closest("form");
+                    if (form && form.querySelector('input[type="password"], input[type="email"]')) {
+                        // ログイン・新規登録のフィールドはブラウザの自動入力に任せる
+                        return;
+                    }
+                    el.setAttribute("autocomplete", "off");
+                    el.setAttribute("data-lpignore", "true");
+                    el.setAttribute("data-form-type", "other");
+                    el.setAttribute("data-1p-ignore", "true");
+                    el.dataset.unAutofill = "1";
+                });
+            }
+            relaxAutofill();
+            [100, 300, 700, 1500].forEach(function(ms) {
+                setTimeout(relaxAutofill, ms);
+            });
+            try {
+                const doc = (window.parent && window.parent.document) || document;
+                if (doc && doc.body && !doc.body._unAutofillObserver) {
+                    doc.body._unAutofillObserver = true;
+                    const obs = new MutationObserver(function() {
+                        relaxAutofill();
+                    });
+                    obs.observe(doc.body, { childList: true, subtree: true });
+                }
+            } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
+relax_text_input_autofill()
+
+
 def parse_smartpay_screenshot(img_bytes: bytes) -> list[dict]:
     api_key = get_secret("GEMINI_API_KEY")
     if not api_key:
@@ -1309,36 +1400,6 @@ def persist_fixed_items(email: str, items) -> tuple[bool, str]:
                 "「fixed_items」の ALTER TABLE を実行してから、もう一度保存してください。"
             )
         return False, f"毎月の固定収支を保存できませんでした: {message}"
-
-
-def persist_essential_items(email: str, items) -> tuple[bool, str]:
-    """毎月必ず発生する生活費（変動必須費）を保存する。
-
-    列が未作成なら、何を実行すべきかを返す（fixed_items と同じ扱い）。
-    """
-    clean_items = normalize_essential_items(items)
-    try:
-        update_user_profile(
-            email,
-            int(st.session_state.get("opening_balance", 500000)),
-            int(st.session_state.get("tax_reserve_rate", 20)),
-            int(st.session_state.get("un_balance", 0)),
-            st.session_state.get("current_stage", "Stage 1：整頓のはじまり"),
-            essential_items=clean_items,
-        )
-        return True, ""
-    except Exception as exc:
-        message = str(exc)
-        if any(
-            token in message
-            for token in ("PGRST204", "essential_items", "column", "Could not find")
-        ):
-            return False, (
-                "変動必須費の列がデータベースにまだありません。"
-                "Supabase の SQL Editor で sql/supabase_rls_and_rpc.sql の"
-                "「essential_items」の ALTER TABLE を実行してから、もう一度保存してください。"
-            )
-        return False, f"変動必須費を保存できませんでした: {message}"
 
 
 def persist_tax_reserve_rate(email: str, rate: int) -> bool:
@@ -1627,8 +1688,8 @@ st.session_state["fixed_items"] = normalize_fixed_items(
     legacy_fixed_income=user_row.get("monthly_fixed_income", 0),
 )
 st.session_state["monthly_fixed_income"] = summarize_fixed_items(st.session_state["fixed_items"])[0]
-# 毎月必ず発生する生活費（電気・水道・ガス・通信・食費など）。列が無い DB でも [] で動く。
-st.session_state["essential_items"] = normalize_essential_items(user_row.get("essential_items"))
+# 変動必須費（essential_items）は画面から廃止した。DB に残っていても読まない。
+# 電気・ガス・食費のような毎月変わる生活費は、「撮影」または「記録」で実額を入れる。
 
 # --- 集計・計算 ---
 if tx_rows:
@@ -1671,21 +1732,17 @@ watch_ratio = (watch_out / total_out * 100.0) if total_out > 0 else 0.0
 # 入金・支払いの記録がない月でも、ここの金額は収入・支出として数える。
 fixed_items = st.session_state["fixed_items"]
 monthly_fixed_income, monthly_fixed_expense = summarize_fixed_items(fixed_items)
-# 毎月必ず出ていく生活費（変動必須費）。金額は毎月違っても、必ず発生する分。
-essential_items = st.session_state["essential_items"]
-monthly_essential_expense = summarize_essential_items(essential_items)
 avg_monthly_in = (total_in / months_count) if total_in > 0 else 0.0
-# 毎月の支出 = 変動支出の平均（記録した出金）＋ 固定費 ＋ 変動必須費。
+# 毎月の支出 = 変動支出の平均（記録した出金）＋ 固定費。
 monthly_variable_out = int(round(avg_monthly_out))
-monthly_total_out = monthly_variable_out + monthly_fixed_expense + monthly_essential_expense
+monthly_total_out = monthly_variable_out + monthly_fixed_expense
 runway_months = (current_cash / monthly_total_out) if monthly_total_out > 0 else 0.0
 
-# UN Score（支出効率と資産ステージ）。固定収入は期間分を収入に、固定費と変動必須費は支出に足して評価する。
+# UN Score（支出効率と資産ステージ）。固定収入は期間分を収入に、固定費は支出に足して評価する。
 un_score = calculate_un_score(
     income=total_in + monthly_fixed_income * months_count,
     expense=total_out,
     fixed_monthly_expense=monthly_fixed_expense,
-    essential_monthly_expense=monthly_essential_expense,
     invest=invest_out,
     watch=watch_out,
 )
@@ -1714,7 +1771,6 @@ runway_dual = calculate_dual_runway(
     monthly_fixed_income=monthly_fixed_income,
     avg_variable_income=avg_monthly_in,
     fixed_monthly_expense=monthly_fixed_expense,
-    essential_monthly_expense=monthly_essential_expense,
 )
 
 st.markdown(
@@ -1797,7 +1853,7 @@ with tab_dash:
             <div class="decision-kicker">01 / THIS MONTH</div>
             <div class="decision-label">今月使っていいお金（目安）</div>
             <div class="decision-value">¥{spendable:,}</div>
-            <div class="decision-note">手元資金 ¥{current_cash:,} から、納税リザーブと毎月の支出（固定費 ¥{monthly_fixed_expense:,} ＋ 変動必須費 ¥{monthly_essential_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）を引いた余白</div>
+            <div class="decision-note">手元資金 ¥{current_cash:,} から、納税リザーブと毎月の支出（固定費 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）を引いた余白</div>
           </div>
           <div class="decision-card">
             <div class="decision-kicker">02 / TAX RESERVE</div>
@@ -1810,11 +1866,11 @@ with tab_dash:
             <div class="decision-label">安心の余白（Runway）</div>
             <div class="decision-value">{runway_str}</div>
             <div class="cushion-track"><div class="cushion-fill" style="width:{runway_pct:.0f}%"></div></div>
-            <div class="decision-note">毎月の支出 ¥{monthly_buffer:,}/月（固定費 ¥{monthly_fixed_expense:,} ＋ 変動必須費 ¥{monthly_essential_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）で計算（12ヶ月で満タン）。下の「2つのRunway」で今のまま・退職後を比較できます</div>
+            <div class="decision-note">毎月の支出 ¥{monthly_buffer:,}/月（固定費 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）で計算（12ヶ月で満タン）。下の「2つのRunway」で今のまま・退職後を比較できます</div>
           </div>
         </div>
         <div class="balance-strip">
-          現在の手元資金 <strong>¥{current_cash:,}</strong>　スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,} ／ 毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,}・変動必須費 ¥{monthly_essential_expense:,}
+          現在の手元資金 <strong>¥{current_cash:,}</strong>　スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,} ／ 毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,}
         </div>
         """,
         unsafe_allow_html=True,
@@ -1844,13 +1900,13 @@ with tab_dash:
             <div class="decision-kicker">01 / KEEP GOING</div>
             <div class="decision-label">今のペースなら（固定収入あり）</div>
             <div class="decision-value compact">{html.escape(runway_dual['now_label'])}</div>
-            <div class="decision-note">毎月の収入：固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,} ／ 毎月の支出：固定費 ¥{monthly_fixed_expense:,} ＋ 変動必須費 ¥{monthly_essential_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}</div>
+            <div class="decision-note">毎月の収入：固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,} ／ 毎月の支出：固定費 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}</div>
           </div>
           <div class="decision-card">
             <div class="decision-kicker">02 / IF YOU QUIT</div>
             <div class="decision-label">会社を辞めたら（固定収入ゼロ）</div>
             <div class="decision-value compact">{html.escape(runway_dual['quit_label'])}</div>
-            <div class="decision-note">納税リザーブを除いた手元資金 ¥{runway_dual['net_cash']:,} ÷ 毎月の支出 ¥{monthly_buffer:,}/月（固定費 ¥{monthly_fixed_expense:,} ＋ 変動必須費 ¥{monthly_essential_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）</div>
+            <div class="decision-note">納税リザーブを除いた手元資金 ¥{runway_dual['net_cash']:,} ÷ 毎月の支出 ¥{monthly_buffer:,}/月（固定費 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）</div>
           </div>
         </div>
         """,
@@ -1882,7 +1938,7 @@ with tab_dash:
         st.markdown('<div class="section-title">月ごとの流れ</div>', unsafe_allow_html=True)
         if monthly_fixed_income > 0 or monthly_fixed_expense > 0:
             st.caption(
-                f"グラフは入出金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,}・変動必須費 ¥{monthly_essential_expense:,} は、"
+                f"グラフは入出金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,} は、"
                 "上のスコアとRunwayに自動で反映しています（毎月の入金・支払い記録は不要）。"
             )
         st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#b08d57", "#9c8f84"])
@@ -2240,21 +2296,18 @@ with tab_import:
                         st.warning("同じ内容の入金がすでに登録されています。")
 
         st.markdown(
-            '<div class="section-title">3. 毎月決まって出るお金（固定費・変動必須費）</div>',
+            '<div class="section-title">3. 毎月決まっている収入と固定費</div>',
             unsafe_allow_html=True,
         )
         st.caption(
-            "給与などの手取り収入、家賃のように金額が決まった固定費、そして電気・ガス・水道・"
-            "通信・食費のように金額は毎月変わっても必ず出ていく「変動必須費」を、別々に登録できます。"
+            "給与などの手取り収入と、家賃・通信費のように金額が決まっている固定費を登録します。"
             "一度登録すれば、毎月の入金・支払いを記録しなくても、スコアと Runway に自動で反映されます。"
         )
         fixed_income_total, fixed_expense_total = summarize_fixed_items(fixed_items)
-        essential_total = summarize_essential_items(essential_items)
         st.markdown(
             f"""
             <div class="balance-strip">
-              固定収入 合計 <strong>¥{fixed_income_total:,}</strong>　固定費 合計 <strong>¥{fixed_expense_total:,}</strong><br>
-              変動必須費 合計 <strong>¥{essential_total:,}</strong>　毎月必ず出る支出 <strong>¥{fixed_expense_total + essential_total:,}</strong>
+              固定収入 合計 <strong>¥{fixed_income_total:,}</strong>　固定費 合計 <strong>¥{fixed_expense_total:,}</strong>
             </div>
             """,
             unsafe_allow_html=True,
@@ -2267,16 +2320,6 @@ with tab_import:
                 normalized = normalize_fixed_items(new_items)
                 st.session_state["fixed_items"] = normalized
                 st.session_state["monthly_fixed_income"] = summarize_fixed_items(normalized)[0]
-                set_flash("success", success_message)
-            else:
-                set_flash("warning", error)
-            st.rerun()
-
-        def _apply_essential_items(new_items: list, success_message: str) -> None:
-            """essential_items（変動必須費）を保存し、結果を予約してから rerun する。"""
-            saved, error = persist_essential_items(current_email, new_items)
-            if saved:
-                st.session_state["essential_items"] = normalize_essential_items(new_items)
                 set_flash("success", success_message)
             else:
                 set_flash("warning", error)
@@ -2299,24 +2342,13 @@ with tab_import:
                     remaining = [x for x in fixed_items if x.get("id") != item.get("id")]
                     _apply_fixed_items(remaining, f"「{item.get('name', '')}」を削除しました。")
 
-        st.markdown(f"**変動必須費（電気・ガス・水道・通信・食費など）**　合計 ¥{essential_total:,}/月")
-        if not essential_items:
-            st.caption("まだ登録はありません。")
-        for item in essential_items:
-            col_name, col_amount, col_delete = st.columns([5, 2, 1])
-            col_name.markdown(str(item.get("name", "")))
-            col_amount.markdown(f"¥{int(item.get('amount', 0)):,}")
-            if col_delete.button("削除", key=f"essential_del_{item.get('id', '')}"):
-                remaining = [x for x in essential_items if x.get("id") != item.get("id")]
-                _apply_essential_items(remaining, f"「{item.get('name', '')}」を削除しました。")
-
         with st.form("fixed_item_form", clear_on_submit=True):
             col_type, col_name, col_amount = st.columns([3, 3, 2])
             fixed_type_label = col_type.selectbox(
                 "種別",
-                ["固定収入（手取り）", "固定費（家賃・通信費等）", "変動必須費（電気・ガス・水道・食費等）"],
+                ["固定収入（手取り）", "固定費（家賃・通信費等）"],
             )
-            fixed_name = col_name.text_input("項目名", placeholder="例：給与（手取り）、家賃、電気")
+            fixed_name = col_name.text_input("項目名", placeholder="例：給与（手取り）、家賃")
             fixed_amount = col_amount.number_input("月額・円", min_value=0, step=10000, value=0)
             if st.form_submit_button("追加して保存", use_container_width=True):
                 item_name = fixed_name.strip()
@@ -2325,27 +2357,21 @@ with tab_import:
                 elif not item_name:
                     st.warning("項目名を入力してください。")
                 else:
-                    if fixed_type_label.startswith("変動必須費"):
-                        _apply_essential_items(
-                            essential_items + [{"name": item_name, "amount": int(fixed_amount)}],
-                            f"「{item_name}」を変動必須費に追加しました。",
-                        )
-                    else:
-                        new_item = {
-                            "flow_type": (
-                                FIXED_FLOW_INCOME
-                                if fixed_type_label.startswith("固定収入")
-                                else FIXED_FLOW_EXPENSE
-                            ),
-                            "name": item_name,
-                            "amount": int(fixed_amount),
-                        }
-                        _apply_fixed_items(fixed_items + [new_item], f"「{item_name}」を追加しました。")
+                    new_item = {
+                        "flow_type": (
+                            FIXED_FLOW_INCOME
+                            if fixed_type_label.startswith("固定収入")
+                            else FIXED_FLOW_EXPENSE
+                        ),
+                        "name": item_name,
+                        "amount": int(fixed_amount),
+                    }
+                    _apply_fixed_items(fixed_items + [new_item], f"「{item_name}」を追加しました。")
 
         st.caption(
             "同じ金額を毎月「入金」「出金」としても記録している場合は、二重計上を避けるためどちらか一方にしてください。"
-            "電気・水道などの変動必須費も、毎月の請求を1件ずつ記録している場合は、"
-            "ここには「毎月の目安」だけを入れてください。"
+            "電気・ガス・食費のように毎月変わる生活費は、「撮影」または「記録・取込」で実額を入れると、"
+            "そのままスコアと Runway に反映されます。"
         )
 
         st.markdown("")
