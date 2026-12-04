@@ -26,6 +26,7 @@ from un_common import (
     MEMBERSHIP_MONITOR,
     MEMBERSHIP_STRIPE,
     auth_error_hint,
+    base_css,
     calculate_dual_runway,
     calculate_un_score,
     classify_cf_attribute,
@@ -79,6 +80,10 @@ st.set_page_config(
 # ==========================================
 # ホテルラウンジ風（ウォーム・ミニマル）CSS
 # ==========================================
+# 文字サイズの基準（16px / 14px / 13px / 18px / 40px / 行間 1.6〜1.7 / タップ 44px）は
+# un_common.base_css() に一本化した。ここでは色・余白・カードの形だけを足し、
+# 文字サイズは必ず var(--un-fs-*) を参照する。
+st.markdown(base_css(), unsafe_allow_html=True)
 st.markdown(
     """
     <style>
@@ -127,21 +132,21 @@ st.markdown(
     }
     .lounge-brand {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 0.92rem;
+        font-size: var(--un-fs-note);
         letter-spacing: 0.22em;
         color: #d6bc92;
         text-transform: uppercase;
         margin-bottom: 6px;
     }
     .lounge-title {
-        font-size: 1.42rem;
+        font-size: var(--un-fs-title);
         font-weight: 700;
         letter-spacing: 0.04em;
         margin: 0;
         color: #ffffff;
     }
     .lounge-sub {
-        font-size: 0.84rem;
+        font-size: var(--un-fs-body);
         color: #d2c8bc;
         margin-top: 6px;
         letter-spacing: 0.02em;
@@ -159,13 +164,13 @@ st.markdown(
         box-shadow: 0 4px 14px rgba(46, 40, 36, 0.04);
     }
     .lounge-stage {
-        font-size: 0.92rem;
+        font-size: var(--un-fs-body);
         font-weight: 600;
         color: var(--text-main);
     }
     .lounge-stage span {
         color: var(--gold);
-        font-size: 0.78rem;
+        font-size: var(--un-fs-note);
         letter-spacing: 0.08em;
         display: block;
         margin-bottom: 2px;
@@ -173,13 +178,14 @@ st.markdown(
     .lounge-wallet {
         font-family: 'Cormorant Garamond', Georgia, serif;
         font-weight: 600;
-        font-size: 1.08rem;
+        font-size: var(--un-fs-subnumber);
         color: var(--espresso);
         background: var(--bg-soft);
         border: 1px solid var(--gold-light);
         padding: 6px 14px;
         border-radius: 999px;
         letter-spacing: 0.04em;
+        white-space: nowrap;
     }
 
     .balance-card {
@@ -191,20 +197,20 @@ st.markdown(
         box-shadow: 0 6px 20px rgba(46, 40, 36, 0.04);
     }
     .balance-label {
-        font-size: 0.8rem;
+        font-size: var(--un-fs-label);
         color: var(--text-muted);
         letter-spacing: 0.06em;
         margin-bottom: 4px;
     }
     .balance-value {
-        font-size: 1.9rem;
+        font-size: var(--un-fs-number);
         font-weight: 700;
         color: var(--espresso);
         letter-spacing: 0.02em;
         margin-bottom: 6px;
     }
     .balance-note {
-        font-size: 0.8rem;
+        font-size: var(--un-fs-caption);
         color: var(--text-muted);
     }
 
@@ -222,12 +228,12 @@ st.markdown(
         box-shadow: 0 4px 12px rgba(46, 40, 36, 0.03);
     }
     .kpi-label {
-        font-size: 0.74rem;
+        font-size: var(--un-fs-note);
         color: var(--text-muted);
         margin-bottom: 6px;
     }
     .kpi-val {
-        font-size: 1.08rem;
+        font-size: var(--un-fs-subnumber);
         font-weight: 700;
         color: var(--text-main);
     }
@@ -236,7 +242,7 @@ st.markdown(
     }
 
     .section-title {
-        font-size: 0.98rem;
+        font-size: var(--un-fs-section);
         font-weight: 700;
         color: var(--espresso);
         margin: 18px 0 10px;
@@ -258,19 +264,20 @@ st.markdown(
     }
     .vessel-name {
         font-weight: 700;
-        font-size: 0.94rem;
+        font-size: var(--un-fs-body);
         color: var(--espresso);
     }
     .vessel-sub {
-        font-size: 0.78rem;
+        font-size: var(--un-fs-note);
         color: var(--text-muted);
         margin-top: 2px;
     }
     .vessel-amt {
-        font-size: 1.15rem;
+        font-size: var(--un-fs-subnumber);
         font-weight: 700;
         color: #8c6b3b;
         text-align: right;
+        white-space: nowrap;
     }
 
     .upgrade-box {
@@ -294,12 +301,12 @@ st.markdown(
         background: rgba(214, 188, 146, 0.10);
         color: #e3cda6;
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 0.82rem;
+        font-size: var(--un-fs-note);
         letter-spacing: 0.16em;
         text-transform: uppercase;
     }
     .member-badge .diamond {
-        font-size: 0.58rem;
+        font-size: var(--un-fs-note);
         color: #d6bc92;
     }
     .preview-chip {
@@ -309,13 +316,13 @@ st.markdown(
         border-radius: 999px;
         border: 1px solid rgba(210, 200, 188, 0.32);
         color: #c9beb1;
-        font-size: 0.72rem;
+        font-size: var(--un-fs-note);
         letter-spacing: 0.1em;
     }
 
     /* --- 無料プレビューの落ち着いた導入文 --- */
     .preview-headline {
-        font-size: 1.14rem;
+        font-size: var(--un-fs-heading);
         font-weight: 700;
         line-height: 1.6;
         color: var(--espresso);
@@ -323,7 +330,7 @@ st.markdown(
         letter-spacing: 0.01em;
     }
     .preview-sub {
-        font-size: 0.84rem;
+        font-size: var(--un-fs-body);
         color: var(--text-muted);
         line-height: 1.7;
         margin-bottom: 4px;
@@ -347,18 +354,18 @@ st.markdown(
     }
     .decision-kicker {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 0.64rem;
+        font-size: var(--un-fs-note);
         letter-spacing: 0.16em;
         color: var(--gold);
         margin-bottom: 8px;
     }
     .decision-label {
-        font-size: 0.78rem;
+        font-size: var(--un-fs-label);
         color: var(--text-muted);
         margin-bottom: 6px;
     }
     .decision-value {
-        font-size: 1.42rem;
+        font-size: var(--un-fs-number);
         font-weight: 700;
         color: var(--espresso);
         letter-spacing: 0.01em;
@@ -366,7 +373,7 @@ st.markdown(
         word-break: break-all;
     }
     .decision-note {
-        font-size: 0.72rem;
+        font-size: var(--un-fs-note);
         color: var(--text-muted);
         line-height: 1.6;
         margin-top: auto;
@@ -400,7 +407,7 @@ st.markdown(
         grid-template-columns: repeat(2, 1fr);
     }
     .decision-value.compact {
-        font-size: 1.05rem;
+        font-size: var(--un-fs-heading);
     }
 
     /* --- UN Score（支出効率と資産ステージ） --- */
@@ -414,7 +421,7 @@ st.markdown(
     }
     .un-score-kicker {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 0.66rem;
+        font-size: var(--un-fs-note);
         letter-spacing: 0.16em;
         color: var(--gold);
         margin-bottom: 8px;
@@ -428,24 +435,24 @@ st.markdown(
     }
     .un-score-value {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 2.1rem;
+        font-size: var(--un-fs-number);
         font-weight: 600;
         line-height: 1;
         color: var(--espresso);
     }
     .un-score-max {
-        font-size: 0.78rem;
+        font-size: var(--un-fs-label);
         color: var(--text-muted);
     }
     .un-score-stage {
         margin-left: auto;
-        font-size: 0.8rem;
+        font-size: var(--un-fs-label);
         font-weight: 600;
         color: #8c6b3b;
         letter-spacing: 0.02em;
     }
     .un-score-reason {
-        font-size: 0.8rem;
+        font-size: var(--un-fs-body);
         color: var(--text-muted);
         line-height: 1.7;
         margin-top: 8px;
@@ -461,7 +468,7 @@ st.markdown(
     }
 
     .balance-strip {
-        font-size: 0.78rem;
+        font-size: var(--un-fs-caption);
         color: var(--text-muted);
         background: var(--bg-soft);
         border: 1px solid var(--border);
@@ -477,7 +484,7 @@ st.markdown(
 
     /* --- アカウント表示（メールはリンク化させない） --- */
     .account-line {
-        font-size: 0.8rem;
+        font-size: var(--un-fs-caption);
         color: var(--text-muted);
         padding: 2px 0 6px;
         line-height: 1.6;
@@ -499,7 +506,7 @@ st.markdown(
     [data-testid="stCaptionContainer"] a {
         color: var(--text-muted) !important;
         text-decoration: underline dotted !important;
-        font-size: 0.8rem;
+        font-size: var(--un-fs-caption);
     }
 
     /* --- アップローダは「日本語のボタン1つ」だけにする（Pro と同じ表記） ---
@@ -532,7 +539,7 @@ st.markdown(
     }
     [data-testid="stFileUploader"] button[data-pro-btn]::after {
         display: inline-block;
-        font-size: 0.9rem !important;
+        font-size: var(--un-fs-body) !important;
         line-height: 1.4 !important;
         font-weight: 600;
         color: #faf7f2;
@@ -550,20 +557,20 @@ st.markdown(
         content: "Excel・CSVを選択";
     }
     .upgrade-title {
-        font-size: 1.05rem;
+        font-size: var(--un-fs-heading);
         font-weight: 700;
         color: var(--espresso);
         margin-bottom: 6px;
     }
     .upgrade-desc {
-        font-size: 0.85rem;
+        font-size: var(--un-fs-body);
         color: var(--text-muted);
         line-height: 1.6;
         margin-bottom: 12px;
     }
 
     .stTabs [data-baseweb="tab-list"] {
-        gap: 6px;
+        gap: 4px;
         background: var(--bg-soft);
         padding: 5px;
         border-radius: 14px;
@@ -571,8 +578,8 @@ st.markdown(
     }
     .stTabs [data-baseweb="tab"] {
         border-radius: 10px !important;
-        padding: 8px 12px !important;
-        font-size: 0.85rem !important;
+        padding: 8px 10px !important;
+        font-size: var(--un-fs-tab) !important;
         font-weight: 600 !important;
         color: var(--text-muted) !important;
         background: transparent !important;
