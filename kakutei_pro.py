@@ -85,6 +85,14 @@ st.markdown(
     [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"] {
         display: none !important;
     }
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] {
+        border: none !important;
+        background: transparent !important;
+        padding: 0 !important;
+        min-height: 0 !important;
+        width: fit-content !important;
+        max-width: 100% !important;
+    }
     [data-testid="stFileUploader"] button[data-pro-btn] {
         font-size: 0 !important;
         line-height: 0 !important;
