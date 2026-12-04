@@ -160,6 +160,22 @@ class BuildPlanTest(unittest.TestCase):
         self.assertEqual([item["id"] for item in plan["deletes"]], [1])
 
 
+class GuardTest(unittest.TestCase):
+    def test_unparseable_date_keeps_original_and_warns(self):
+        rows = edited_rows()
+        rows[2]["日付"] = "12月1日"
+        plan = build_transaction_plan(ORIGINAL, rows)
+        self.assertEqual(plan["updates"], [])
+        self.assertTrue(any("日付を読み取れない" in w for w in plan["warnings"]))
+
+    def test_zero_amount_is_not_saved(self):
+        rows = edited_rows()
+        rows[1]["金額"] = 0
+        plan = build_transaction_plan(ORIGINAL, rows)
+        self.assertEqual(plan["updates"], [])
+        self.assertTrue(any("金額が 0" in w for w in plan["warnings"]))
+
+
 class ApplyPlanTest(unittest.TestCase):
     def test_calls_each_action(self):
         rows = edited_rows()

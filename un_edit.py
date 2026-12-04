@@ -111,7 +111,7 @@ def build_transaction_plan(original_rows: list[dict], edited_rows: list[dict]) -
     by_id = {row.get("id"): row for row in original}
     edited = [row for row in (edited_rows or []) if isinstance(row, dict)]
 
-    plan = {"updates": [], "inserts": [], "deletes": [], "unchanged": 0}
+    plan = {"updates": [], "inserts": [], "deletes": [], "unchanged": 0, "warnings": []}
     seen_ids: set = set()
 
     for row in edited:
@@ -137,6 +137,19 @@ def build_transaction_plan(original_rows: list[dict], edited_rows: list[dict]) -
         # DB に保存されている CF属性を優先（分類規則を変えても勝手に書き換えない）
         old_tx["cf_attribute"] = clean_text(old_row.get("cf_attribute")) or old_tx["cf_attribute"]
         new_tx = _row_to_tx(row, row_hash=old_row.get("row_hash", ""))
+        # 日付が読み取れない（打ち間違い）ときは、元の日付のまま保存して知らせる
+        if not new_tx["tx_date"]:
+            new_tx["tx_date"] = old_tx["tx_date"]
+            plan.setdefault("warnings", []).append(
+                f"{row_label(db_row_to_edit_row(old_row))}: 日付を読み取れないため、"
+                "元の日付のまま保存します"
+            )
+        # 金額 0 はクラウドに送らない（入出金として意味を持たないため）
+        if new_tx["amount"] <= 0:
+            plan.setdefault("warnings", []).append(
+                f"{row_label(db_row_to_edit_row(old_row))}: 金額が 0 のため保存しません"
+            )
+            continue
 
         new_hash = ""
         if transaction_identity_changed(old_tx, new_tx):

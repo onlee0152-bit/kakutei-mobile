@@ -2300,7 +2300,7 @@ with tab_import:
                     st.info("取り込める明細が見つかりませんでした。")
 
 # ==========================================
-# タブ3：3つの器
+# タブ4：3つの器
 # ==========================================
 with tab_vessels:
     if not is_member:
@@ -2439,6 +2439,8 @@ with tab_data:
             st.caption("変更はありません。")
         else:
             st.info(f"保存前の確認：{describe_plan(edit_plan)}")
+            for message in edit_plan.get("warnings") or []:
+                st.warning(message)
             for item in edit_plan["updates"][:5]:
                 st.caption(f"更新：{item['label']}（{'・'.join(item['changes'])}）")
             for item in edit_plan["deletes"][:5]:
@@ -2541,7 +2543,7 @@ with tab_data:
         st.caption("データを取り込むとUN紙幣が貯まります。")
 
 # ==========================================
-# タブ5：UN 運営モニター（管理者専用・匿名統計）
+# タブ6：UN 運営モニター（管理者専用・匿名統計）
 # ==========================================
 if is_admin:
     with tab_admin:
