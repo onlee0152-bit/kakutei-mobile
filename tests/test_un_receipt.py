@@ -13,11 +13,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from un_common import classify_cf_attribute, make_row_hash  # noqa: E402
 from un_receipt import (  # noqa: E402
     analyze_receipt_bytes,
+    build_receipt_zip,
     is_pdf,
     mime_type_for,
     next_record_hash,
     normalize_receipt,
     parse_json_text,
+    receipt_image_filename,
     receipt_to_record,
     receipt_to_transaction,
     summarize_records,
@@ -157,6 +159,54 @@ class SummarizeTest(unittest.TestCase):
             [{"税込金額": 1200}, {"税込金額": "800"}, {"税込金額": 0}]
         )
         self.assertEqual(result, {"count": 3, "total": 2000})
+
+
+class ReceiptZipTest(unittest.TestCase):
+    def test_image_filename_uses_date_and_sequence(self):
+        self.assertEqual("20261201_001.jpg", receipt_image_filename("2026-12-01", 1, "jpg"))
+        self.assertEqual("20261201_012.pdf", receipt_image_filename("2026/12/01", 12, "PDF"))
+        # 日付が読めなくても・拡張子が空でも命名は壊れない
+        self.assertEqual("undated_001.jpg", receipt_image_filename("", 1, ""))
+
+    def test_zip_contains_excel_images_and_index(self):
+        import io
+        import zipfile
+
+        payload = build_receipt_zip(
+            b"excel-bytes",
+            "kakutei_keihi_20261204.xlsx",
+            {"20261201_001.jpg": b"img-1"},
+            [
+                {
+                    "日付": "2026-12-01",
+                    "取引先・内容": "文具店",
+                    "金額": 30000,
+                    "画像ファイル名": "20261201_001.jpg",
+                }
+            ],
+        )
+        with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+            self.assertEqual(
+                {
+                    "kakutei_keihi_20261204.xlsx",
+                    "receipts/20261201_001.jpg",
+                    "receipts/index.csv",
+                },
+                set(zf.namelist()),
+            )
+            self.assertEqual(b"excel-bytes", zf.read("kakutei_keihi_20261204.xlsx"))
+            self.assertEqual(b"img-1", zf.read("receipts/20261201_001.jpg"))
+            index = zf.read("receipts/index.csv").decode("utf-8-sig")
+            self.assertIn("20261201_001.jpg", index)
+            self.assertIn("文具店", index)
+
+    def test_zip_without_excel_or_index_still_holds_images(self):
+        import io
+        import zipfile
+
+        payload = build_receipt_zip(b"", "", {"a.jpg": b"x"})
+        with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+            self.assertEqual(["receipts/a.jpg"], zf.namelist())
 
 
 if __name__ == "__main__":

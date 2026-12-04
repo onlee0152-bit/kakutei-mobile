@@ -8,10 +8,12 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from datetime import datetime
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 from PIL import Image, ImageOps
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -55,9 +57,11 @@ from un_edit import (
 )
 from un_receipt import (
     analyze_receipt_bytes,
+    build_receipt_zip,
     is_pdf,
     mime_type_for,
     next_record_hash,
+    receipt_image_filename,
     receipt_to_record,
     receipt_to_transaction,
     summarize_records,
@@ -1153,6 +1157,64 @@ def optimize_image(file_bytes: bytes, max_px: int = 1400, quality: int = 80) -> 
         return file_bytes
 
 
+def apply_camera_capture_preference():
+    """「撮影」のファイル選択をスマートフォンの背面カメラで開く（Pro と同じ挙動）。
+
+    st.camera_input は前後のカメラを選べず、PC・スマホで挙動が揃わないため、
+    アップローダの input に capture="environment" を付けてカメラを起動する。
+    「画像・PDFを選ぶ」側はカメラを開かず、ファイル選択のままにする。
+    """
+    components.html(
+        """
+        <script>
+        (function() {
+            function bindCaptureInputs() {
+                const doc = (window.parent && window.parent.document) || document;
+                const uploaders = doc.querySelectorAll('[data-testid="stFileUploader"]');
+                uploaders.forEach(function(box) {
+                    const txt = box.innerText || "";
+                    const inp = box.querySelector('input[type="file"]');
+                    const btn = box.querySelector('button');
+                    if (txt.includes("撮影")) {
+                        if (inp) {
+                            inp.setAttribute("accept", "image/*");
+                            inp.setAttribute("capture", "environment");
+                        }
+                        if (btn && btn.getAttribute("data-pro-btn") !== "camera") {
+                            btn.setAttribute("data-pro-btn", "camera");
+                        }
+                    } else if (txt.includes("画像・PDFを選ぶ")) {
+                        if (inp) {
+                            inp.removeAttribute("capture");
+                            inp.setAttribute("accept", "image/*,application/pdf,.heic");
+                        }
+                        if (btn && btn.getAttribute("data-pro-btn") !== "upload") {
+                            btn.setAttribute("data-pro-btn", "upload");
+                        }
+                    }
+                });
+            }
+            bindCaptureInputs();
+            [100, 300, 700, 1500].forEach(function(ms) {
+                setTimeout(bindCaptureInputs, ms);
+            });
+            try {
+                const doc = (window.parent && window.parent.document) || document;
+                if (doc && doc.body && !doc.body._unCaptureObserver) {
+                    doc.body._unCaptureObserver = true;
+                    const obs = new MutationObserver(function() {
+                        bindCaptureInputs();
+                    });
+                    obs.observe(doc.body, { childList: true, subtree: true });
+                }
+            } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
 def parse_smartpay_screenshot(img_bytes: bytes) -> list[dict]:
     api_key = get_secret("GEMINI_API_KEY")
     if not api_key:
@@ -1350,10 +1412,20 @@ def _existing_receipt_records(df) -> list[dict]:
     return records
 
 
-def analyze_and_store_receipt(raw_bytes: bytes, filename: str, declared_mime: str, email: str, df_all):
+def analyze_and_store_receipt(
+    raw_bytes: bytes,
+    filename: str,
+    declared_mime: str,
+    email: str,
+    df_all,
+    keep_image: bool = False,
+):
     """1件のレシート/PDF を解析してクラウドに保存する。
 
     戻り値は (画面レコード, 保存件数, エラー文言)。同じ画像の二度解析はしない。
+    keep_image=True のとき、解析に使った画像（最適化後）をこの画面の
+    session_state に残し、あとから ZIP でまとめてダウンロードできるようにする。
+    画像はサーバーには保存しない（Pro と同じ、この画面を閉じると消える）。
     """
     if not raw_bytes:
         return None, 0, "空のファイルです。"
@@ -1362,7 +1434,8 @@ def analyze_and_store_receipt(raw_bytes: bytes, filename: str, declared_mime: st
     if digest in done:
         return None, 0, "この画像は登録済みです。"
 
-    payload_bytes = raw_bytes if is_pdf(filename, declared_mime) else optimize_image(raw_bytes)
+    receipt_pdf = is_pdf(filename, declared_mime)
+    payload_bytes = raw_bytes if receipt_pdf else optimize_image(raw_bytes)
     parsed = analyze_receipt_bytes(
         get_secret("GEMINI_API_KEY"),
         payload_bytes,
@@ -1384,6 +1457,28 @@ def analyze_and_store_receipt(raw_bytes: bytes, filename: str, declared_mime: st
     done.add(digest)
     if added:
         award_un_db(email, RECEIPT_UN_REWARD, f"確定申告Pro連携（{row['partner'] or 'レシート'}）")
+        if keep_image:
+            # 変換できなかった HEIC などは元のまま残す（拡張子も元に合わせる）
+            if receipt_pdf:
+                ext = "pdf"
+            elif payload_bytes is raw_bytes and (
+                "heic" in (filename or "").lower() or "heic" in (declared_mime or "").lower()
+            ):
+                ext = "heic"
+            else:
+                ext = "jpg"
+            saved = st.session_state.setdefault("un_saved_images", {})
+            image_name = receipt_image_filename(record.get("日付"), len(saved) + 1, ext)
+            saved[image_name] = payload_bytes
+            record["画像ファイル名"] = image_name
+            st.session_state.setdefault("un_image_index", []).append(
+                {
+                    "日付": record.get("日付", ""),
+                    "取引先・内容": record.get("取引先・店名", ""),
+                    "金額": record.get("税込金額", 0),
+                    "画像ファイル名": image_name,
+                }
+            )
     return record, added, ""
 
 
@@ -1466,6 +1561,13 @@ if "refresh_token" not in st.session_state:
     st.session_state["refresh_token"] = ""
 if "shot_up_key" not in st.session_state:
     st.session_state["shot_up_key"] = 0
+# 撮影タブ：この画面に保持するレシート画像（ZIP 出力用）と設定
+if "un_keep_images" not in st.session_state:
+    st.session_state["un_keep_images"] = False
+if "un_saved_images" not in st.session_state:
+    st.session_state["un_saved_images"] = {}
+if "un_image_index" not in st.session_state:
+    st.session_state["un_image_index"] = []
 
 if not st.session_state["user_email"] or not st.session_state["access_token"]:
     st.markdown(hero_html(), unsafe_allow_html=True)
@@ -1881,146 +1983,230 @@ with tab_capture:
         st.caption(
             "撮影・アップロードしたレシートは、UN と同じアカウントに保存され、"
             "すぐに 流れ・明細 に反映されます（別のアプリへ移動する必要はありません）。"
+            "UN メンバーは登録できる件数に上限がありません。"
         )
 
-        cam_key = st.session_state.setdefault("un_cam_key", 0)
-        photo = st.camera_input("レシートを撮影", key=f"un_receipt_camera_{cam_key}")
-        if photo is not None and st.button(
-            "この写真を読み取って保存", key="un_receipt_camera_save", use_container_width=True
-        ):
-            with st.spinner("レシートを読み取っています..."):
-                try:
-                    record, added, error = analyze_and_store_receipt(
-                        photo.getvalue(),
-                        getattr(photo, "name", "camera.jpg") or "camera.jpg",
-                        "image/jpeg",
-                        current_email,
-                        df_all,
-                    )
-                except Exception as exc:
-                    record, added, error = None, 0, str(exc)
-            st.session_state["un_cam_key"] = cam_key + 1
-            if error:
-                set_flash("warning", error)
-            elif added:
-                set_flash(
-                    "success",
-                    f"登録しました：{record['日付']} / {record['取引先・店名']} / "
-                    f"{record['勘定科目']} / ¥{record['税込金額']:,}（+{RECEIPT_UN_REWARD} UN）",
-                )
-            st.rerun()
-
-        up_key = st.session_state.setdefault("un_receipt_up_key", 0)
-        picked = st.file_uploader(
-            "画像・PDFをまとめて選ぶ",
-            type=["jpg", "jpeg", "png", "webp", "heic", "pdf"],
-            accept_multiple_files=True,
-            key=f"un_receipt_upload_{up_key}",
+        # Pro と同じ「画像もZIPに同梱する」。画像はこの画面（session_state）にだけ残し、
+        # サーバーには保存しない。ZIP で保存すれば手元に残る。
+        keep_val = st.toggle(
+            "画像もZIPに同梱する",
+            value=bool(st.session_state.get("un_keep_images", False)),
+            key="un_images_toggle",
+            help="この画面で撮影・アップロードした画像を ZIP にまとめて保存します。画像はサーバーには保存されません。",
         )
-        if picked:
-            added_total = 0
-            errors = []
-            for uploaded in picked:
-                with st.spinner(f"読み取り中: {uploaded.name}"):
-                    try:
-                        _record, added, error = analyze_and_store_receipt(
-                            uploaded.getvalue(),
-                            uploaded.name,
-                            getattr(uploaded, "type", "") or "",
-                            current_email,
-                            df_all,
-                        )
-                        added_total += int(added or 0)
-                        if error:
-                            errors.append(f"{uploaded.name}: {error}")
-                    except Exception as exc:
-                        errors.append(f"{uploaded.name}: {exc}")
-            st.session_state["un_receipt_up_key"] = up_key + 1
-            if added_total:
-                set_flash(
-                    "success",
-                    f"{added_total} 件を保存しました（+{added_total * RECEIPT_UN_REWARD} UN）",
-                )
-            for message in errors[:5]:
-                st.warning(message)
-            st.rerun()
-
-        with st.expander("レシートなしで経費を1件登録（電車代・現金払いなど）"):
-            with st.form("un_manual_expense", clear_on_submit=True):
-                col_day, col_amount = st.columns(2)
-                expense_day = col_day.date_input("日付", value=datetime.now().date())
-                expense_amount = col_amount.number_input(
-                    "金額（円）", min_value=0, step=100, value=0
-                )
-                expense_partner = st.text_input("取引先・内容", placeholder="例：JR東日本")
-                expense_category = st.selectbox("勘定科目", ACCOUNT_CATEGORIES)
-                expense_memo = st.text_input("メモ（任意）")
-                if st.form_submit_button("経費を保存する", use_container_width=True):
-                    if int(expense_amount) <= 0:
-                        st.warning("金額を 1 円以上で入力してください。")
-                    else:
-                        date_str = expense_day.strftime("%Y-%m-%d")
-                        partner_text = expense_partner.strip() or expense_category
-                        row = {
-                            "user_email": current_email,
-                            "row_hash": make_row_hash(
-                                date_str, "出金", partner_text, int(expense_amount)
-                            ),
-                            "tx_date": date_str,
-                            "flow_type": "出金",
-                            "partner": partner_text,
-                            "category": expense_category,
-                            "cf_attribute": classify_cf_attribute(expense_category, "出金"),
-                            "amount": int(expense_amount),
-                            "memo": expense_memo.strip(),
-                            "source": "kakutei_pro",
-                        }
-                        try:
-                            added = save_transactions_to_db(current_email, [row])
-                        except Exception as exc:
-                            added = 0
-                            st.error(f"保存できませんでした：{exc}")
-                        if added:
-                            award_un_db(
-                                current_email,
-                                RECEIPT_UN_REWARD,
-                                f"経費入力（{partner_text}）",
-                            )
-                            set_flash(
-                                "success",
-                                f"経費 ¥{int(expense_amount):,} を保存しました"
-                                f"（+{RECEIPT_UN_REWARD} UN）",
-                            )
-                            st.rerun()
-                        elif not added:
-                            st.warning("同じ内容の経費がすでに登録されています。")
-
-        pro_df = (
-            df_all[df_all["出所"] == SOURCE_LABELS["kakutei_pro"]]
-            if not df_all.empty and "出所" in df_all.columns
-            else pd.DataFrame()
-        )
-        if not pro_df.empty:
-            pro_summary = summarize_records(
-                [{"税込金額": int(value)} for value in pro_df["金額"]]
-            )
+        if keep_val != bool(st.session_state.get("un_keep_images", False)):
+            st.session_state["un_keep_images"] = keep_val
+            if not keep_val:
+                st.session_state["un_saved_images"] = {}
+                st.session_state["un_image_index"] = []
+        saved_images = st.session_state.setdefault("un_saved_images", {})
+        if keep_val and saved_images:
             st.caption(
-                f"この画面から登録した経費：{pro_summary['count']} 件 / "
-                f"合計 ¥{pro_summary['total']:,}　（明細タブで修正・削除できます）"
-            )
-            st.dataframe(
-                pro_df.drop(columns=["ID", "年月", "CF属性"]),
-                use_container_width=True,
-                hide_index=True,
+                f"この画面に保持中の画像：{len(saved_images)} 枚。"
+                "ZIP で保存すると、この画面からは消えます（サーバーには保存していません）。"
             )
 
-        st.download_button(
-            label="確定申告用 経費明細 Excel をダウンロード (.xlsx)",
-            data=cached_expense_excel(df_all),
-            file_name=f"kakutei_keihi_{datetime.now().strftime('%Y%m%d')}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
+        # Pro と同じ「登録 / 出力」の2ビュー。外側のタブ選択は保ったまま切り替える。
+        tab_register, tab_output = _persistent_tabs(
+            ["登録", "出力"], "un_capture_view", "登録"
         )
+
+        with tab_register:
+            apply_camera_capture_preference()
+
+            cam_key = st.session_state.setdefault("un_cam_key", 0)
+            cam_file = st.file_uploader(
+                "撮影",
+                type=["jpg", "jpeg", "png", "webp", "heic"],
+                accept_multiple_files=False,
+                key=f"un_cam_up_{cam_key}",
+            )
+            if cam_file is not None:
+                raw_check = cam_file.getvalue() or b""
+                done_hashes = st.session_state.setdefault("receipt_hashes", set())
+                if raw_check and hashlib.sha256(raw_check).hexdigest() not in done_hashes:
+                    with st.spinner(f"解析中: {cam_file.name}"):
+                        try:
+                            record, added, error = analyze_and_store_receipt(
+                                raw_check,
+                                cam_file.name,
+                                getattr(cam_file, "type", "") or "",
+                                current_email,
+                                df_all,
+                                keep_image=bool(keep_val),
+                            )
+                        except Exception as exc:
+                            record, added, error = None, 0, str(exc)
+                    if error:
+                        set_flash("warning", error)
+                    elif added:
+                        set_flash(
+                            "success",
+                            f"登録しました：{record['日付']} / {record['取引先・店名']} / "
+                            f"{record['勘定科目']} / ¥{record['税込金額']:,}（+{RECEIPT_UN_REWARD} UN）",
+                        )
+                # 読み取り後はアップローダを空にし、同じ写真を二度解析しない
+                st.session_state["un_cam_key"] = cam_key + 1
+                st.rerun()
+
+            up_key = st.session_state.setdefault("un_receipt_up_key", 0)
+            picked = st.file_uploader(
+                "画像・PDFを選ぶ",
+                type=["jpg", "jpeg", "png", "webp", "heic", "pdf"],
+                accept_multiple_files=True,
+                key=f"un_receipt_upload_{up_key}",
+            )
+            if picked:
+                attempted = False
+                added_total = 0
+                errors = []
+                done_hashes = st.session_state.setdefault("receipt_hashes", set())
+                for uploaded in picked:
+                    raw_check = uploaded.getvalue() or b""
+                    if not raw_check:
+                        continue
+                    if hashlib.sha256(raw_check).hexdigest() in done_hashes:
+                        continue  # 解析済みの画像（再実行で二重登録しない）
+                    attempted = True
+                    with st.spinner(f"読み取り中: {uploaded.name}"):
+                        try:
+                            _record, added, error = analyze_and_store_receipt(
+                                raw_check,
+                                uploaded.name,
+                                getattr(uploaded, "type", "") or "",
+                                current_email,
+                                df_all,
+                                keep_image=bool(keep_val),
+                            )
+                            added_total += int(added or 0)
+                            if error:
+                                errors.append(f"{uploaded.name}: {error}")
+                        except Exception as exc:
+                            errors.append(f"{uploaded.name}: {exc}")
+                if attempted:
+                    # 件数の上限は設けない（UN メンバーは無制限）。アップローダだけ空にする
+                    st.session_state["un_receipt_up_key"] = up_key + 1
+                    if added_total:
+                        set_flash(
+                            "success",
+                            f"{added_total} 件を保存しました（+{added_total * RECEIPT_UN_REWARD} UN）",
+                        )
+                    if errors:
+                        set_flash("warning", " / ".join(errors[:3]))
+                    st.rerun()
+                else:
+                    st.warning("選択した画像はすべて登録済みです。")
+
+            with st.expander("レシートなしで経費を1件登録（電車代・現金払いなど）"):
+                with st.form("un_manual_expense", clear_on_submit=True):
+                    col_day, col_amount = st.columns(2)
+                    expense_day = col_day.date_input("日付", value=datetime.now().date())
+                    expense_amount = col_amount.number_input(
+                        "金額（円）", min_value=0, step=100, value=0
+                    )
+                    expense_partner = st.text_input("取引先・内容", placeholder="例：JR東日本")
+                    expense_category = st.selectbox("勘定科目", ACCOUNT_CATEGORIES)
+                    expense_memo = st.text_input("メモ（任意）")
+                    if st.form_submit_button("経費を保存する", use_container_width=True):
+                        if int(expense_amount) <= 0:
+                            st.warning("金額を 1 円以上で入力してください。")
+                        else:
+                            date_str = expense_day.strftime("%Y-%m-%d")
+                            partner_text = expense_partner.strip() or expense_category
+                            row = {
+                                "user_email": current_email,
+                                "row_hash": make_row_hash(
+                                    date_str, "出金", partner_text, int(expense_amount)
+                                ),
+                                "tx_date": date_str,
+                                "flow_type": "出金",
+                                "partner": partner_text,
+                                "category": expense_category,
+                                "cf_attribute": classify_cf_attribute(expense_category, "出金"),
+                                "amount": int(expense_amount),
+                                "memo": expense_memo.strip(),
+                                "source": "kakutei_pro",
+                            }
+                            try:
+                                added = save_transactions_to_db(current_email, [row])
+                            except Exception as exc:
+                                added = 0
+                                st.error(f"保存できませんでした：{exc}")
+                            if added:
+                                award_un_db(
+                                    current_email,
+                                    RECEIPT_UN_REWARD,
+                                    f"経費入力（{partner_text}）",
+                                )
+                                set_flash(
+                                    "success",
+                                    f"経費 ¥{int(expense_amount):,} を保存しました"
+                                    f"（+{RECEIPT_UN_REWARD} UN）",
+                                )
+                                st.rerun()
+                            elif not added:
+                                st.warning("同じ内容の経費がすでに登録されています。")
+
+        with tab_output:
+            saved_images = st.session_state.get("un_saved_images") or {}
+            excel_name = f"kakutei_keihi_{datetime.now().strftime('%Y%m%d')}.xlsx"
+            has_expense = (
+                not df_all.empty
+                and "区分" in df_all.columns
+                and not df_all[df_all["区分"] == "出金"].empty
+            )
+
+            pro_df = (
+                df_all[df_all["出所"] == SOURCE_LABELS["kakutei_pro"]]
+                if not df_all.empty and "出所" in df_all.columns
+                else pd.DataFrame()
+            )
+            if not pro_df.empty:
+                pro_summary = summarize_records(
+                    [{"税込金額": int(value)} for value in pro_df["金額"]]
+                )
+                st.caption(
+                    f"この画面から登録した経費：{pro_summary['count']} 件 / "
+                    f"合計 ¥{pro_summary['total']:,}　（明細タブで修正・削除できます）"
+                )
+                st.dataframe(
+                    pro_df.drop(columns=["ID", "年月", "CF属性"]),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+            if not has_expense and not saved_images:
+                st.info(
+                    "出力できる経費がまだありません。"
+                    "「登録」からレシートを撮影・アップロードしてください。"
+                )
+
+            if has_expense:
+                st.download_button(
+                    label="確定申告用 経費明細 Excel をダウンロード (.xlsx)",
+                    data=cached_expense_excel(df_all),
+                    file_name=excel_name,
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                )
+
+            if st.session_state.get("un_keep_images") and saved_images:
+                st.caption(
+                    f"ZIP には Excel とレシート画像 {len(saved_images)} 枚（receipts/）が入ります。"
+                    "画像はこの画面で撮影・アップロードした分だけで、サーバーには保存していません。"
+                )
+                st.download_button(
+                    label="ZIP一括ダウンロード（Excel＋レシート画像）",
+                    data=build_receipt_zip(
+                        cached_expense_excel(df_all) if has_expense else b"",
+                        excel_name if has_expense else "",
+                        saved_images,
+                        st.session_state.get("un_image_index"),
+                    ),
+                    file_name=f"kakutei_set_{datetime.now().strftime('%Y%m%d_%H%M')}.zip",
+                    mime="application/zip",
+                    use_container_width=True,
+                )
 
 # ==========================================
 # タブ3：記録・取込
