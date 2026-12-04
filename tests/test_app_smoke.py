@@ -498,7 +498,7 @@ class UnIntegratedProTest(_AppSmokeBase):
         self.assertFalse(at.camera_input)
         uploader_labels = [u.label for u in at.file_uploader]
         self.assertIn("撮影", uploader_labels)
-        self.assertIn("画像・PDFを選ぶ", uploader_labels)
+        self.assertIn("画像・PDFを選択", uploader_labels)
         self.assertIn("画像もZIPに同梱する", [t.label for t in at.toggle])
         # Pro と同じ「登録 / 出力」の2ビュー
         tab_labels = [t.label for t in at.tabs]
@@ -732,6 +732,49 @@ class KakuteiProLoginTest(_AppSmokeBase):
         text = _ui_text(at)
         self.assertIn("ログインできませんでした：メールアドレスかパスワードが違います", text)
         self.assertIn("サーバーの応答: Invalid login credentials", text)
+
+
+class UploaderLabelCleanupTest(unittest.TestCase):
+    """アップローダの「同じ言葉の見出し＋英語ボタン」を戻さないための確認。
+
+    ボタン自体に日本語を出すので、上のラベル（同じ言葉）と英語の説明文
+    （Upload / 200MB per file ...）は出さない。ラベルは label_visibility で隠し、
+    ボタンの種類は key で見分ける（カメラ起動も同じ key で束ねる）。
+    """
+
+    APPS = ("kakutei_pro.py", "un_cashflow.py")
+
+    def _source(self, name):
+        return (REPO / name).read_text(encoding="utf-8")
+
+    def test_every_file_uploader_hides_its_label(self):
+        for name in self.APPS:
+            src = self._source(name)
+            calls = src.split("st.file_uploader(")[1:]
+            self.assertTrue(calls, name)
+            for call in calls:
+                body = call.split("\n        )")[0]
+                self.assertIn('label_visibility="collapsed"', body, f"{name}: {body[:80]}")
+
+    def test_buttons_show_japanese_actions_not_english(self):
+        for name in self.APPS:
+            src = self._source(name)
+            # 英語の説明文（Upload / 200MB per file）は出さない
+            self.assertIn("stFileUploaderDropzoneInstructions", src, name)
+            # ボタンの文言は CSS の content で日本語にする
+            for word in ("撮影", "画像・PDFを選択"):
+                self.assertIn(f'content: "{word}";', src, name)
+        un_src = self._source("un_cashflow.py")
+        for word in ("スクショを選択", "Excel・CSVを選択"):
+            self.assertIn(f'content: "{word}";', un_src)
+        self.assertNotIn('content: "ファイル選択";', un_src)
+
+    def test_capture_binding_does_not_depend_on_visible_label_text(self):
+        for name in self.APPS:
+            src = self._source(name)
+            self.assertIn('key.indexOf("cam_up_")', src, name)
+            self.assertIn('getAttribute("aria-label")', src, name)
+            self.assertNotIn('txt.includes("撮影")', src, name)
 
 
 if __name__ == "__main__":

@@ -79,35 +79,31 @@ st.markdown(
     [data-baseweb="tab"] {
         font-size: 1.05rem !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"] {
+    /* --- アップローダは「日本語のボタン1つ」だけにする ---
+       ラベル（同じ言葉の見出し）と英語の説明文は、ボタンと重複するので出さない。 */
+    [data-testid="stFileUploader"] label[data-testid="stWidgetLabel"],
+    [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"] {
+        display: none !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn] {
         font-size: 0 !important;
         line-height: 0 !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"] > *,
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"] svg,
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"] span {
+    [data-testid="stFileUploader"] button[data-pro-btn] > *,
+    [data-testid="stFileUploader"] button[data-pro-btn] svg,
+    [data-testid="stFileUploader"] button[data-pro-btn] span {
         display: none !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn]::after {
+        display: inline-block;
+        font-size: 0.95rem !important;
+        line-height: 1.4 !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after {
         content: "撮影";
-        display: inline-block;
-        font-size: 0.95rem !important;
-        line-height: 1.4 !important;
-    }
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"] {
-        font-size: 0 !important;
-        line-height: 0 !important;
-    }
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"] > *,
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"] svg,
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"] span {
-        display: none !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after {
-        content: "ファイル選択";
-        display: inline-block;
-        font-size: 0.95rem !important;
-        line-height: 1.4 !important;
+        content: "画像・PDFを選択";
     }
 
     /* --- 会員バッジ（上品なゴールド） --- */
@@ -799,29 +795,48 @@ def apply_camera_capture_preference():
         """
         <script>
         (function() {
+            // ラベルは label_visibility="collapsed" で隠しているため、文字ではなく
+            // ウィジェットの key（st-key-...）と aria-label で種類を見分ける。
+            function keyOf(box) {
+                const holder = box.parentElement;
+                if (!holder) return "";
+                for (const cls of Array.from(holder.classList)) {
+                    if (cls.indexOf("st-key-") === 0) return cls.slice(7);
+                }
+                return "";
+            }
+            function kindOf(box) {
+                const key = keyOf(box);
+                if (key.indexOf("un_cam_up_") === 0 || key.indexOf("cam_up_") === 0) return "camera";
+                if (key.indexOf("shot_up_") === 0) return "screenshot";
+                if (key.indexOf("excel_") === 0) return "excel";
+                if (key.indexOf("un_receipt_upload_") === 0 || key.indexOf("up_") === 0) return "upload";
+                const zone = box.querySelector('[data-testid="stFileUploaderDropzone"]');
+                const label = (zone && zone.getAttribute("aria-label")) || box.innerText || "";
+                if (label.indexOf("撮影") >= 0) return "camera";
+                if (label.indexOf("スクショ") >= 0) return "screenshot";
+                if (label.indexOf("Excel") >= 0) return "excel";
+                if (label.indexOf("画像") >= 0 || label.indexOf("PDF") >= 0) return "upload";
+                return "";
+            }
             function bindCaptureInputs() {
                 const doc = (window.parent && window.parent.document) || document;
                 const uploaders = doc.querySelectorAll('[data-testid="stFileUploader"]');
                 uploaders.forEach(function(box) {
-                    const txt = box.innerText || "";
+                    const kind = kindOf(box);
+                    if (!kind) return;
                     const inp = box.querySelector('input[type="file"]');
                     const btn = box.querySelector('button');
-                    if (txt.includes("撮影")) {
-                        if (inp) {
+                    if (inp) {
+                        if (kind === "camera") {
                             inp.setAttribute("accept", "image/*");
                             inp.setAttribute("capture", "environment");
-                        }
-                        if (btn && btn.getAttribute("data-pro-btn") !== "camera") {
-                            btn.setAttribute("data-pro-btn", "camera");
-                        }
-                    } else if (txt.includes("画像・PDFを選ぶ")) {
-                        if (inp) {
+                        } else {
                             inp.removeAttribute("capture");
-                            inp.setAttribute("accept", "image/*,application/pdf,.heic");
                         }
-                        if (btn && btn.getAttribute("data-pro-btn") !== "upload") {
-                            btn.setAttribute("data-pro-btn", "upload");
-                        }
+                    }
+                    if (btn && btn.getAttribute("data-pro-btn") !== kind) {
+                        btn.setAttribute("data-pro-btn", kind);
                     }
                 });
             }
@@ -1075,6 +1090,7 @@ with tab_input:
             type=["jpg", "jpeg", "png", "webp", "heic"],
             accept_multiple_files=False,
             key=f"cam_up_{st.session_state['cam_key']}",
+            label_visibility="collapsed",
         )
         if cam_file is not None:
             raw_check = cam_file.getvalue()
@@ -1090,10 +1106,11 @@ with tab_input:
             st.rerun()
 
         picked_files = st.file_uploader(
-            "画像・PDFを選ぶ",
+            "画像・PDFを選択",
             type=["jpg", "jpeg", "png", "webp", "heic", "pdf"],
             accept_multiple_files=True,
             key=f"up_{st.session_state['up_key']}",
+            label_visibility="collapsed",
         )
         if picked_files:
             attempted = False
