@@ -15,24 +15,31 @@ from un_common import (  # noqa: E402
     FIXED_FLOW_INCOME,
     LEGACY_FIXED_INCOME_ID,
     MONITOR_PORTAL_NOTE,
+    auth_error_hint,
     calculate_dual_runway,
     calculate_un_score,
+    classify_cf_attribute,
     classify_membership,
     clean_text,
     dedupe_row_hashes,
     is_missing,
     lookup_membership,
     make_row_hash,
+    mask_ref,
     membership_portal_note,
     normalize_date,
+    normalize_essential_items,
     normalize_fixed_items,
+    normalize_flow_type,
     parse_id_list,
     parse_yen,
     records_signature,
     choose_membership,
     safe_email_html,
     should_show_stripe_portal,
+    summarize_essential_items,
     summarize_fixed_items,
+    supabase_project_ref,
     transaction_patch_payload,
 )
 
@@ -679,3 +686,117 @@ class SafeEmailHtmlTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FlowAndCategoryTest(unittest.TestCase):
+    def test_normalize_flow_type(self):
+        self.assertEqual(normalize_flow_type("入金"), "入金")
+        self.assertEqual(normalize_flow_type("収入"), "入金")
+        self.assertEqual(normalize_flow_type("出金"), "出金")
+        self.assertEqual(normalize_flow_type("経費"), "出金")
+        self.assertEqual(normalize_flow_type(None), "出金")
+
+    def test_classify_cf_attribute(self):
+        self.assertEqual(classify_cf_attribute("売上", "入金"), "入金・売上")
+        self.assertEqual(classify_cf_attribute("広告宣伝費", "出金"), "未来への投資")
+        self.assertEqual(classify_cf_attribute("会議費", "出金"), "見直し余地")
+        self.assertEqual(classify_cf_attribute("消耗品費", "出金"), "日々のベース")
+        self.assertEqual(classify_cf_attribute("知らない科目", "出金"), "日々のベース")
+
+
+class EssentialItemsTest(unittest.TestCase):
+    def test_normalize_filters_zero_and_fills_names(self):
+        items = normalize_essential_items(
+            [
+                {"id": "es_a", "name": "電気", "amount": "8,000"},
+                {"name": "", "amount": 5000},
+                {"name": "水道", "amount": 0},
+                "壊れた行",
+            ]
+        )
+        self.assertEqual([item["name"] for item in items], ["電気", "生活費"])
+        self.assertEqual(items[0]["amount"], 8000)
+        self.assertTrue(all(item["id"] for item in items))
+
+    def test_json_string_input(self):
+        items = normalize_essential_items('[{"name": "ガス", "amount": 4000}]')
+        self.assertEqual(summarize_essential_items(items), 4000)
+
+    def test_duplicate_ids_are_reissued(self):
+        items = normalize_essential_items(
+            [
+                {"id": "same", "name": "電気", "amount": 1000},
+                {"id": "same", "name": "ガス", "amount": 2000},
+            ]
+        )
+        self.assertEqual(len({item["id"] for item in items}), 2)
+
+    def test_summarize_handles_garbage(self):
+        self.assertEqual(summarize_essential_items(None), 0)
+        self.assertEqual(summarize_essential_items(""), 0)
+
+    def test_score_includes_essential_cost(self):
+        base = calculate_un_score(income=1_000_000, expense=300_000)
+        with_essential = calculate_un_score(
+            income=1_000_000, expense=300_000, essential_monthly_expense=50_000
+        )
+        self.assertLess(with_essential["surplus"], base["surplus"])
+        self.assertEqual(with_essential["essential_monthly_expense"], 50_000)
+
+    def test_runway_includes_essential_cost(self):
+        base = calculate_dual_runway(current_cash=1_000_000, avg_monthly_out=100_000)
+        with_essential = calculate_dual_runway(
+            current_cash=1_000_000, avg_monthly_out=100_000, essential_monthly_expense=100_000
+        )
+        self.assertEqual(base["monthly_out"], 100_000)
+        self.assertEqual(with_essential["monthly_out"], 200_000)
+        self.assertAlmostEqual(with_essential["quit_months"], 5.0)
+
+
+class AuthDiagnosticsTest(unittest.TestCase):
+    def test_project_ref_from_url(self):
+        self.assertEqual(
+            supabase_project_ref("https://iktilckjxqqhrqpzetaa.supabase.co", ""),
+            "iktilckjxqqhrqpzetaa",
+        )
+        self.assertEqual(supabase_project_ref("", ""), "")
+
+    def test_project_ref_from_legacy_jwt_key(self):
+        import base64
+        import json as _json
+
+        payload = base64.urlsafe_b64encode(
+            _json.dumps({"ref": "abcdefghijklmnopqrst"}).encode()
+        ).decode().rstrip("=")
+        key = f"header.{payload}.signature"
+        self.assertEqual(supabase_project_ref("", key), "abcdefghijklmnopqrst")
+
+    def test_mask_ref(self):
+        self.assertEqual(mask_ref("iktilckjxqqhrqpzetaa"), "ikti…etaa")
+        self.assertEqual(mask_ref("short"), "short")
+
+    def test_error_hints(self):
+        self.assertIn("パスワード", auth_error_hint("Invalid login credentials"))
+        self.assertIn("確認メール", auth_error_hint("Email not confirmed"))
+        self.assertIn("登録済み", auth_error_hint("User already registered"))
+        self.assertIn("制限", auth_error_hint("email rate limit exceeded"))
+        # 知らない文言はそのまま返す（情報を落とさない）
+        self.assertEqual(auth_error_hint("weird failure"), "weird failure")
+
+
+class FlowTypePatchTest(unittest.TestCase):
+    def test_flow_type_change_is_in_payload_and_hash(self):
+        old_tx = {
+            "tx_date": "2026-12-01",
+            "flow_type": "出金",
+            "partner": "店",
+            "category": "雑費",
+            "cf_attribute": "見直し余地",
+            "amount": 500,
+            "memo": "",
+        }
+        new_tx = dict(old_tx, flow_type="入金", cf_attribute="入金・売上")
+        payload = transaction_patch_payload(old_tx, new_tx, new_row_hash="newhash")
+        self.assertEqual(payload["flow_type"], "入金")
+        self.assertEqual(payload["cf_attribute"], "入金・売上")
+        self.assertEqual(payload["row_hash"], "newhash")

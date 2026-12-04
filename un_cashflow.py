@@ -1,4 +1,5 @@
 import hmac
+import hashlib
 import html
 import io
 import json
@@ -11,33 +12,55 @@ from datetime import datetime
 
 import pandas as pd
 import streamlit as st
-from google import genai
-from google.genai import types
 from PIL import Image, ImageOps
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from un_common import (
+    ACCOUNT_CATEGORIES,
     FIXED_FLOW_EXPENSE,
     FIXED_FLOW_INCOME,
     MEMBERSHIP_FREE,
     MEMBERSHIP_MONITOR,
     MEMBERSHIP_STRIPE,
+    auth_error_hint,
     calculate_dual_runway,
     calculate_un_score,
+    classify_cf_attribute,
     classify_membership,
     dedupe_row_hashes,
     is_missing,
     lookup_membership,
     make_row_hash,
+    mask_ref,
     membership_portal_note,
     normalize_date,
     normalize_fixed_items,
+    normalize_essential_items,
     parse_id_list,
     parse_yen,
     safe_email_html,
     should_show_stripe_portal,
+    summarize_essential_items,
     summarize_fixed_items,
+    supabase_project_ref,
+)
+from un_edit import (
+    FLOW_OPTIONS,
+    apply_plan,
+    build_insert_rows,
+    build_transaction_plan,
+    describe_plan,
+    plan_is_empty,
+)
+from un_receipt import (
+    analyze_receipt_bytes,
+    is_pdf,
+    mime_type_for,
+    next_record_hash,
+    receipt_to_record,
+    receipt_to_transaction,
+    summarize_records,
 )
 
 try:
@@ -451,6 +474,34 @@ st.markdown(
         font-weight: 700;
     }
 
+    /* --- UN のビジョン --- */
+    .un-vision {
+        border: 1px solid var(--gold-light);
+        border-radius: 16px;
+        background: linear-gradient(180deg, #fdfbf7 0%, #f7f2e8 100%);
+        padding: 14px 18px 15px;
+        margin: 0 0 16px;
+    }
+    .un-vision-kicker {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 0.64rem;
+        letter-spacing: 0.18em;
+        color: var(--gold);
+        margin-bottom: 6px;
+    }
+    .un-vision-text {
+        font-size: 0.88rem;
+        line-height: 1.8;
+        color: var(--espresso);
+        margin: 0;
+    }
+    .un-vision-sub {
+        font-size: 0.76rem;
+        line-height: 1.7;
+        color: var(--text-muted);
+        margin: 6px 0 0;
+    }
+
     /* --- アカウント表示（メールはリンク化させない） --- */
     .account-line {
         font-size: 0.8rem;
@@ -557,15 +608,17 @@ st.markdown(
 )
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
-
-INVEST_CATEGORIES = {"広告宣伝費", "外注工賃", "新聞図書費"}
-WATCH_CATEGORIES = {"接待交際費", "会議費", "雑費"}
-
-ACCOUNT_CATEGORIES = [
-    "消耗品費", "旅費交通費", "接待交際費", "会議費", "通信費",
-    "水道光熱費", "地代家賃", "新聞図書費", "広告宣伝費", "車両費",
-    "支払手数料", "外注工賃", "修繕費", "租税公課", "雑費",
-]
+# 単体版の撮るだけ確定申告 Pro（無料 10 件）。Secrets の PRO_APP_URL で差し替え可。
+DEFAULT_PRO_APP_URL = "https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app/"
+# 明細の「出所」表示。どこから入ったお金・経費かを一目で分かるようにする。
+SOURCE_LABELS = {
+    "kakutei_pro": "確定申告Pro",
+    "screenshot": "スクショ",
+    "excel_import": "CSV取込",
+    "un_edit": "明細で追加",
+    "manual": "入金記録",
+}
+# 勘定科目・投資/見直しの分類は un_common に集約した（Pro と規則がずれないため）
 
 
 def get_secret(key: str, default: str = "") -> str:
@@ -926,11 +979,13 @@ def update_user_profile(
     stage: str,
     monthly_fixed_income=None,
     fixed_items=None,
+    essential_items=None,
 ):
     """un_users の本人行を更新する。
 
-    monthly_fixed_income / fixed_items は明示的に渡したときだけ payload に載せる。
-    （SQL マイグレーション前の DB でも、他の保存が巻き添えで失敗しないように）
+    monthly_fixed_income / fixed_items / essential_items は明示的に渡したときだけ
+    payload に載せる（SQL マイグレーション前の DB でも、他の保存が巻き添えで
+    失敗しないように）。
     """
     payload = {
         "opening_balance": int(opening_balance),
@@ -943,6 +998,8 @@ def update_user_profile(
         payload["monthly_fixed_income"] = int(monthly_fixed_income)
     if fixed_items is not None:
         payload["fixed_items"] = normalize_fixed_items(fixed_items)
+    if essential_items is not None:
+        payload["essential_items"] = normalize_essential_items(essential_items)
     sb_request(
         "PATCH",
         "un_users",
@@ -1040,13 +1097,8 @@ def award_un_db(email: str, amount: int, reason: str):
 
 
 def map_cf_attribute(category: str, flow_type: str) -> str:
-    if flow_type == "入金":
-        return "入金・売上"
-    if category in INVEST_CATEGORIES:
-        return "未来への投資"
-    if category in WATCH_CATEGORIES:
-        return "見直し余地"
-    return "日々のベース"
+    """支出を「未来への投資 / 見直し余地 / 日々のベース」に分ける（un_common 共通）。"""
+    return classify_cf_attribute(category, flow_type)
 
 
 def pick_cell(row, names, default=None):
@@ -1105,6 +1157,9 @@ def parse_smartpay_screenshot(img_bytes: bytes) -> list[dict]:
     api_key = get_secret("GEMINI_API_KEY")
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY が Secrets に設定されていません。")
+
+    from google import genai
+    from google.genai import types
 
     client = genai.Client(api_key=api_key)
     today_year = datetime.now().year
@@ -1224,6 +1279,36 @@ def persist_fixed_items(email: str, items) -> tuple[bool, str]:
         return False, f"毎月の固定収支を保存できませんでした: {message}"
 
 
+def persist_essential_items(email: str, items) -> tuple[bool, str]:
+    """毎月必ず発生する生活費（変動必須費）を保存する。
+
+    列が未作成なら、何を実行すべきかを返す（fixed_items と同じ扱い）。
+    """
+    clean_items = normalize_essential_items(items)
+    try:
+        update_user_profile(
+            email,
+            int(st.session_state.get("opening_balance", 500000)),
+            int(st.session_state.get("tax_reserve_rate", 20)),
+            int(st.session_state.get("un_balance", 0)),
+            st.session_state.get("current_stage", "Stage 1：整頓のはじまり"),
+            essential_items=clean_items,
+        )
+        return True, ""
+    except Exception as exc:
+        message = str(exc)
+        if any(
+            token in message
+            for token in ("PGRST204", "essential_items", "column", "Could not find")
+        ):
+            return False, (
+                "変動必須費の列がデータベースにまだありません。"
+                "Supabase の SQL Editor で sql/supabase_rls_and_rpc.sql の"
+                "「essential_items」の ALTER TABLE を実行してから、もう一度保存してください。"
+            )
+        return False, f"変動必須費を保存できませんでした: {message}"
+
+
 def persist_tax_reserve_rate(email: str, rate: int) -> bool:
     """スライダー変更を un_users に保存する。失敗しても画面は止めない。"""
     try:
@@ -1237,6 +1322,110 @@ def persist_tax_reserve_rate(email: str, rate: int) -> bool:
         return True
     except Exception:
         return False
+
+
+# ==========================================
+# 一体型：撮るだけ確定申告 Pro（レシート撮影・経費入力）
+# ==========================================
+# UN の中からそのまま使えるようにした Pro の機能。
+# 保存先は UN と同じ un_transactions（source='kakutei_pro'）なので、
+# 撮った瞬間に 流れ・明細・確定申告 の数字へ反映される。
+RECEIPT_UN_REWARD = 20      # 1件保存ごとの UN（Pro と同じ）
+RECEIPT_FREE_LIMIT = 10     # 無料版（単体の Pro）の 10 件
+
+
+def _existing_receipt_records(df) -> list[dict]:
+    """同日・同店・同金額の別レシートを区別するための既存行（画面形）。"""
+    if df is None or getattr(df, "empty", True):
+        return []
+    records = []
+    for _, row in df.iterrows():
+        records.append(
+            {
+                "日付": str(row.get("日付", ""))[:10],
+                "取引先・店名": str(row.get("取引先・内容", "")),
+                "税込金額": parse_yen(row.get("金額")),
+            }
+        )
+    return records
+
+
+def analyze_and_store_receipt(raw_bytes: bytes, filename: str, declared_mime: str, email: str, df_all):
+    """1件のレシート/PDF を解析してクラウドに保存する。
+
+    戻り値は (画面レコード, 保存件数, エラー文言)。同じ画像の二度解析はしない。
+    """
+    if not raw_bytes:
+        return None, 0, "空のファイルです。"
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    done = st.session_state.setdefault("receipt_hashes", set())
+    if digest in done:
+        return None, 0, "この画像は登録済みです。"
+
+    payload_bytes = raw_bytes if is_pdf(filename, declared_mime) else optimize_image(raw_bytes)
+    parsed = analyze_receipt_bytes(
+        get_secret("GEMINI_API_KEY"),
+        payload_bytes,
+        mime_type=mime_type_for(filename, declared_mime),
+        model=PRIMARY_MODEL,
+    )
+    record = receipt_to_record(parsed)
+    if parse_yen(record.get("税込金額")) <= 0:
+        return record, 0, "金額を読み取れませんでした。明細から手で直してください。"
+
+    row_hash = next_record_hash(
+        _existing_receipt_records(df_all),
+        record.get("日付"),
+        record.get("取引先・店名"),
+        record.get("税込金額"),
+    )
+    row = receipt_to_transaction(parsed, email, row_hash=row_hash)
+    added = save_transactions_to_db(email, [row])
+    done.add(digest)
+    if added:
+        award_un_db(email, RECEIPT_UN_REWARD, f"確定申告Pro連携（{row['partner'] or 'レシート'}）")
+    return record, added, ""
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def cached_expense_excel(df: pd.DataFrame) -> bytes:
+    """同じ内容なら再生成しない（画面を動かすたびに Excel を作らないため）。"""
+    return build_expense_excel(df)
+
+
+def build_expense_excel(df) -> bytes:
+    """確定申告に使う経費明細（一覧＋勘定科目別集計）を Excel にする。"""
+    columns = ["日付", "取引先・内容", "勘定科目", "金額", "メモ"]
+    if df is None or getattr(df, "empty", True):
+        base = pd.DataFrame(columns=columns)
+    else:
+        expenses = df[df["区分"] == "出金"].copy()
+        base = pd.DataFrame(
+            {
+                "日付": expenses.get("日付", ""),
+                "取引先・内容": expenses.get("取引先・内容", ""),
+                "勘定科目": expenses.get("勘定科目", ""),
+                "金額": pd.to_numeric(expenses.get("金額", 0), errors="coerce").fillna(0).astype(int),
+                "メモ": expenses.get("メモ", ""),
+            }
+        )
+    base = base[columns]
+    if not base.empty:
+        summary = (
+            base.groupby("勘定科目", as_index=False)["金額"]
+            .sum()
+            .sort_values(by="金額", ascending=False)
+        )
+        total_row = pd.DataFrame([{"勘定科目": "合計", "金額": int(summary["金額"].sum())}])
+        summary = pd.concat([summary, total_row], ignore_index=True)
+    else:
+        summary = pd.DataFrame(columns=["勘定科目", "金額"])
+
+    out = io.BytesIO()
+    with pd.ExcelWriter(out, engine="openpyxl") as writer:
+        base.to_excel(writer, index=False, sheet_name="経費明細一覧")
+        summary.to_excel(writer, index=False, sheet_name="勘定科目別集計")
+    return out.getvalue()
 
 
 # ==========================================
@@ -1254,6 +1443,21 @@ def hero_html(badge_html: str = "") -> str:
     """
 
 
+def vision_html() -> str:
+    """UN のビジョン（ブランドのスローガン）。
+
+    ログイン前のランディングと「流れ」の両方に置く。社会に出たばかりの人にも、
+    長く働いている人にも届くよう、短い補足を添える。
+    """
+    return """
+    <div class="un-vision">
+      <div class="un-vision-kicker">UN VISION</div>
+      <p class="un-vision-text">友達の間と新しい出会いで「あなたの金銭フロー(金銭感覚）は何点（UN）ですか？」と質問されることが当たり前になること</p>
+      <p class="un-vision-sub">はじめてお金と向き合う人にも、社会で働き続ける人にも。暮らしのお金を、当たり前に整えられるように。</p>
+    </div>
+    """
+
+
 if "user_email" not in st.session_state:
     st.session_state["user_email"] = ""
 if "access_token" not in st.session_state:
@@ -1265,6 +1469,7 @@ if "shot_up_key" not in st.session_state:
 
 if not st.session_state["user_email"] or not st.session_state["access_token"]:
     st.markdown(hero_html(), unsafe_allow_html=True)
+    st.markdown(vision_html(), unsafe_allow_html=True)
     if st.query_params.get("verified") == "1":
         st.success("メールアドレスの確認が完了しました。下のフォームからログインしてください。")
     tab_login, tab_signup = st.tabs(["ログイン", "はじめての方（新規登録）"])
@@ -1288,7 +1493,8 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                         else:
                             st.error("ログインに失敗しました。入力内容をご確認ください。")
                     except Exception as exc:
-                        st.error(f"ログインエラー：{exc}")
+                        st.error(f"ログインできませんでした：{auth_error_hint(exc)}")
+                        st.caption(f"サーバーの応答: {exc}")
 
     with tab_signup:
         st.caption("確定申告 Pro と共通のアカウントです。登録すると専用のデータ領域が作成されます。")
@@ -1315,7 +1521,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                         else:
                             st.success("仮登録が完了しました。確認メールのリンクを開いたあと、ログインしてください。")
                     except Exception as exc:
-                        st.error(f"登録エラー：{exc}")
+                        st.error(f"登録できませんでした：{auth_error_hint(exc)}")
     st.stop()
 
 current_email = st.session_state["user_email"]
@@ -1365,6 +1571,8 @@ st.session_state["fixed_items"] = normalize_fixed_items(
     legacy_fixed_income=user_row.get("monthly_fixed_income", 0),
 )
 st.session_state["monthly_fixed_income"] = summarize_fixed_items(st.session_state["fixed_items"])[0]
+# 毎月必ず発生する生活費（電気・水道・ガス・通信・食費など）。列が無い DB でも [] で動く。
+st.session_state["essential_items"] = normalize_essential_items(user_row.get("essential_items"))
 
 # --- 集計・計算 ---
 if tx_rows:
@@ -1379,6 +1587,9 @@ if tx_rows:
                 "CF属性": r["cf_attribute"],
                 "金額": int(r["amount"]),
                 "メモ": r["memo"],
+                "出所": SOURCE_LABELS.get(
+                    str(r.get("source") or "").strip(), str(r.get("source") or "")
+                ),
             }
             for r in tx_rows
         ]
@@ -1404,17 +1615,21 @@ watch_ratio = (watch_out / total_out * 100.0) if total_out > 0 else 0.0
 # 入金・支払いの記録がない月でも、ここの金額は収入・支出として数える。
 fixed_items = st.session_state["fixed_items"]
 monthly_fixed_income, monthly_fixed_expense = summarize_fixed_items(fixed_items)
+# 毎月必ず出ていく生活費（変動必須費）。金額は毎月違っても、必ず発生する分。
+essential_items = st.session_state["essential_items"]
+monthly_essential_expense = summarize_essential_items(essential_items)
 avg_monthly_in = (total_in / months_count) if total_in > 0 else 0.0
-# 毎月の支出 = 変動支出の平均（記録した出金）＋ 固定支出。
+# 毎月の支出 = 変動支出の平均（記録した出金）＋ 固定費 ＋ 変動必須費。
 monthly_variable_out = int(round(avg_monthly_out))
-monthly_total_out = monthly_variable_out + monthly_fixed_expense
+monthly_total_out = monthly_variable_out + monthly_fixed_expense + monthly_essential_expense
 runway_months = (current_cash / monthly_total_out) if monthly_total_out > 0 else 0.0
 
-# UN Score（支出効率と資産ステージ）。固定収入は期間分を収入に、固定支出は支出に足して評価する。
+# UN Score（支出効率と資産ステージ）。固定収入は期間分を収入に、固定費と変動必須費は支出に足して評価する。
 un_score = calculate_un_score(
     income=total_in + monthly_fixed_income * months_count,
     expense=total_out,
     fixed_monthly_expense=monthly_fixed_expense,
+    essential_monthly_expense=monthly_essential_expense,
     invest=invest_out,
     watch=watch_out,
 )
@@ -1443,6 +1658,7 @@ runway_dual = calculate_dual_runway(
     monthly_fixed_income=monthly_fixed_income,
     avg_variable_income=avg_monthly_in,
     fixed_monthly_expense=monthly_fixed_expense,
+    essential_monthly_expense=monthly_essential_expense,
 )
 
 st.markdown(
@@ -1467,14 +1683,48 @@ if col_u2.button("ログアウト", use_container_width=True):
     clear_login_state()
     st.rerun()
 
+with st.expander("接続診断（アカウント・接続先の確認）"):
+    project_ref = supabase_project_ref(get_secret("SUPABASE_URL"), get_secret("SUPABASE_KEY"))
+    project_text = (
+        mask_ref(project_ref)
+        if project_ref
+        else ("未設定（Secrets に SUPABASE_URL がありません）" if not get_secret("SUPABASE_URL") else "不明（URL から判別できません）")
+    )
+    st.caption(f"接続先 Supabase プロジェクト：{project_text}")
+    st.caption(
+        "撮るだけ確定申告 Pro と同じプロジェクト・同じメールアドレスなら、"
+        "Pro で撮った経費はこの画面の「明細」と「流れ」にそのまま出ます。"
+    )
+    st.caption(f"この画面の明細：{len(tx_rows)} 件（保存先 un_transactions）")
+    st.caption("レシート撮影は「撮影」タブから、この画面のまま行えます（別アプリへの移動・再ログインは不要）。")
+
+# タブの選択を st.session_state に覚えさせ、st.rerun() の後も
+# 作業中のタブ（記録・明細）にそのまま留まるようにする。
+# ラベルは件数を含めない（件数が変わると選択が失われるため）。
+VIEW_DASH = "流れ"
+VIEW_CAPTURE = "撮影"
+VIEW_RECORD = "記録・取込"
+VIEW_VESSELS = "3つの器"
+VIEW_DETAIL = "明細"
+VIEW_ADMIN = "UNモニター"
+
+view_labels = [VIEW_DASH, VIEW_CAPTURE, VIEW_RECORD, VIEW_VESSELS, VIEW_DETAIL]
 if is_admin:
-    tab_dash, tab_import, tab_vessels, tab_data, tab_admin = st.tabs(
-        ["流れ", "記録・取込", "3つの器", f"明細 ({len(tx_rows)})", "UNモニター"]
-    )
-else:
-    tab_dash, tab_import, tab_vessels, tab_data = st.tabs(
-        ["流れ", "記録・取込", "3つの器", f"明細 ({len(tx_rows)})"]
-    )
+    view_labels.append(VIEW_ADMIN)
+
+
+def _persistent_tabs(labels, key, default):
+    """選択したタブを覚える st.tabs（古い Streamlit では通常のタブにフォールバック）。"""
+    try:
+        return st.tabs(labels, key=key, default=default, on_change="rerun")
+    except TypeError:
+        return st.tabs(labels)
+
+
+_tabs = _persistent_tabs(view_labels, "un_view", VIEW_DASH)
+tab_dash, tab_capture, tab_import, tab_vessels, tab_data = _tabs[:5]
+if is_admin:
+    tab_admin = _tabs[5]
 
 # ==========================================
 # タブ1：流れ（ダッシュボード）
@@ -1482,6 +1732,9 @@ else:
 with tab_dash:
     runway_str = f"{runway_months:.1f} ヶ月" if monthly_total_out > 0 else "—"
     ret_str = f"{retention_rate:.1f}%" if total_in > 0 else "—"
+
+    # UN のビジョン（アプリの向かう先）
+    st.markdown(vision_html(), unsafe_allow_html=True)
 
     if is_member:
         st.markdown('<div class="section-title">今月の判断</div>', unsafe_allow_html=True)
@@ -1504,7 +1757,7 @@ with tab_dash:
             <div class="decision-kicker">01 / THIS MONTH</div>
             <div class="decision-label">今月使っていいお金（目安）</div>
             <div class="decision-value">¥{spendable:,}</div>
-            <div class="decision-note">手元資金 ¥{current_cash:,} から、納税リザーブと毎月の支出（固定 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）を引いた余白</div>
+            <div class="decision-note">手元資金 ¥{current_cash:,} から、納税リザーブと毎月の支出（固定費 ¥{monthly_fixed_expense:,} ＋ 変動必須費 ¥{monthly_essential_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）を引いた余白</div>
           </div>
           <div class="decision-card">
             <div class="decision-kicker">02 / TAX RESERVE</div>
@@ -1517,11 +1770,11 @@ with tab_dash:
             <div class="decision-label">安心の余白（Runway）</div>
             <div class="decision-value">{runway_str}</div>
             <div class="cushion-track"><div class="cushion-fill" style="width:{runway_pct:.0f}%"></div></div>
-            <div class="decision-note">毎月の支出 ¥{monthly_buffer:,}/月（固定 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）で計算（12ヶ月で満タン）。下の「2つのRunway」で今のまま・退職後を比較できます</div>
+            <div class="decision-note">毎月の支出 ¥{monthly_buffer:,}/月（固定費 ¥{monthly_fixed_expense:,} ＋ 変動必須費 ¥{monthly_essential_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）で計算（12ヶ月で満タン）。下の「2つのRunway」で今のまま・退職後を比較できます</div>
           </div>
         </div>
         <div class="balance-strip">
-          現在の手元資金 <strong>¥{current_cash:,}</strong>　スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,} ／ 毎月の固定収入 ¥{monthly_fixed_income:,}・固定支出 ¥{monthly_fixed_expense:,}
+          現在の手元資金 <strong>¥{current_cash:,}</strong>　スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,} ／ 毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,}・変動必須費 ¥{monthly_essential_expense:,}
         </div>
         """,
         unsafe_allow_html=True,
@@ -1551,13 +1804,13 @@ with tab_dash:
             <div class="decision-kicker">01 / KEEP GOING</div>
             <div class="decision-label">今のペースなら（固定収入あり）</div>
             <div class="decision-value compact">{html.escape(runway_dual['now_label'])}</div>
-            <div class="decision-note">毎月の収入：固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,} ／ 毎月の支出：固定 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}</div>
+            <div class="decision-note">毎月の収入：固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,} ／ 毎月の支出：固定費 ¥{monthly_fixed_expense:,} ＋ 変動必須費 ¥{monthly_essential_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}</div>
           </div>
           <div class="decision-card">
             <div class="decision-kicker">02 / IF YOU QUIT</div>
             <div class="decision-label">会社を辞めたら（固定収入ゼロ）</div>
             <div class="decision-value compact">{html.escape(runway_dual['quit_label'])}</div>
-            <div class="decision-note">納税リザーブを除いた手元資金 ¥{runway_dual['net_cash']:,} ÷ 毎月の支出 ¥{monthly_buffer:,}/月（固定 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）</div>
+            <div class="decision-note">納税リザーブを除いた手元資金 ¥{runway_dual['net_cash']:,} ÷ 毎月の支出 ¥{monthly_buffer:,}/月（固定費 ¥{monthly_fixed_expense:,} ＋ 変動必須費 ¥{monthly_essential_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）</div>
           </div>
         </div>
         """,
@@ -1571,7 +1824,7 @@ with tab_dash:
         st.caption(f"累計のプラス（純CF）：¥{net_cf:+,} ／ 未来へ残る比率：{ret_str}")
 
     if df_all.empty:
-        st.info("確定申告 Pro でレシートを撮影するか、「記録・取込」から登録すると、ここに美しい推移が描かれます。")
+        st.info("「撮影」タブでレシートを撮るか、「記録・取込」から登録すると、ここに美しい推移が描かれます。")
     else:
         monthly_in = df_all[df_all["区分"] == "入金"].groupby("年月")["金額"].sum()
         monthly_out = df_all[df_all["区分"] == "出金"].groupby("年月")["金額"].sum()
@@ -1589,7 +1842,7 @@ with tab_dash:
         st.markdown('<div class="section-title">月ごとの流れ</div>', unsafe_allow_html=True)
         if monthly_fixed_income > 0 or monthly_fixed_expense > 0:
             st.caption(
-                f"グラフは入出金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,}・固定支出 ¥{monthly_fixed_expense:,} は、"
+                f"グラフは入出金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,}・変動必須費 ¥{monthly_essential_expense:,} は、"
                 "上のスコアとRunwayに自動で反映しています（毎月の入金・支払い記録は不要）。"
             )
         st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#b08d57", "#9c8f84"])
@@ -1605,7 +1858,172 @@ with tab_dash:
                 st.dataframe(attr_df, use_container_width=True, hide_index=True)
 
 # ==========================================
-# タブ2：記録・取込
+# タブ2：撮影（撮るだけ確定申告 Pro 一体型）
+# ==========================================
+with tab_capture:
+    st.markdown(
+        '<div class="section-title">レシートを撮る（撮るだけ確定申告 Pro）</div>',
+        unsafe_allow_html=True,
+    )
+    if not is_member:
+        st.caption(
+            "レシート撮影と経費入力は UN メンバーシップの機能です。"
+            "撮った経費は、そのまま 流れ・明細・確定申告 の数字に反映されます。"
+        )
+        render_upgrade_gate(current_email, "レシート撮影・経費入力（撮るだけ確定申告 Pro 一体型）")
+        pro_app_url = get_secret("PRO_APP_URL") or DEFAULT_PRO_APP_URL
+        st.caption(
+            f"無料で試す場合は、単体版の [撮るだけ確定申告 Pro]({pro_app_url}) が"
+            f"{RECEIPT_FREE_LIMIT} 件まで無料で使えます。"
+        )
+    else:
+        show_import_failures()
+        st.caption(
+            "撮影・アップロードしたレシートは、UN と同じアカウントに保存され、"
+            "すぐに 流れ・明細 に反映されます（別のアプリへ移動する必要はありません）。"
+        )
+
+        cam_key = st.session_state.setdefault("un_cam_key", 0)
+        photo = st.camera_input("レシートを撮影", key=f"un_receipt_camera_{cam_key}")
+        if photo is not None and st.button(
+            "この写真を読み取って保存", key="un_receipt_camera_save", use_container_width=True
+        ):
+            with st.spinner("レシートを読み取っています..."):
+                try:
+                    record, added, error = analyze_and_store_receipt(
+                        photo.getvalue(),
+                        getattr(photo, "name", "camera.jpg") or "camera.jpg",
+                        "image/jpeg",
+                        current_email,
+                        df_all,
+                    )
+                except Exception as exc:
+                    record, added, error = None, 0, str(exc)
+            st.session_state["un_cam_key"] = cam_key + 1
+            if error:
+                set_flash("warning", error)
+            elif added:
+                set_flash(
+                    "success",
+                    f"登録しました：{record['日付']} / {record['取引先・店名']} / "
+                    f"{record['勘定科目']} / ¥{record['税込金額']:,}（+{RECEIPT_UN_REWARD} UN）",
+                )
+            st.rerun()
+
+        up_key = st.session_state.setdefault("un_receipt_up_key", 0)
+        picked = st.file_uploader(
+            "画像・PDFをまとめて選ぶ",
+            type=["jpg", "jpeg", "png", "webp", "heic", "pdf"],
+            accept_multiple_files=True,
+            key=f"un_receipt_upload_{up_key}",
+        )
+        if picked:
+            added_total = 0
+            errors = []
+            for uploaded in picked:
+                with st.spinner(f"読み取り中: {uploaded.name}"):
+                    try:
+                        _record, added, error = analyze_and_store_receipt(
+                            uploaded.getvalue(),
+                            uploaded.name,
+                            getattr(uploaded, "type", "") or "",
+                            current_email,
+                            df_all,
+                        )
+                        added_total += int(added or 0)
+                        if error:
+                            errors.append(f"{uploaded.name}: {error}")
+                    except Exception as exc:
+                        errors.append(f"{uploaded.name}: {exc}")
+            st.session_state["un_receipt_up_key"] = up_key + 1
+            if added_total:
+                set_flash(
+                    "success",
+                    f"{added_total} 件を保存しました（+{added_total * RECEIPT_UN_REWARD} UN）",
+                )
+            for message in errors[:5]:
+                st.warning(message)
+            st.rerun()
+
+        with st.expander("レシートなしで経費を1件登録（電車代・現金払いなど）"):
+            with st.form("un_manual_expense", clear_on_submit=True):
+                col_day, col_amount = st.columns(2)
+                expense_day = col_day.date_input("日付", value=datetime.now().date())
+                expense_amount = col_amount.number_input(
+                    "金額（円）", min_value=0, step=100, value=0
+                )
+                expense_partner = st.text_input("取引先・内容", placeholder="例：JR東日本")
+                expense_category = st.selectbox("勘定科目", ACCOUNT_CATEGORIES)
+                expense_memo = st.text_input("メモ（任意）")
+                if st.form_submit_button("経費を保存する", use_container_width=True):
+                    if int(expense_amount) <= 0:
+                        st.warning("金額を 1 円以上で入力してください。")
+                    else:
+                        date_str = expense_day.strftime("%Y-%m-%d")
+                        partner_text = expense_partner.strip() or expense_category
+                        row = {
+                            "user_email": current_email,
+                            "row_hash": make_row_hash(
+                                date_str, "出金", partner_text, int(expense_amount)
+                            ),
+                            "tx_date": date_str,
+                            "flow_type": "出金",
+                            "partner": partner_text,
+                            "category": expense_category,
+                            "cf_attribute": classify_cf_attribute(expense_category, "出金"),
+                            "amount": int(expense_amount),
+                            "memo": expense_memo.strip(),
+                            "source": "kakutei_pro",
+                        }
+                        try:
+                            added = save_transactions_to_db(current_email, [row])
+                        except Exception as exc:
+                            added = 0
+                            st.error(f"保存できませんでした：{exc}")
+                        if added:
+                            award_un_db(
+                                current_email,
+                                RECEIPT_UN_REWARD,
+                                f"経費入力（{partner_text}）",
+                            )
+                            set_flash(
+                                "success",
+                                f"経費 ¥{int(expense_amount):,} を保存しました"
+                                f"（+{RECEIPT_UN_REWARD} UN）",
+                            )
+                            st.rerun()
+                        elif not added:
+                            st.warning("同じ内容の経費がすでに登録されています。")
+
+        pro_df = (
+            df_all[df_all["出所"] == SOURCE_LABELS["kakutei_pro"]]
+            if not df_all.empty and "出所" in df_all.columns
+            else pd.DataFrame()
+        )
+        if not pro_df.empty:
+            pro_summary = summarize_records(
+                [{"税込金額": int(value)} for value in pro_df["金額"]]
+            )
+            st.caption(
+                f"この画面から登録した経費：{pro_summary['count']} 件 / "
+                f"合計 ¥{pro_summary['total']:,}　（明細タブで修正・削除できます）"
+            )
+            st.dataframe(
+                pro_df.drop(columns=["ID", "年月", "CF属性"]),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+        st.download_button(
+            label="確定申告用 経費明細 Excel をダウンロード (.xlsx)",
+            data=cached_expense_excel(df_all),
+            file_name=f"kakutei_keihi_{datetime.now().strftime('%Y%m%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
+
+# ==========================================
+# タブ3：記録・取込
 # ==========================================
 with tab_import:
     if not is_member:
@@ -1697,16 +2115,22 @@ with tab_import:
                     else:
                         st.warning("同じ内容の入金がすでに登録されています。")
 
-        st.markdown('<div class="section-title">3. 毎月の固定収支（手取り収入・固定支出）</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="section-title">3. 毎月決まって出るお金（固定費・変動必須費）</div>',
+            unsafe_allow_html=True,
+        )
         st.caption(
-            "給与などの手取り収入と、家賃・通信費などの毎月決まった支出を、項目ごとに登録できます。"
-            "一度登録すれば、毎月の入金・支払いを記録しなくても、スコアとRunwayに自動で反映されます。"
+            "給与などの手取り収入、家賃のように金額が決まった固定費、そして電気・ガス・水道・"
+            "通信・食費のように金額は毎月変わっても必ず出ていく「変動必須費」を、別々に登録できます。"
+            "一度登録すれば、毎月の入金・支払いを記録しなくても、スコアと Runway に自動で反映されます。"
         )
         fixed_income_total, fixed_expense_total = summarize_fixed_items(fixed_items)
+        essential_total = summarize_essential_items(essential_items)
         st.markdown(
             f"""
             <div class="balance-strip">
-              固定収入 合計 <strong>¥{fixed_income_total:,}</strong>　固定支出 合計 <strong>¥{fixed_expense_total:,}</strong>　毎月の固定収支 <strong>{fixed_income_total - fixed_expense_total:+,} 円</strong>
+              固定収入 合計 <strong>¥{fixed_income_total:,}</strong>　固定費 合計 <strong>¥{fixed_expense_total:,}</strong><br>
+              変動必須費 合計 <strong>¥{essential_total:,}</strong>　毎月必ず出る支出 <strong>¥{fixed_expense_total + essential_total:,}</strong>
             </div>
             """,
             unsafe_allow_html=True,
@@ -1724,9 +2148,19 @@ with tab_import:
                 set_flash("warning", error)
             st.rerun()
 
+        def _apply_essential_items(new_items: list, success_message: str) -> None:
+            """essential_items（変動必須費）を保存し、結果を予約してから rerun する。"""
+            saved, error = persist_essential_items(current_email, new_items)
+            if saved:
+                st.session_state["essential_items"] = normalize_essential_items(new_items)
+                set_flash("success", success_message)
+            else:
+                set_flash("warning", error)
+            st.rerun()
+
         for flow_type, flow_label in (
             (FIXED_FLOW_INCOME, "固定収入（入金）"),
-            (FIXED_FLOW_EXPENSE, "固定支出（出金）"),
+            (FIXED_FLOW_EXPENSE, "固定費（家賃など金額が決まっている支出）"),
         ):
             subset = [item for item in fixed_items if item.get("flow_type") == flow_type]
             subtotal = sum(int(item.get("amount", 0)) for item in subset)
@@ -1741,12 +2175,24 @@ with tab_import:
                     remaining = [x for x in fixed_items if x.get("id") != item.get("id")]
                     _apply_fixed_items(remaining, f"「{item.get('name', '')}」を削除しました。")
 
+        st.markdown(f"**変動必須費（電気・ガス・水道・通信・食費など）**　合計 ¥{essential_total:,}/月")
+        if not essential_items:
+            st.caption("まだ登録はありません。")
+        for item in essential_items:
+            col_name, col_amount, col_delete = st.columns([5, 2, 1])
+            col_name.markdown(str(item.get("name", "")))
+            col_amount.markdown(f"¥{int(item.get('amount', 0)):,}")
+            if col_delete.button("削除", key=f"essential_del_{item.get('id', '')}"):
+                remaining = [x for x in essential_items if x.get("id") != item.get("id")]
+                _apply_essential_items(remaining, f"「{item.get('name', '')}」を削除しました。")
+
         with st.form("fixed_item_form", clear_on_submit=True):
             col_type, col_name, col_amount = st.columns([3, 3, 2])
             fixed_type_label = col_type.selectbox(
-                "種別", ["固定収入（手取り）", "固定支出（家賃・通信費等）"]
+                "種別",
+                ["固定収入（手取り）", "固定費（家賃・通信費等）", "変動必須費（電気・ガス・水道・食費等）"],
             )
-            fixed_name = col_name.text_input("項目名", placeholder="例：給与（手取り）、家賃")
+            fixed_name = col_name.text_input("項目名", placeholder="例：給与（手取り）、家賃、電気")
             fixed_amount = col_amount.number_input("月額・円", min_value=0, step=10000, value=0)
             if st.form_submit_button("追加して保存", use_container_width=True):
                 item_name = fixed_name.strip()
@@ -1755,19 +2201,27 @@ with tab_import:
                 elif not item_name:
                     st.warning("項目名を入力してください。")
                 else:
-                    new_item = {
-                        "flow_type": (
-                            FIXED_FLOW_INCOME
-                            if fixed_type_label == "固定収入（手取り）"
-                            else FIXED_FLOW_EXPENSE
-                        ),
-                        "name": item_name,
-                        "amount": int(fixed_amount),
-                    }
-                    _apply_fixed_items(fixed_items + [new_item], f"「{item_name}」を追加しました。")
+                    if fixed_type_label.startswith("変動必須費"):
+                        _apply_essential_items(
+                            essential_items + [{"name": item_name, "amount": int(fixed_amount)}],
+                            f"「{item_name}」を変動必須費に追加しました。",
+                        )
+                    else:
+                        new_item = {
+                            "flow_type": (
+                                FIXED_FLOW_INCOME
+                                if fixed_type_label.startswith("固定収入")
+                                else FIXED_FLOW_EXPENSE
+                            ),
+                            "name": item_name,
+                            "amount": int(fixed_amount),
+                        }
+                        _apply_fixed_items(fixed_items + [new_item], f"「{item_name}」を追加しました。")
 
         st.caption(
             "同じ金額を毎月「入金」「出金」としても記録している場合は、二重計上を避けるためどちらか一方にしてください。"
+            "電気・水道などの変動必須費も、毎月の請求を1件ずつ記録している場合は、"
+            "ここには「毎月の目安」だけを入れてください。"
         )
 
         st.markdown("")
@@ -1942,14 +2396,117 @@ with tab_vessels:
         )
 
 # ==========================================
-# タブ4：明細・出力・UN履歴
+# タブ5：明細・編集・出力・UN履歴
 # ==========================================
 with tab_data:
-    st.markdown('<div class="section-title">入出金の記録一覧</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="section-title">入出金の記録一覧（その場で修正・削除できます）</div>',
+        unsafe_allow_html=True,
+    )
     if df_all.empty:
         st.info("まだ明細がありません。")
     else:
-        st.dataframe(df_all.drop(columns=["ID", "年月"]), use_container_width=True, hide_index=True)
+        st.caption(
+            f"全 {len(df_all)} 件（入金 ¥{total_in:,} / 出金 ¥{total_out:,}）。"
+            "表のセルをそのまま直せます。不要な行は行頭のチェックで選んで削除してください。"
+            "変更は下の「変更を保存」を押したときにだけ、クラウドと 流れ の数字へ反映されます。"
+        )
+        edit_source = df_all.drop(columns=["年月", "CF属性"], errors="ignore").copy()
+        edit_source["日付"] = edit_source["日付"].astype(str)
+        # 保存が成功したらキーを変えて、編集状態を捨てて DB の内容で作り直す
+        # （追加した行が「未保存の新規行」として残り続けないように）
+        editor_version = int(st.session_state.get("un_editor_version", 0))
+        editor_key = "un_detail_editor" if not editor_version else f"un_detail_editor_{editor_version}"
+        edited_df = st.data_editor(
+            edit_source,
+            num_rows="dynamic",
+            use_container_width=True,
+            hide_index=True,
+            key=editor_key,
+            disabled=["ID", "出所"],
+            column_config={
+                "ID": None,
+                "日付": st.column_config.TextColumn("日付", help="YYYY-MM-DD"),
+                "区分": st.column_config.SelectboxColumn(options=list(FLOW_OPTIONS)),
+                "金額": st.column_config.NumberColumn("金額", format="%d", min_value=0),
+            },
+        )
+
+        edit_plan = build_transaction_plan(
+            tx_rows, edited_df.to_dict(orient="records") if edited_df is not None else []
+        )
+        if plan_is_empty(edit_plan):
+            st.caption("変更はありません。")
+        else:
+            st.info(f"保存前の確認：{describe_plan(edit_plan)}")
+            for item in edit_plan["updates"][:5]:
+                st.caption(f"更新：{item['label']}（{'・'.join(item['changes'])}）")
+            for item in edit_plan["deletes"][:5]:
+                st.caption(f"削除：{item['label']}")
+            for row in edit_plan["inserts"][:5]:
+                st.caption(
+                    f"追加：{row.get('日付')} / {row.get('取引先・内容') or '（取引先なし）'} / "
+                    f"¥{parse_yen(row.get('金額')):,}"
+                )
+            if edit_plan["deletes"]:
+                st.caption(
+                    "削除した行はクラウドからも消えます（元に戻せません）。"
+                    "残しておきたい行は、保存する前に表へ戻してください。"
+                )
+
+            if st.button("変更を保存（クラウドへ反映）", type="primary", use_container_width=True):
+                edit_plan["insert_rows"] = build_insert_rows(edit_plan, current_email)
+
+                def _patch_tx(row_id, payload):
+                    res = sb_request(
+                        "PATCH",
+                        "un_transactions",
+                        {"user_email": f"eq.{current_email}", "id": f"eq.{row_id}"},
+                        payload=payload,
+                        prefer="return=representation",
+                    )
+                    return len(res) if isinstance(res, list) else 0
+
+                def _delete_tx(row_id):
+                    res = sb_request(
+                        "DELETE",
+                        "un_transactions",
+                        {"user_email": f"eq.{current_email}", "id": f"eq.{row_id}"},
+                        prefer="return=representation",
+                    )
+                    return len(res) if isinstance(res, list) else 0
+
+                def _insert_tx(rows):
+                    return save_transactions_to_db(current_email, rows)
+
+                try:
+                    result = apply_plan(edit_plan, _patch_tx, _delete_tx, _insert_tx)
+                except Exception as exc:
+                    result = {
+                        "updated": 0,
+                        "added": 0,
+                        "deleted": 0,
+                        "failed": [str(exc)],
+                    }
+                done = []
+                if result["updated"]:
+                    done.append(f"{result['updated']} 件を更新")
+                if result["added"]:
+                    done.append(f"{result['added']} 件を追加")
+                if result["deleted"]:
+                    done.append(f"{result['deleted']} 件を削除")
+                if done:
+                    set_flash(
+                        "success",
+                        "明細を保存しました（" + "・".join(done) + "）。流れの数字も更新しました。",
+                    )
+                for message in result.get("failed") or []:
+                    st.warning(message)
+                if done:
+                    st.session_state["un_editor_version"] = editor_version + 1
+                    st.rerun()
+                if result.get("failed"):
+                    st.rerun()
 
         if is_member:
             monthly_in = df_all[df_all["区分"] == "入金"].groupby("年月")["金額"].sum()

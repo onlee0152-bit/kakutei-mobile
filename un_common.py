@@ -8,6 +8,7 @@ row_hash / 金額 / 日付の正規化と、Stripe 会員判定の「判定規�
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import html
 import json
@@ -200,6 +201,43 @@ def dedupe_row_hashes(rows: list[dict]) -> list[dict]:
 
 
 # ==========================================
+# 区分・勘定科目・CF属性（Pro と UN で同じ定義を共有する）
+# ==========================================
+FLOW_INCOME = "入金"
+FLOW_EXPENSE = "出金"
+
+ACCOUNT_CATEGORIES = [
+    "消耗品費", "旅費交通費", "接待交際費", "会議費", "通信費",
+    "水道光熱費", "地代家賃", "新聞図書費", "広告宣伝費", "車両費",
+    "支払手数料", "外注工賃", "修繕費", "租税公課", "雑費",
+]
+
+# 支出の質（UN スコア）の分類。片方のアプリだけ規則がずれないようここへ集約する。
+INVEST_CATEGORIES = {"広告宣伝費", "外注工賃", "新聞図書費"}
+WATCH_CATEGORIES = {"接待交際費", "会議費", "雑費"}
+
+
+def normalize_flow_type(value) -> str:
+    """「入金」「出金」以外（空・収入・経費など）を安全に寄せる。"""
+    text = clean_text(value)
+    if text in (FLOW_INCOME, "収入", "入金・売上"):
+        return FLOW_INCOME
+    return FLOW_EXPENSE
+
+
+def classify_cf_attribute(category, flow_type=FLOW_EXPENSE) -> str:
+    """UN の CF属性を返す（入金・売上 / 未来への投資 / 見直し余地 / 日々のベース）。"""
+    if normalize_flow_type(flow_type) == FLOW_INCOME:
+        return "入金・売上"
+    cat = clean_text(category)
+    if cat in INVEST_CATEGORIES:
+        return "未来への投資"
+    if cat in WATCH_CATEGORIES:
+        return "見直し余地"
+    return "日々のベース"
+
+
+# ==========================================
 # 毎月の固定収支（手取りの固定収入 / 固定支出）
 # ==========================================
 # un_users.fixed_items は次の形の jsonb 配列。
@@ -301,6 +339,59 @@ def summarize_fixed_items(items) -> tuple[int, int]:
         else:
             income_total += amount
     return income_total, expense_total
+
+
+# ==========================================
+# 毎月必ず発生する生活費（変動必須費）
+# ==========================================
+# 家賃のように金額が決まっている「固定費」とは別に、電気・ガス・水道・通信・食費の
+# ように、金額は毎月変われど必ず出ていくお金。un_users.essential_items は次の形。
+#   [{"id": "es_ab12cd34", "name": "電気", "amount": 8000}, ...]
+# amount は「月あたりの目安」。実際の請求額を記録する必要はなく、
+# 今月使っていいお金 / UN スコア / 2 つの Runway の毎月支出にこの合計を足す。
+ESSENTIAL_ITEM_PREFIX = "es_"
+
+
+def _essential_item_id(name: str, amount: int, seq: int = 0) -> str:
+    raw = f"{name}|{amount}|{int(seq)}"
+    return ESSENTIAL_ITEM_PREFIX + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+
+
+def normalize_essential_items(raw_items) -> list[dict]:
+    """essential_items を安全な list[dict] に正規化する。
+
+    - 文字列（jsonb）・list・None のどれでも受け付ける
+    - 金額は parse_yen。0 以下は捨てる
+    - 名前が空なら「生活費」、id が無い・重複するなら短い id を振り直す
+    """
+    raw_list = _load_fixed_items_json(raw_items)
+    if not isinstance(raw_list, (list, tuple)):
+        return []
+
+    items: list[dict] = []
+    seen_ids: set[str] = set()
+    for raw in raw_list:
+        if not isinstance(raw, dict):
+            continue
+        amount = max(0, parse_yen(raw.get("amount")))
+        if amount <= 0:
+            continue
+        name = clean_text(raw.get("name")) or "生活費"
+        item_id = clean_text(raw.get("id"))[:40]
+        if not item_id or item_id in seen_ids:
+            seq = 0
+            item_id = _essential_item_id(name, amount, seq)
+            while item_id in seen_ids:
+                seq += 1
+                item_id = _essential_item_id(name, amount, seq)
+        seen_ids.add(item_id)
+        items.append({"id": item_id, "name": name, "amount": amount})
+    return items
+
+
+def summarize_essential_items(items) -> int:
+    """変動必須費の月あたり合計（円）。"""
+    return sum(int(item.get("amount", 0)) for item in normalize_essential_items(items))
 
 
 # ==========================================
@@ -555,12 +646,19 @@ def _ratio(value: float, full: float) -> float:
     return max(0.0, min(1.0, float(value) / float(full)))
 
 
-def calculate_un_score(income=0, expense=0, invest=0, watch=0, fixed_monthly_expense=0) -> dict:
+def calculate_un_score(
+    income=0,
+    expense=0,
+    invest=0,
+    watch=0,
+    fixed_monthly_expense=0,
+    essential_monthly_expense=0,
+) -> dict:
     """支出効率と支出の質から UN Score（0–100）と資産ステージを出す。
 
     income / expense / invest / watch は同じ期間の合計（円）。
-    expense は変動支出（記録した出金）の合計で、fixed_monthly_expense（毎月の固定支出）は
-    そこに足して評価する。
+    expense は変動支出（記録した出金）の合計で、fixed_monthly_expense（毎月の固定費）と
+    essential_monthly_expense（毎月必ず発生する生活費＝変動必須費）はそこに足して評価する。
     - 黒字率（(income - expense) / income）で最大 60 点
     - 未来への投資の比率で最大 25 点
     - 見直し余地の比率で最大 25 点を減点
@@ -568,7 +666,8 @@ def calculate_un_score(income=0, expense=0, invest=0, watch=0, fixed_monthly_exp
     """
     income = max(0, parse_yen(income))
     fixed_expense = max(0, parse_yen(fixed_monthly_expense))
-    expense = max(0, parse_yen(expense)) + fixed_expense
+    essential_expense = max(0, parse_yen(essential_monthly_expense))
+    expense = max(0, parse_yen(expense)) + fixed_expense + essential_expense
     invest = max(0, parse_yen(invest))
     watch = max(0, parse_yen(watch))
 
@@ -620,6 +719,7 @@ def calculate_un_score(income=0, expense=0, invest=0, watch=0, fixed_monthly_exp
         "invest_ratio": round(invest_ratio, 1),
         "watch_ratio": round(watch_ratio, 1),
         "fixed_monthly_expense": fixed_expense,
+        "essential_monthly_expense": essential_expense,
     }
 
 
@@ -641,10 +741,13 @@ def calculate_dual_runway(
     monthly_fixed_income=0,
     avg_variable_income=0,
     fixed_monthly_expense=0,
+    essential_monthly_expense=0,
 ) -> dict:
     """「今のまま」と「会社を辞めたら」の2つの余白を同じ土台で計算する。
 
-    - 毎月の支出 = 変動支出の平均（avg_monthly_out）＋ 固定支出（fixed_monthly_expense）
+    - 毎月の支出 = 変動支出の平均（avg_monthly_out）
+                 ＋ 固定費（fixed_monthly_expense）
+                 ＋ 変動必須費（essential_monthly_expense）
     - 今のまま: 固定収入＋平均の変動収入 と 毎月の支出 の差。黒字なら月次の余りを返す。
     - 会社を辞めたら: 固定収入ゼロ。納税リザーブを除いた手元資金 ÷ 毎月の支出。
     金額はすべて円。月数は小数第1位までの文字列にしておく。
@@ -653,7 +756,8 @@ def calculate_dual_runway(
     tax_reserve = max(0, parse_yen(tax_reserve))
     variable_out = max(0, parse_yen(avg_monthly_out))
     fixed_expense = max(0, parse_yen(fixed_monthly_expense))
-    monthly_out = variable_out + fixed_expense
+    essential_expense = max(0, parse_yen(essential_monthly_expense))
+    monthly_out = variable_out + fixed_expense + essential_expense
     fixed = max(0, parse_yen(monthly_fixed_income))
     variable = max(0, parse_yen(avg_variable_income))
 
@@ -683,6 +787,7 @@ def calculate_dual_runway(
         "monthly_out": monthly_out,
         "avg_variable_out": variable_out,
         "fixed_monthly_expense": fixed_expense,
+        "essential_monthly_expense": essential_expense,
         "monthly_surplus": monthly_surplus,
         "tax_reserve": tax_reserve,
         "now_months": now_months,
@@ -696,9 +801,18 @@ def calculate_dual_runway(
 # Pro 明細編集 → un_transactions 差分（PATCH 用）
 # ==========================================
 # row_hash を構成する列。ここが変わると別取引扱いになるため row_hash も更新する。
-IDENTITY_FIELDS = ("tx_date", "partner", "amount")
+# flow_type（入金/出金）も row_hash の材料なので、区分の変更で識別キーが変わる。
+IDENTITY_FIELDS = ("tx_date", "flow_type", "partner", "amount")
 # 画面編集で DB に反映する列。
-SYNC_FIELDS = ("tx_date", "partner", "category", "cf_attribute", "amount", "memo")
+SYNC_FIELDS = (
+    "tx_date",
+    "flow_type",
+    "partner",
+    "category",
+    "cf_attribute",
+    "amount",
+    "memo",
+)
 
 
 def _sync_value(field: str, value):
@@ -706,6 +820,8 @@ def _sync_value(field: str, value):
         return parse_yen(value)
     if field == "tx_date":
         return normalize_date(value, default="")
+    if field == "flow_type":
+        return normalize_flow_type(value)
     return clean_text(value)
 
 
@@ -740,3 +856,96 @@ def transaction_patch_payload(old_tx: dict, new_tx: dict, new_row_hash: str = ""
     if payload and new_row_hash and transaction_identity_changed(old_tx, new_tx):
         payload["row_hash"] = new_row_hash
     return payload
+
+
+# ==========================================
+# 接続診断（どの Supabase プロジェクト / アカウントを見ているか）
+# ==========================================
+def supabase_project_ref(url: str = "", key: str = "") -> str:
+    """SUPABASE_URL / SUPABASE_KEY からプロジェクト参照（英数字20桁）を取り出す。
+
+    Pro と UN が同じアカウント DB を見ているかを画面で確かめるための診断用。
+    - URL が https://<ref>.supabase.co なら <ref>
+    - キーが旧形式の JWT（anon / service_role）なら payload の ref
+    どちらからも取れなければ空文字（publishable キーは JWT ではないので URL を見る）。
+    """
+    text = clean_text(url)
+    match = re.search(r"https?://([a-z0-9]{16,24})\.supabase\.(?:co|in)", text)
+    if match:
+        return match.group(1)
+    token = clean_text(key)
+    parts = token.split(".")
+    if len(parts) == 3:
+        payload = parts[1]
+        payload += "=" * (-len(payload) % 4)
+        try:
+            decoded = json.loads(
+                base64.urlsafe_b64decode(payload.encode("utf-8")).decode("utf-8")
+            )
+        except Exception:
+            return ""
+        ref = clean_text(decoded.get("ref")) if isinstance(decoded, dict) else ""
+        if ref:
+            return ref
+    return ""
+
+
+def mask_ref(ref: str) -> str:
+    """診断表示用にプロジェクト参照を少しだけ隠す（例: ikt…etaa）。"""
+    text = clean_text(ref)
+    if len(text) <= 8:
+        return text
+    return f"{text[:4]}…{text[-4:]}"
+
+
+# Supabase Auth の英語エラーを「次にやること」に翻訳する。
+# そのまま出すと "Invalid login credentials" だけが残り、原因が分からなくなる。
+AUTH_ERROR_HINTS = (
+    (
+        ("invalid login credentials", "invalid_grant"),
+        "メールアドレスかパスワードが違います。UN（金持ちのキャッシュフロー）と同じ"
+        "メールアドレス・パスワードかご確認ください（別のメールアドレスを使っていませんか）。",
+    ),
+    (
+        ("email not confirmed", "email_not_confirmed"),
+        "メールアドレスの確認が済んでいません。届いている確認メールのリンクを開いてから"
+        "ログインしてください。下の「確認メールを再送する」から送り直せます。",
+    ),
+    (
+        ("user already registered", "already registered"),
+        "このメールアドレスは登録済みです。「ログイン」タブからお入りください。",
+    ),
+    (
+        ("password should be at least", "weak password"),
+        "パスワードが短すぎます。6文字以上で設定してください。",
+    ),
+    (
+        ("rate limit", "too many requests", "over_email_send_rate_limit"),
+        "短時間に何度も試したため一時的に制限されています。しばらく待ってからお試しください。",
+    ),
+    (
+        ("signups not allowed", "signup is disabled"),
+        "このプロジェクトでは新規登録が無効になっています。管理者にお問い合わせください。",
+    ),
+    (
+        ("invalid api key", "no api key", "apikey"),
+        "SUPABASE_KEY が正しくありません（Streamlit Secrets をご確認ください）。",
+    ),
+    (
+        ("failed to fetch", "timed out", "timeout", "urlopen", "connection"),
+        "サーバーに接続できませんでした。通信環境を確認して、もう一度お試しください。",
+    ),
+)
+
+
+def auth_error_hint(message) -> str:
+    """Supabase Auth のエラー文言を、利用者が次にできることに変える。
+
+    該当がなければ元の文言をそのまま返す（情報を落とさない）。
+    """
+    raw = clean_text(message)
+    low = raw.lower()
+    for needles, hint in AUTH_ERROR_HINTS:
+        if any(needle in low for needle in needles):
+            return hint
+    return raw
