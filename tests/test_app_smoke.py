@@ -257,7 +257,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("黒字ペース", text)
 
         # 毎月の固定収支が読み込まれ、ダッシュボードに固定収入と固定支出が両方出る
-        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥90,000・変動必須費 ¥0", text)
+        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥90,000", text)
         self.assertIn("毎月の支出 ¥165,000/月", text)
 
         # 「記録・取込」に固定収支の項目一覧と追加フォームがある
@@ -267,7 +267,6 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("固定費（家賃など金額が決まっている支出）", text)
         self.assertIn("合計 ¥250,000/月", text)
         self.assertIn("合計 ¥90,000/月", text)
-        self.assertIn("**変動必須費（電気・ガス・水道・通信・食費など）**\u3000合計 ¥0/月", text)
         self.assertIn("種別", [select.label for select in at.selectbox])
         self.assertIn("項目名", [field.label for field in at.text_input])
         self.assertIn("月額・円", [field.label for field in at.number_input])
@@ -327,7 +326,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         self.assertIn("「家賃収入」を追加しました。", _ui_text(at))
         self.assertEqual(at.session_state["monthly_fixed_income"], 370000)
-        self.assertIn("毎月の固定収入 ¥370,000・固定費 ¥90,000・変動必須費 ¥0", _ui_text(at))
+        self.assertIn("毎月の固定収入 ¥370,000・固定費 ¥90,000", _ui_text(at))
 
     def test_delete_fixed_item_updates_totals(self):
         at = self._run(MEMBER_EMAIL)
@@ -344,7 +343,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         text = _ui_text(at)
         self.assertIn("まだ登録はありません。", text)
         self.assertIn("合計 ¥0/月", text)
-        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥0・変動必須費 ¥0", text)
+        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥0", text)
         self.assertEqual(at.session_state["monthly_fixed_income"], 250000)
 
     def test_legacy_monthly_fixed_income_is_shown_as_item(self):
@@ -352,7 +351,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("固定収入（手取り）", text)
-        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥0・変動必須費 ¥0", text)
+        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥0", text)
         self.assertEqual(
             ["legacy_income"], [item["id"] for item in at.session_state["fixed_items"]]
         )
@@ -391,13 +390,55 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
 
-        self.assertIn("レシートを撮るだけ。確定申告の『あとでやる』をゼロに", text)
+        self.assertIn("レシートを撮るだけ。確定申告の「あとでやる」をゼロに。", text)
         self.assertIn("UN Member", text)
+        self.assertIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
+        self.assertIn("アカウント管理・プラン変更 / ログアウト", [e.label for e in at.expander])
+        self.assertNotIn("UNログイン", text)
         self.assertNotIn("契約管理・停止画面を開く", [b.label for b in at.link_button])
         self.assertIn("Stripe ご契約管理ページを開く", text)
 
         self.assertNotIn(MEMBER_EMAIL, text)
         self.assertNotIn("mailto", text)
+
+    def test_quiet_first_screen_and_spotlight(self):
+        record = {
+            "日付": "2026-12-01",
+            "取引先・店名": "文具店",
+            "勘定科目": "消耗品費",
+            "税込金額": 1200,
+            "税率(%)": "",
+            "消費税額": "",
+            "インボイス番号": "",
+            "支払方法": "",
+            "摘要・品目": "",
+            "画像ファイル名": "",
+        }
+        at = self.run_app("kakutei_pro.py", {"records": [record]})
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+
+        # ヒーローのステータスは「無料お試し（10件まで・ログイン不要）」
+        self.assertIn("無料お試し（10件まで・ログイン不要）", text)
+        self.assertIn("撮るだけ確定申告 Pro", text)
+        # 画面下のスポットライトとログイン導線
+        self.assertIn("「金持ちのキャッシュフロー（UN）」を使うと、撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わり", text)
+        self.assertIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
+        self.assertIn(
+            "すでにメンバーの方はこちら（ログインして枚数無制限に）",
+            [e.label for e in at.expander],
+        )
+        self.assertIn("メンバーログイン", [t.label for t in at.tabs])
+        self.assertNotIn("UNログイン", text)
+        # 「画像もZIPに同梱する」は出力タブの中（タブより前の最初の画面には置かない）
+        order = _main_order(at)
+        tab_index = next(i for i, (kind, _) in enumerate(order) if kind == "tab_container")
+        toggle_index = next(
+            i
+            for i, (kind, label) in enumerate(order)
+            if kind == "toggle" and label == "画像もZIPに同梱する"
+        )
+        self.assertGreater(toggle_index, tab_index)
 
     def test_monitor_member_does_not_see_stripe_portal(self):
         at = self.run_app(
@@ -550,7 +591,9 @@ class UnVisionTest(_AppSmokeBase):
         self.assertIn("ラウンジへ入る", [b.label for b in at.button])
 
 
-class UnEssentialCostTest(_AppSmokeBase):
+class UnVariableCostRemovalTest(_AppSmokeBase):
+    """変動必須費は画面から廃止（毎月変わる生活費は「撮影」「記録」で実額を入れる）。"""
+
     def _run(self, user_row=None):
         return self.run_app(
             "un_cashflow.py",
@@ -558,43 +601,21 @@ class UnEssentialCostTest(_AppSmokeBase):
             user_row=user_row,
         )
 
-    def test_essential_costs_lower_spendable_and_runway(self):
-        without = _ui_text(self._run())
-        with_essential = _ui_text(self._run(ESSENTIAL_USER_ROW))
+    def test_stored_essential_items_are_ignored(self):
+        text = _ui_text(self._run(ESSENTIAL_USER_ROW))
+        # DB に残っていても読みません（48,000 は引かない）
+        self.assertIn("¥855,000", text)
+        self.assertIn("毎月の支出 ¥165,000/月", text)
+        self.assertNotIn("変動必須費", text)
 
-        # 手元資金 1,150,000 - 納税リザーブ 130,000 - 毎月の支出 165,000 = 855,000
-        self.assertIn("¥855,000", without)
-        # 変動必須費 48,000 が毎月の支出に加わる
-        self.assertIn("変動必須費 合計 <strong>¥48,000</strong>", with_essential)
-        self.assertIn("¥807,000", with_essential)
-        self.assertNotIn("¥855,000", with_essential)
-        self.assertIn("毎月の支出 ¥213,000/月", with_essential)
-
-    def test_electrical_cost_can_be_added(self):
+    def test_fixed_item_form_has_only_income_and_expense(self):
         at = self._run()
-        next(s for s in at.selectbox if s.label == "種別").set_value(
-            "変動必須費（電気・ガス・水道・食費等）"
-        )
-        next(f for f in at.text_input if f.label == "項目名").set_value("電気")
-        next(n for n in at.number_input if n.label == "月額・円").set_value(8000)
-        next(b for b in at.button if b.label == "追加して保存").click().run()
-
-        self.assertEqual([], list(at.exception))
-        self.assertIn("「電気」を変動必須費に追加しました。", _ui_text(at))
-        self.assertEqual(["電気"], [item["name"] for item in at.session_state["essential_items"]])
-        self.assertIn("変動必須費 ¥8,000", _ui_text(at))
-
-    def test_essential_item_can_be_deleted(self):
-        at = self._run(ESSENTIAL_USER_ROW)
-        delete_buttons = [b for b in at.button if b.label == "削除"]
-        self.assertEqual(4, len(delete_buttons))  # 固定収入1・固定費1・変動必須費2
-        # 最後の2つが変動必須費（電気・食費）
-        delete_buttons[-1].click().run()
-        self.assertEqual([], list(at.exception))
-        self.assertIn("「食費」を削除しました。", _ui_text(at))
-        self.assertEqual(
-            ["電気"], [item["name"] for item in at.session_state["essential_items"]]
-        )
+        options = next(s for s in at.selectbox if s.label == "種別").options
+        self.assertEqual(["固定収入（手取り）", "固定費（家賃・通信費等）"], options)
+        self.assertNotIn("変動必須費", _ui_text(at))
+        self.assertEqual(2, len([b for b in at.button if b.label == "削除"]))
+        # 電気・ガス・食費は「撮影」「記録」で入れることを案内する
+        self.assertIn("電気・ガス・食費のように毎月変わる生活費は、「撮影」または「記録・取込」で実額を入れると", _ui_text(at))
 
 
 class UnDetailEditTest(_AppSmokeBase):
@@ -680,7 +701,7 @@ class KakuteiProLoginTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料版は 10 件まで、ログインなしでそのまま使えます", text)
+        self.assertIn("無料お試し（10件まで・ログイン不要）", text)
         # 接続診断（Supabase プロジェクトID・テーブル名）は画面に出さない
         self.assertNotIn("接続診断（アカウント・接続先の確認）", [e.label for e in at.expander])
         self.assertNotIn("接続診断", text)
@@ -691,7 +712,7 @@ class KakuteiProLoginTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {})
         next(t for t in at.text_input if t.label == "メールアドレス").set_value("member@example.com")
         next(t for t in at.text_input if t.label == "パスワード").set_value("wrong-password")
-        next(b for b in at.button if b.label == "ログインして連携する").click().run()
+        next(b for b in at.button if b.label == "メンバーログイン").click().run()
 
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
