@@ -34,7 +34,6 @@ from un_common import (
     is_missing,
     lookup_membership,
     make_row_hash,
-    mask_ref,
     membership_portal_note,
     normalize_date,
     normalize_fixed_items,
@@ -45,7 +44,6 @@ from un_common import (
     should_show_stripe_portal,
     summarize_essential_items,
     summarize_fixed_items,
-    supabase_project_ref,
 )
 from un_edit import (
     FLOW_OPTIONS,
@@ -476,34 +474,6 @@ st.markdown(
     .balance-strip strong {
         color: var(--espresso);
         font-weight: 700;
-    }
-
-    /* --- UN のビジョン --- */
-    .un-vision {
-        border: 1px solid var(--gold-light);
-        border-radius: 16px;
-        background: linear-gradient(180deg, #fdfbf7 0%, #f7f2e8 100%);
-        padding: 14px 18px 15px;
-        margin: 0 0 16px;
-    }
-    .un-vision-kicker {
-        font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 0.64rem;
-        letter-spacing: 0.18em;
-        color: var(--gold);
-        margin-bottom: 6px;
-    }
-    .un-vision-text {
-        font-size: 0.88rem;
-        line-height: 1.8;
-        color: var(--espresso);
-        margin: 0;
-    }
-    .un-vision-sub {
-        font-size: 0.76rem;
-        line-height: 1.7;
-        color: var(--text-muted);
-        margin: 6px 0 0;
     }
 
     /* --- アカウント表示（メールはリンク化させない） --- */
@@ -1538,21 +1508,6 @@ def hero_html(badge_html: str = "") -> str:
     """
 
 
-def vision_html() -> str:
-    """UN のビジョン（ブランドのスローガン）。
-
-    ログイン前のランディングと「流れ」の両方に置く。社会に出たばかりの人にも、
-    長く働いている人にも届くよう、短い補足を添える。
-    """
-    return """
-    <div class="un-vision">
-      <div class="un-vision-kicker">UN VISION</div>
-      <p class="un-vision-text">友達の間と新しい出会いで「あなたの金銭フロー(金銭感覚）は何点（UN）ですか？」と質問されることが当たり前になること</p>
-      <p class="un-vision-sub">はじめてお金と向き合う人にも、社会で働き続ける人にも。暮らしのお金を、当たり前に整えられるように。</p>
-    </div>
-    """
-
-
 if "user_email" not in st.session_state:
     st.session_state["user_email"] = ""
 if "access_token" not in st.session_state:
@@ -1571,7 +1526,6 @@ if "un_image_index" not in st.session_state:
 
 if not st.session_state["user_email"] or not st.session_state["access_token"]:
     st.markdown(hero_html(), unsafe_allow_html=True)
-    st.markdown(vision_html(), unsafe_allow_html=True)
     if st.query_params.get("verified") == "1":
         st.success("メールアドレスの確認が完了しました。下のフォームからログインしてください。")
     tab_login, tab_signup = st.tabs(["ログイン", "はじめての方（新規登録）"])
@@ -1785,20 +1739,7 @@ if col_u2.button("ログアウト", use_container_width=True):
     clear_login_state()
     st.rerun()
 
-with st.expander("接続診断（アカウント・接続先の確認）"):
-    project_ref = supabase_project_ref(get_secret("SUPABASE_URL"), get_secret("SUPABASE_KEY"))
-    project_text = (
-        mask_ref(project_ref)
-        if project_ref
-        else ("未設定（Secrets に SUPABASE_URL がありません）" if not get_secret("SUPABASE_URL") else "不明（URL から判別できません）")
-    )
-    st.caption(f"接続先 Supabase プロジェクト：{project_text}")
-    st.caption(
-        "撮るだけ確定申告 Pro と同じプロジェクト・同じメールアドレスなら、"
-        "Pro で撮った経費はこの画面の「明細」と「流れ」にそのまま出ます。"
-    )
-    st.caption(f"この画面の明細：{len(tx_rows)} 件（保存先 un_transactions）")
-    st.caption("レシート撮影は「撮影」タブから、この画面のまま行えます（別アプリへの移動・再ログインは不要）。")
+st.caption("レシート撮影は「撮影」タブから、この画面のまま行えます（別アプリへの移動・再ログインは不要）。")
 
 # タブの選択を st.session_state に覚えさせ、st.rerun() の後も
 # 作業中のタブ（記録・明細）にそのまま留まるようにする。
@@ -1834,9 +1775,6 @@ if is_admin:
 with tab_dash:
     runway_str = f"{runway_months:.1f} ヶ月" if monthly_total_out > 0 else "—"
     ret_str = f"{retention_rate:.1f}%" if total_in > 0 else "—"
-
-    # UN のビジョン（アプリの向かう先）
-    st.markdown(vision_html(), unsafe_allow_html=True)
 
     if is_member:
         st.markdown('<div class="section-title">今月の判断</div>', unsafe_allow_html=True)

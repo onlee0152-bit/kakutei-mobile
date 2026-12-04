@@ -522,21 +522,31 @@ class UnIntegratedProTest(_AppSmokeBase):
 
 
 class UnVisionTest(_AppSmokeBase):
-    def test_slogan_on_dashboard(self):
+    """社内のビジョン文（UN VISION）はアプリの画面に出さない。
+
+    スローガンは私たちの間で共有するもので、アプリにそのまま載せる
+    コピーではない（ユーザー確認済み）。将来うっかり戻さないための回帰テスト。
+    """
+
+    def test_internal_slogan_is_not_shown_on_dashboard(self):
         at = self.run_app(
             "un_cashflow.py",
             {"user_email": MEMBER_EMAIL, "access_token": "test-access-token"},
         )
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("UN VISION", text)
-        self.assertIn(SLOGAN, text)
+        self.assertNotIn("UN VISION", text)
+        self.assertNotIn(SLOGAN, text)
+        # 社内の接続診断（プロジェクトID・テーブル名）も出さない
+        self.assertNotIn("接続診断", [e.label for e in at.expander])
+        self.assertNotIn("un_transactions", text)
 
-    def test_slogan_on_login_landing(self):
+    def test_internal_slogan_is_not_shown_on_login_landing(self):
         at = self.run_app("un_cashflow.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn(SLOGAN, text)
+        self.assertNotIn("UN VISION", text)
+        self.assertNotIn(SLOGAN, text)
         self.assertIn("ラウンジへ入る", [b.label for b in at.button])
 
 
@@ -666,12 +676,16 @@ class UnTabStateTest(_AppSmokeBase):
 
 
 class KakuteiProLoginTest(_AppSmokeBase):
-    def test_free_trial_copy_and_connection_diagnostics(self):
+    def test_free_trial_copy_and_no_internal_diagnostics(self):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("無料版は 10 件まで、ログインなしでそのまま使えます", text)
-        self.assertIn("接続診断（アカウント・接続先の確認）", [e.label for e in at.expander])
+        # 接続診断（Supabase プロジェクトID・テーブル名）は画面に出さない
+        self.assertNotIn("接続診断（アカウント・接続先の確認）", [e.label for e in at.expander])
+        self.assertNotIn("接続診断", text)
+        self.assertNotIn("un_transactions", text)
+        self.assertNotIn("Supabase", text)
 
     def test_login_failure_is_explained_in_japanese(self):
         at = self.run_app("kakutei_pro.py", {})
