@@ -440,6 +440,20 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         )
         self.assertGreater(toggle_index, tab_index)
 
+    def test_passcode_member_status_is_shown_without_login(self):
+        at = self.run_app(
+            "kakutei_pro.py",
+            {
+                "is_pro": True,
+                "pro_plan_label": "Pro版有効中（パスコード認証）",
+                "pro_membership_kind": "passcode",
+            },
+        )
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("Pro版有効中（パスコード認証）", text)
+        self.assertNotIn("無料お試し（10件まで・ログイン不要）", text)
+
     def test_monitor_member_does_not_see_stripe_portal(self):
         at = self.run_app(
             "kakutei_pro.py",

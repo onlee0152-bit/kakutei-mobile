@@ -1016,9 +1016,9 @@ logged_email = st.session_state.get("un_sync_email", "")
 logged_in = bool(logged_email and st.session_state.get("un_access_token"))
 total_records = len(st.session_state["records"])
 
-if logged_in and st.session_state["is_pro"]:
-    status_text = st.session_state.get("pro_plan_label") or "UN メンバーシップ有効中"
-    status_badge = '<span class="un-member-badge">◆ UN Member</span>'
+if st.session_state["is_pro"]:
+    status_text = st.session_state.get("pro_plan_label") or "Pro版有効中"
+    status_badge = '<span class="un-member-badge">◆ UN Member</span>' if logged_in else ""
 elif logged_in:
     rem_count = max(0, FREE_TRIAL_LIMIT - total_records)
     status_text = f"無料お試し 残り {rem_count}/{FREE_TRIAL_LIMIT} 件 ・ UN自動同期中"
