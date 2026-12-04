@@ -1,0 +1,163 @@
+"""un_receipt.py（レシート解析の共通ルール）の単体テスト。
+
+Gemini は呼ばない。client_factory を差し替えて「返答 → 画面レコード → DB行」の
+変換だけを確かめる。
+"""
+import json
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from un_common import classify_cf_attribute, make_row_hash  # noqa: E402
+from un_receipt import (  # noqa: E402
+    analyze_receipt_bytes,
+    is_pdf,
+    mime_type_for,
+    next_record_hash,
+    normalize_receipt,
+    parse_json_text,
+    receipt_to_record,
+    receipt_to_transaction,
+    summarize_records,
+)
+
+SAMPLE = {
+    "date": "2026/12/01",
+    "store": " セブンイレブン ",
+    "category": "消耗品費",
+    "amount": "1,200",
+    "tax_rate": 10,
+    "tax_amount": 109,
+    "invoice_no": "T1234567890123",
+    "payment_method": "クレジットカード",
+    "summary": "文房具",
+}
+
+
+class _FakeClient:
+    def __init__(self, payload):
+        self.payload = payload
+        self.calls = []
+
+    def analyze(self, data, mime_type, model, prompt, schema):
+        self.calls.append((data, mime_type, model))
+        return self.payload
+
+
+class NormalizeReceiptTest(unittest.TestCase):
+    def test_values_are_normalized(self):
+        item = normalize_receipt(SAMPLE)
+        self.assertEqual(item["date"], "2026-12-01")
+        self.assertEqual(item["store"], "セブンイレブン")
+        self.assertEqual(item["amount"], 1200)
+        self.assertEqual(item["tax_rate"], 10)
+
+    def test_missing_fields_do_not_break(self):
+        item = normalize_receipt({})
+        self.assertEqual(item["amount"], 0)
+        self.assertEqual(item["category"], "雑費")
+        self.assertEqual(item["tax_rate"], 10)
+        self.assertEqual(item["invoice_no"], "")
+
+    def test_odd_tax_rate_falls_back_to_10(self):
+        self.assertEqual(normalize_receipt({"tax_rate": 5})["tax_rate"], 10)
+        self.assertEqual(normalize_receipt({"tax_rate": "8"})["tax_rate"], 8)
+
+    def test_unknown_category_is_kept(self):
+        self.assertEqual(normalize_receipt({"category": "特別な科目"})["category"], "特別な科目")
+
+
+class ReceiptToRecordTest(unittest.TestCase):
+    def test_record_columns(self):
+        record = receipt_to_record(SAMPLE, image_filename="20261201_001.jpg")
+        self.assertEqual(record["日付"], "2026-12-01")
+        self.assertEqual(record["取引先・店名"], "セブンイレブン")
+        self.assertEqual(record["税込金額"], 1200)
+        self.assertEqual(record["画像ファイル名"], "20261201_001.jpg")
+        self.assertEqual(
+            set(record),
+            {
+                "日付", "取引先・店名", "勘定科目", "税込金額", "税率(%)",
+                "消費税額", "インボイス番号", "支払方法", "摘要・品目", "画像ファイル名",
+            },
+        )
+
+
+class ReceiptToTransactionTest(unittest.TestCase):
+    def test_row_matches_un_transactions_shape(self):
+        row = receipt_to_transaction(SAMPLE, "Member@Example.com")
+        self.assertEqual(row["user_email"], "member@example.com")
+        self.assertEqual(row["flow_type"], "出金")
+        self.assertEqual(row["category"], "消耗品費")
+        self.assertEqual(row["cf_attribute"], classify_cf_attribute("消耗品費", "出金"))
+        self.assertEqual(row["source"], "kakutei_pro")
+        self.assertEqual(row["amount"], 1200)
+        self.assertEqual(
+            row["row_hash"], make_row_hash("2026-12-01", "出金", "セブンイレブン", 1200)
+        )
+
+    def test_memo_suffix_is_appended(self):
+        row = receipt_to_transaction(SAMPLE, "a@example.com", memo_suffix="12月分")
+        self.assertEqual(row["memo"], "文房具 12月分")
+
+    def test_invest_category_is_classified(self):
+        row = receipt_to_transaction(
+            {"date": "2026-12-01", "store": "広告社", "category": "広告宣伝費", "amount": 50000},
+            "a@example.com",
+        )
+        self.assertEqual(row["cf_attribute"], "未来への投資")
+
+
+class DuplicateReceiptTest(unittest.TestCase):
+    def test_same_day_store_amount_gets_second_key(self):
+        existing = [{"日付": "2026-12-01", "取引先・店名": "スタバ", "税込金額": 600}]
+        first = next_record_hash([], "2026-12-01", "スタバ", 600)
+        second = next_record_hash(existing, "2026-12-01", "スタバ", 600)
+        self.assertEqual(first, make_row_hash("2026-12-01", "出金", "スタバ", 600))
+        self.assertEqual(second, make_row_hash("2026-12-01", "出金", "スタバ", 600, seq=1))
+        self.assertNotEqual(first, second)
+
+
+class MimeTypeTest(unittest.TestCase):
+    def test_extension_wins(self):
+        self.assertEqual(mime_type_for("a.HEIC"), "image/heic")
+        self.assertEqual(mime_type_for("a.pdf"), "application/pdf")
+        self.assertTrue(is_pdf("scan.PDF"))
+        self.assertFalse(is_pdf("photo.jpg"))
+
+    def test_falls_back_to_declared_then_jpeg(self):
+        self.assertEqual(mime_type_for("blob", "image/png"), "image/png")
+        self.assertEqual(mime_type_for("blob", ""), "image/jpeg")
+
+
+class AnalyzeReceiptBytesTest(unittest.TestCase):
+    def test_returns_parsed_dict_and_passes_mime(self):
+        client = _FakeClient(json.dumps(SAMPLE))
+        result = analyze_receipt_bytes(
+            "key", b"bytes", mime_type="image/jpeg", client_factory=lambda api_key: client
+        )
+        self.assertEqual(result["store"], " セブンイレブン ")
+        self.assertEqual(client.calls[0][1], "image/jpeg")
+
+    def test_empty_api_key_raises(self):
+        with self.assertRaises(RuntimeError):
+            analyze_receipt_bytes("", b"bytes")
+
+    def test_code_fence_is_stripped(self):
+        self.assertEqual(parse_json_text('```json\n{"a": 1}\n```'), {"a": 1})
+        with self.assertRaises(ValueError):
+            parse_json_text("[1, 2]")
+
+
+class SummarizeTest(unittest.TestCase):
+    def test_counts_and_total(self):
+        result = summarize_records(
+            [{"税込金額": 1200}, {"税込金額": "800"}, {"税込金額": 0}]
+        )
+        self.assertEqual(result, {"count": 3, "total": 2000})
+
+
+if __name__ == "__main__":
+    unittest.main()

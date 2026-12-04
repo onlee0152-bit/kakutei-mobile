@@ -64,6 +64,16 @@ alter table public.un_users
 --    and (fixed_items is null or fixed_items = '[]'::jsonb);
 
 -- ------------------------------------------------------------
+-- 1-d) 毎月必ず発生する生活費（変動必須費）
+--      家賃などの「固定費」とは別に、電気・ガス・水道・通信・食費のように
+--      金額は毎月変わっても必ず出ていくお金を、月あたりの目安で持つ。
+--      形: [{"id":"es_ab12cd34","name":"電気","amount":8000}, ...]
+--      何度実行しても安全な冪等マイグレーション。
+-- ------------------------------------------------------------
+alter table public.un_users
+  add column if not exists essential_items jsonb not null default '[]'::jsonb;
+
+-- ------------------------------------------------------------
 -- 2) RLS 有効化（3 テーブル）
 -- ------------------------------------------------------------
 alter table public.un_users        enable row level security;

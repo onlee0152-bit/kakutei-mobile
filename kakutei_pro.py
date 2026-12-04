@@ -13,8 +13,6 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
-from google import genai
-from google.genai import types
 from PIL import Image, ImageOps
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,19 +21,24 @@ from un_common import (
     MEMBERSHIP_MONITOR,
     MEMBERSHIP_PASSCODE,
     MEMBERSHIP_STRIPE,
+    auth_error_hint,
+    classify_cf_attribute,
     clean_text,
     classify_membership,
     dedupe_row_hashes,
     lookup_membership,
     make_row_hash,
+    mask_ref,
     membership_portal_note,
     normalize_date,
     parse_id_list,
     parse_yen,
     records_signature,
     safe_email_html,
+    supabase_project_ref,
     transaction_patch_payload,
 )
+from un_receipt import analyze_receipt_bytes, next_record_hash, normalize_receipt, receipt_to_record
 
 try:
     import stripe
@@ -149,15 +152,9 @@ PRIMARY_MODEL = "gemini-3.1-flash-lite"
 FREE_TRIAL_LIMIT = 10
 WARN_LIMIT_TEXT_ONLY = 300
 WARN_LIMIT_WITH_IMAGES = 150
-
-ACCOUNT_CATEGORIES = [
-    "消耗品費", "旅費交通費", "接待交際費", "会議費", "通信費",
-    "水道光熱費", "地代家賃", "新聞図書費", "広告宣伝費", "車両費",
-    "支払手数料", "外注工賃", "修繕費", "租税公課", "雑費",
-]
-
-UN_INVEST_CATEGORIES = {"広告宣伝費", "外注工賃", "新聞図書費"}
-UN_WATCH_CATEGORIES = {"接待交際費", "会議費", "雑費"}
+# UN（金持ちのキャッシュフロー）。メンバーは UN の中で撮影できるので、このアプリへの
+# ログインは「単体で使う人の任意の連携」に下げられる。Secrets の UN_APP_URL で差し替え可。
+DEFAULT_UN_APP_URL = "https://un-cashflow.streamlit.app/"
 
 
 def get_secret(key: str, fallback: str = "") -> str:
@@ -411,19 +408,15 @@ def verify_email_subscription(email: str) -> tuple[bool, str, str, str]:
 
 
 def record_to_transaction(record: dict, email: str, row_hash: str = "") -> dict:
-    """画面の1行（日本語カラム）を un_transactions の1行に変換する。"""
+    """画面の1行（日本語カラム）を un_transactions の1行に変換する。
+
+    CF属性の分類は un_common（UN と同じ規則）を使う。
+    """
     d_str = normalize_date(record.get("日付"))
     partner = clean_text(record.get("取引先・店名"))
     cat = clean_text(record.get("勘定科目")) or "雑費"
     amt = parse_yen(record.get("税込金額"))
     memo = clean_text(record.get("摘要・品目"))
-
-    if cat in UN_INVEST_CATEGORIES:
-        cf_attr = "未来への投資"
-    elif cat in UN_WATCH_CATEGORIES:
-        cf_attr = "見直し余地"
-    else:
-        cf_attr = "日々のベース"
 
     return {
         "user_email": email,
@@ -432,7 +425,7 @@ def record_to_transaction(record: dict, email: str, row_hash: str = "") -> dict:
         "flow_type": "出金",
         "partner": partner,
         "category": cat,
-        "cf_attribute": cf_attr,
+        "cf_attribute": classify_cf_attribute(cat, "出金"),
         "amount": amt,
         "memo": memo,
         "source": "kakutei_pro",
@@ -850,77 +843,13 @@ def rebuild_export_files():
 
 
 def analyze_receipt(data_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
-    api_key = get_secret("GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY が未設定です。")
-
-    client = genai.Client(api_key=api_key)
-    prompt = (
-        "レシート・領収書・請求書から項目を抽出し、JSONのみで返してください。\n"
-        "- date: 日付（YYYY-MM-DD形式。不明時は今日の日付）\n"
-        "- store: 取引先・店舗名\n"
-        f"- category: 勘定科目（次から1つ選択: {', '.join(ACCOUNT_CATEGORIES)}）\n"
-        "- amount: 税込合計金額（整数）\n"
-        "- tax_rate: 主な消費税率（10 または 8 または 0）\n"
-        "- tax_amount: 消費税額（整数。記載なければ税込金額から逆算）\n"
-        "- invoice_no: インボイス登録番号（Tから始まる13桁。なければ空文字）\n"
-        "- payment_method: 支払方法（現金 / クレジットカード / 電子マネー・QR / 振込 / 不明）\n"
-        "- summary: 主な品目・用途の簡潔な説明"
-    )
-
-    schema = {
-        "type": "OBJECT",
-        "properties": {
-            "date": {"type": "STRING"},
-            "store": {"type": "STRING"},
-            "category": {"type": "STRING"},
-            "amount": {"type": "INTEGER"},
-            "tax_rate": {"type": "INTEGER"},
-            "tax_amount": {"type": "INTEGER"},
-            "invoice_no": {"type": "STRING"},
-            "payment_method": {"type": "STRING"},
-            "summary": {"type": "STRING"},
-        },
-        "required": [
-            "date", "store", "category", "amount", "tax_rate",
-            "tax_amount", "invoice_no", "payment_method", "summary",
-        ],
-    }
-
-    res = client.models.generate_content(
+    """レシートを読み取る（抽出ルールは UN の一体型タブと共通 = un_receipt）。"""
+    return analyze_receipt_bytes(
+        get_secret("GEMINI_API_KEY"),
+        data_bytes,
+        mime_type=mime_type,
         model=PRIMARY_MODEL,
-        contents=[types.Part.from_bytes(data=data_bytes, mime_type=mime_type), prompt],
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=schema,
-            temperature=0.1,
-        ),
     )
-    raw_text = (res.text or "").strip()
-    if raw_text.startswith("```"):
-        lines = [ln for ln in raw_text.splitlines() if not ln.strip().startswith("```")]
-        raw_text = "\n".join(lines).strip()
-    return json.loads(raw_text)
-
-
-def _record_key(date_str, store, amount) -> tuple:
-    return (
-        normalize_date(date_str, default=""),
-        str(store or "").strip().lower(),
-        parse_yen(amount),
-    )
-
-
-def next_record_hash(existing: list[dict], date_str: str, store, amount) -> str:
-    """同じ日付・店名・金額のレシートが既にある場合、2件目以降に別キーを振る。"""
-    key = _record_key(date_str, store, amount)
-    seq = sum(
-        1
-        for rec in existing
-        if isinstance(rec, dict)
-        and _record_key(rec.get("日付"), rec.get("取引先・店名"), rec.get("税込金額")) == key
-    )
-    return make_row_hash(key[0], "出金", key[1], key[2], seq=seq)
 
 
 def register_file(uploaded_file):
@@ -951,23 +880,16 @@ def register_file(uploaded_file):
         ext = "jpg"
 
     parsed = analyze_receipt(payload_bytes, mime_type=mime_type)
+    item = normalize_receipt(parsed)
 
     seq = len(st.session_state["records"]) + 1
-    date_str = normalize_date(parsed.get("date")).replace("-", "")
-    img_filename = f"{date_str}_{seq:03d}.{ext}" if st.session_state["keep_images"] else ""
+    img_filename = (
+        f"{item['date'].replace('-', '')}_{seq:03d}.{ext}"
+        if st.session_state["keep_images"]
+        else ""
+    )
 
-    row = {
-        "日付": normalize_date(parsed.get("date"), default=""),
-        "取引先・店名": str(parsed.get("store") or ""),
-        "勘定科目": str(parsed.get("category") or "雑費"),
-        "税込金額": parse_yen(parsed.get("amount")),
-        "税率(%)": int(parsed.get("tax_rate") or 10),
-        "消費税額": parse_yen(parsed.get("tax_amount")),
-        "インボイス番号": str(parsed.get("invoice_no") or ""),
-        "支払方法": str(parsed.get("payment_method") or ""),
-        "摘要・品目": str(parsed.get("summary") or ""),
-        "画像ファイル名": img_filename,
-    }
+    row = receipt_to_record(parsed, image_filename=img_filename)
     row["_row_hash"] = next_record_hash(
         st.session_state["records"], row["日付"], row["取引先・店名"], row["税込金額"]
     )
@@ -999,6 +921,11 @@ def register_file(uploaded_file):
 # ==========================================
 st.markdown("### 撮るだけ確定申告 Pro")
 st.caption("レシートを撮るだけ。確定申告の『あとでやる』をゼロに")
+st.caption(
+    f"無料版は {FREE_TRIAL_LIMIT} 件まで、ログインなしでそのまま使えます。"
+    "UN メンバーの方は、UN（金持ちのキャッシュフロー）の中で同じように撮影・保存できます"
+    "（この画面へのログインは不要です）。"
+)
 
 logged_email = st.session_state.get("un_sync_email", "")
 
@@ -1102,9 +1029,28 @@ else:
                                 st.session_state["last_status"] = ("success", f"ログインしました{note}")
                                 st.rerun()
                             else:
-                                st.error("ログインできませんでした。入力内容をご確認ください。")
+                                st.session_state["pro_login_error"] = "サーバーからログイン情報が返りませんでした。"
                         except Exception as exc:
-                            st.error(f"ログインエラー：{exc}")
+                            st.session_state["pro_login_error"] = str(exc)
+
+            # フォームの中にボタンを置けないので、失敗の案内と再送ボタンは外に出す
+            login_error = st.session_state.pop("pro_login_error", "")
+            if login_error:
+                hint = auth_error_hint(login_error)
+                st.error(f"ログインできませんでした：{hint}")
+                st.caption(f"サーバーの応答: {login_error}")
+                if "確認" in hint:
+                    if st.button("確認メールを再送する", key="pro_resend_confirm", use_container_width=True):
+                        try:
+                            un_auth_request(
+                                "resend", {"type": "signup", "email": normalize_email(u_mail)}
+                            )
+                            st.success(
+                                f"{normalize_email(u_mail)} 宛てに確認メールを再送しました。"
+                                "メールのリンクを開いてから、もう一度ログインしてください。"
+                            )
+                        except Exception as exc:
+                            st.error(f"再送できませんでした：{auth_error_hint(exc)}")
 
         with t_up:
             with st.form("pro_un_signup_form"):
@@ -1137,7 +1083,7 @@ else:
                             else:
                                 st.success("登録が完了しました。ログインタブからログインしてください。")
                         except Exception as exc:
-                            st.error(f"登録エラー：{exc}")
+                            st.error(f"登録できませんでした：{auth_error_hint(exc)}")
 
         st.caption("メンバーシップ申込：年額 8,800円（2ヶ月分お得）／ 月額 880円（税込）")
         yearly_url = build_checkout_url(get_secret("STRIPE_URL_YEARLY", get_secret("STRIPE_URL")))
@@ -1161,6 +1107,30 @@ else:
                 else:
                     st.error("パスコードが一致しません。")
 
+with st.expander("接続診断（アカウント・接続先の確認）"):
+    project_ref = supabase_project_ref(get_secret("SUPABASE_URL"), get_secret("SUPABASE_KEY"))
+    project_text = (
+        mask_ref(project_ref)
+        if project_ref
+        else ("未設定（Secrets に SUPABASE_URL がありません）" if not get_secret("SUPABASE_URL") else "不明（URL から判別できません）")
+    )
+    st.caption(f"接続先 Supabase プロジェクト：{project_text}")
+    st.caption(
+        "UN（金持ちのキャッシュフロー）と同じプロジェクト・同じメールアドレスなら、"
+        "ここで登録した明細は UN の「明細」と「流れ」にそのまま出ます。"
+    )
+    st.caption(f"この画面の登録件数：{len(st.session_state['records'])} 件（保存先 un_transactions）")
+    if logged_email:
+        st.markdown(
+            f'<div class="account-line">ログイン中：'
+            f'<span class="un-email">{safe_email_html(logged_email)}</span></div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.caption("まだログインしていません（無料お試しはログインなしで使えます）。")
+    un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
+    st.link_button("UN（金持ちのキャッシュフロー）を開く", un_url, use_container_width=True)
+
 keep_images_val = st.toggle("画像もZIPに同梱する", value=st.session_state["keep_images"])
 if keep_images_val != st.session_state["keep_images"]:
     st.session_state["keep_images"] = keep_images_val
@@ -1173,10 +1143,16 @@ warn_threshold = WARN_LIMIT_WITH_IMAGES if st.session_state["keep_images"] else 
 if total_records >= warn_threshold:
     st.warning(f"現在 {total_records} 件登録されています。保存してください。")
 
-tab_input, tab_export = st.tabs([f"登録 ({total_records})", "出力"])
+try:
+    tab_input, tab_export = st.tabs(
+        ["登録", "出力"], key="pro_view", default="登録", on_change="rerun"
+    )
+except TypeError:  # 古い Streamlit では選択の記憶なしで動かす
+    tab_input, tab_export = st.tabs([f"登録 ({total_records})", "出力"])
 
 with tab_input:
     allowed = st.session_state["is_pro"] or (total_records < FREE_TRIAL_LIMIT)
+    st.caption(f"登録済み {total_records} 件" + ("（有料プランは枚数無制限）" if st.session_state["is_pro"] else f"（無料は {FREE_TRIAL_LIMIT} 件まで）"))
     if not allowed:
         st.warning(f"無料お試し枠（{FREE_TRIAL_LIMIT}件）に達しました。続けて利用するには上のパネルからUNメンバーシップへご登録ください。")
     else:

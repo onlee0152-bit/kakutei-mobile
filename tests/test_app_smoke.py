@@ -47,6 +47,13 @@ USER_ROW = {
     "fixed_items": FIXED_ITEMS,
 }
 
+# 変動必須費（電気・食費など）を登録しているユーザー
+ESSENTIAL_ITEMS = [
+    {"id": "es_denki", "name": "電気", "amount": 8000},
+    {"id": "es_food", "name": "食費", "amount": 40000},
+]
+ESSENTIAL_USER_ROW = {**USER_ROW, "essential_items": ESSENTIAL_ITEMS}
+
 # 旧スキーマ（fixed_items 列なし・monthly_fixed_income だけ）のユーザー
 LEGACY_USER_ROW = {
     "opening_balance": 500000,
@@ -118,8 +125,15 @@ class _FakeSupabaseHandler(BaseHTTPRequestHandler):
         else:
             self._send_json([])
 
+    def _note_write(self, method):
+        _STATE.setdefault("writes", []).append(method + " " + self.path)
+
     def do_POST(self):
         self._read_body()
+        if "/auth/v1/" in self.path:
+            # Supabase Auth の失敗応答（ログイン失敗の案内を確かめるため）
+            self._send_json({"msg": "Invalid login credentials"}, status=400)
+            return
         self._send_json([])
 
     def do_PATCH(self):
@@ -131,14 +145,25 @@ class _FakeSupabaseHandler(BaseHTTPRequestHandler):
                 payload = {}
             if isinstance(payload, dict):
                 _STATE.setdefault("user_row", dict(USER_ROW)).update(payload)
-        self._send_json([])
+            self._send_json([])
+            return
+        self._note_write("PATCH")
+        self._send_json([{"id": 1}])
+
+    def do_DELETE(self):
+        self._read_body()
+        self._note_write("DELETE")
+        self._send_json([{"id": 1}])
 
 
 def _ui_text(at) -> str:
     parts = []
     for collection in (at.markdown, at.caption, at.info, at.warning, at.success, at.error):
         for element in collection:
-            parts.append(str(getattr(element, "value", "")))
+            value = str(getattr(element, "value", ""))
+            if value.lstrip().startswith("<style"):
+                continue  # 見た目の CSS は判定に使わない
+            parts.append(value)
     return "\n".join(parts)
 
 
@@ -154,6 +179,7 @@ class _AppSmokeBase(unittest.TestCase):
     def run_app(self, filename: str, session_state: dict, user_row: dict | None = None):
         # 各アプリ実行のたびに DB のユーザー行を初期値に戻す（テスト間の独立性）
         _STATE["user_row"] = copy.deepcopy(user_row or USER_ROW)
+        _STATE["writes"] = []
         at = AppTest.from_file(str(REPO / filename), default_timeout=90)
         for key, value in session_state.items():
             at.session_state[key] = value
@@ -186,6 +212,7 @@ def setUpModule():
             'STRIPE_PORTAL_URL = "https://billing.stripe.com/p/session/test_portal"\n'
         )
     _STATE.update(
+        writes=[],
         tmpdir=tmpdir,
         old_cwd=os.getcwd(),
         server=server,
@@ -230,17 +257,17 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("黒字ペース", text)
 
         # 毎月の固定収支が読み込まれ、ダッシュボードに固定収入と固定支出が両方出る
-        self.assertIn("毎月の固定収入 ¥250,000・固定支出 ¥90,000", text)
+        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥90,000・変動必須費 ¥0", text)
         self.assertIn("毎月の支出 ¥165,000/月", text)
 
         # 「記録・取込」に固定収支の項目一覧と追加フォームがある
         self.assertIn("給与（手取り）", text)
         self.assertIn("事務所家賃", text)
         self.assertIn("固定収入（入金）", text)
-        self.assertIn("固定支出（出金）", text)
+        self.assertIn("固定費（家賃など金額が決まっている支出）", text)
         self.assertIn("合計 ¥250,000/月", text)
         self.assertIn("合計 ¥90,000/月", text)
-        self.assertNotIn("まだ登録はありません。", text)
+        self.assertIn("**変動必須費（電気・ガス・水道・通信・食費など）**\u3000合計 ¥0/月", text)
         self.assertIn("種別", [select.label for select in at.selectbox])
         self.assertIn("項目名", [field.label for field in at.text_input])
         self.assertIn("月額・円", [field.label for field in at.number_input])
@@ -275,7 +302,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
 
     def test_add_fixed_expense_item_saves_and_lists(self):
         at = self._run(MEMBER_EMAIL)
-        next(s for s in at.selectbox if s.label == "種別").set_value("固定支出（家賃・通信費等）")
+        next(s for s in at.selectbox if s.label == "種別").set_value("固定費（家賃・通信費等）")
         next(f for f in at.text_input if f.label == "項目名").set_value("通信費")
         next(n for n in at.number_input if n.label == "月額・円").set_value(8000)
         next(b for b in at.button if b.label == "追加して保存").click().run()
@@ -300,7 +327,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         self.assertIn("「家賃収入」を追加しました。", _ui_text(at))
         self.assertEqual(at.session_state["monthly_fixed_income"], 370000)
-        self.assertIn("毎月の固定収入 ¥370,000・固定支出 ¥90,000", _ui_text(at))
+        self.assertIn("毎月の固定収入 ¥370,000・固定費 ¥90,000・変動必須費 ¥0", _ui_text(at))
 
     def test_delete_fixed_item_updates_totals(self):
         at = self._run(MEMBER_EMAIL)
@@ -317,7 +344,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         text = _ui_text(at)
         self.assertIn("まだ登録はありません。", text)
         self.assertIn("合計 ¥0/月", text)
-        self.assertIn("毎月の固定収入 ¥250,000・固定支出 ¥0", text)
+        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥0・変動必須費 ¥0", text)
         self.assertEqual(at.session_state["monthly_fixed_income"], 250000)
 
     def test_legacy_monthly_fixed_income_is_shown_as_item(self):
@@ -325,7 +352,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("固定収入（手取り）", text)
-        self.assertIn("毎月の固定収入 ¥250,000・固定支出 ¥0", text)
+        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥0・変動必須費 ¥0", text)
         self.assertEqual(
             ["legacy_income"], [item["id"] for item in at.session_state["fixed_items"]]
         )
@@ -391,6 +418,208 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertIn("モニター特別枠としてご利用中です（Stripe決済不要）", text)
         self.assertNotIn(MONITOR_EMAIL, text)
         self.assertNotIn("mailto", text)
+
+
+SLOGAN = "友達の間と新しい出会いで「あなたの金銭フロー(金銭感覚）は何点（UN）ですか？」と質問されることが当たり前になること"
+
+
+class UnIntegratedProTest(_AppSmokeBase):
+    """UN の中に一体型で入った「撮影（確定申告 Pro）」タブ。"""
+
+    def _run(self, email=MEMBER_EMAIL, user_row=None, extra=None):
+        state = {"user_email": email, "access_token": "test-access-token"}
+        state.update(extra or {})
+        return self.run_app("un_cashflow.py", state, user_row=user_row)
+
+    def test_member_can_capture_inside_un(self):
+        at = self._run()
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+
+        # 別アプリへ移動しないことが伝わる
+        self.assertIn("レシートを撮る（撮るだけ確定申告 Pro）", text)
+        self.assertIn("別のアプリへ移動する必要はありません", text)
+        # 撮影と一括アップロード、レシートなしの経費入力、確定申告用の書き出し
+        self.assertTrue(at.camera_input)
+        self.assertIn("画像・PDFをまとめて選ぶ", [u.label for u in at.file_uploader])
+        self.assertIn("勘定科目", [s.label for s in at.selectbox])
+        self.assertIn(
+            "確定申告用 経費明細 Excel をダウンロード (.xlsx)",
+            [b.label for b in at.download_button],
+        )
+
+    def test_free_user_sees_gate_and_free_pro_link(self):
+        at = self._run(FREE_EMAIL)
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("レシート撮影と経費入力は UN メンバーシップの機能です", text)
+        self.assertIn("10 件まで無料で使えます", text)
+        self.assertIn("kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app", text)
+        self.assertFalse(at.camera_input)
+
+
+class UnVisionTest(_AppSmokeBase):
+    def test_slogan_on_dashboard(self):
+        at = self.run_app(
+            "un_cashflow.py",
+            {"user_email": MEMBER_EMAIL, "access_token": "test-access-token"},
+        )
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("UN VISION", text)
+        self.assertIn(SLOGAN, text)
+
+    def test_slogan_on_login_landing(self):
+        at = self.run_app("un_cashflow.py", {})
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn(SLOGAN, text)
+        self.assertIn("ラウンジへ入る", [b.label for b in at.button])
+
+
+class UnEssentialCostTest(_AppSmokeBase):
+    def _run(self, user_row=None):
+        return self.run_app(
+            "un_cashflow.py",
+            {"user_email": MEMBER_EMAIL, "access_token": "test-access-token"},
+            user_row=user_row,
+        )
+
+    def test_essential_costs_lower_spendable_and_runway(self):
+        without = _ui_text(self._run())
+        with_essential = _ui_text(self._run(ESSENTIAL_USER_ROW))
+
+        # 手元資金 1,150,000 - 納税リザーブ 130,000 - 毎月の支出 165,000 = 855,000
+        self.assertIn("¥855,000", without)
+        # 変動必須費 48,000 が毎月の支出に加わる
+        self.assertIn("変動必須費 合計 <strong>¥48,000</strong>", with_essential)
+        self.assertIn("¥807,000", with_essential)
+        self.assertNotIn("¥855,000", with_essential)
+        self.assertIn("毎月の支出 ¥213,000/月", with_essential)
+
+    def test_electrical_cost_can_be_added(self):
+        at = self._run()
+        next(s for s in at.selectbox if s.label == "種別").set_value(
+            "変動必須費（電気・ガス・水道・食費等）"
+        )
+        next(f for f in at.text_input if f.label == "項目名").set_value("電気")
+        next(n for n in at.number_input if n.label == "月額・円").set_value(8000)
+        next(b for b in at.button if b.label == "追加して保存").click().run()
+
+        self.assertEqual([], list(at.exception))
+        self.assertIn("「電気」を変動必須費に追加しました。", _ui_text(at))
+        self.assertEqual(["電気"], [item["name"] for item in at.session_state["essential_items"]])
+        self.assertIn("変動必須費 ¥8,000", _ui_text(at))
+
+    def test_essential_item_can_be_deleted(self):
+        at = self._run(ESSENTIAL_USER_ROW)
+        delete_buttons = [b for b in at.button if b.label == "削除"]
+        self.assertEqual(4, len(delete_buttons))  # 固定収入1・固定費1・変動必須費2
+        # 最後の2つが変動必須費（電気・食費）
+        delete_buttons[-1].click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertIn("「食費」を削除しました。", _ui_text(at))
+        self.assertEqual(
+            ["電気"], [item["name"] for item in at.session_state["essential_items"]]
+        )
+
+
+class UnDetailEditTest(_AppSmokeBase):
+    def _run(self, extra=None):
+        state = {"user_email": MEMBER_EMAIL, "access_token": "test-access-token"}
+        state.update(extra or {})
+        return self.run_app("un_cashflow.py", state)
+
+    def test_detail_table_is_editable(self):
+        at = self._run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual(1, len(at.data_editor))
+        # 変更が無いときは保存ボタンを出さない（誤操作で何も起きない）
+        self.assertNotIn("変更を保存（クラウドへ反映）", [b.label for b in at.button])
+        self.assertIn("変更はありません。", _ui_text(at))
+
+    def test_edited_amount_is_patched_and_explained(self):
+        at = self._run()
+        at.session_state["un_detail_editor"] = {
+            "edited_rows": {1: {"金額": 150000}},
+            "added_rows": [],
+            "deleted_rows": [],
+        }
+        at.run()
+        text = _ui_text(at)
+        self.assertIn("保存前の確認：更新 1件", text)
+        self.assertIn("更新：2026-11-08 / 事務所家賃 / ¥120,000（金額）", text)
+
+        next(b for b in at.button if b.label.startswith("変更を保存")).click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertIn("明細を保存しました（1 件を更新）", _ui_text(at))
+        self.assertTrue(any(w.startswith("PATCH") for w in _STATE.get("writes", [])))
+
+    def test_deleted_row_is_deleted_in_cloud(self):
+        at = self._run()
+        at.session_state["un_detail_editor"] = {
+            "edited_rows": {},
+            "added_rows": [],
+            "deleted_rows": [2],
+        }
+        at.run()
+        self.assertIn("保存前の確認：削除 1件", _ui_text(at))
+        next(b for b in at.button if b.label.startswith("変更を保存")).click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertIn("1 件を削除", _ui_text(at))
+        self.assertTrue(any(w.startswith("DELETE") for w in _STATE.get("writes", [])))
+
+
+class UnTabStateTest(_AppSmokeBase):
+    def test_tab_choice_is_remembered_after_action(self):
+        at = self.run_app(
+            "un_cashflow.py",
+            {"user_email": MEMBER_EMAIL, "access_token": "test-access-token"},
+        )
+        self.assertEqual("流れ", at.session_state["un_view"])
+
+        at.session_state["un_view"] = "記録・取込"
+        at.run()
+
+        next(s for s in at.selectbox if s.label == "種別").set_value("固定費（家賃・通信費等）")
+        next(f for f in at.text_input if f.label == "項目名").set_value("通信費")
+        next(n for n in at.number_input if n.label == "月額・円").set_value(8000)
+        next(b for b in at.button if b.label == "追加して保存").click().run()
+
+        self.assertEqual([], list(at.exception))
+        # st.rerun() の後も「記録・取込」のまま（流れに戻らない）
+        self.assertEqual("記録・取込", at.session_state["un_view"])
+        self.assertIn("「通信費」を追加しました。", _ui_text(at))
+
+    def test_detail_tab_can_be_selected(self):
+        at = self.run_app(
+            "un_cashflow.py",
+            {"user_email": MEMBER_EMAIL, "access_token": "test-access-token"},
+        )
+        at.session_state["un_view"] = "明細"
+        at.run()
+        self.assertEqual("明細", at.session_state["un_view"])
+        self.assertIn("入出金の記録一覧（その場で修正・削除できます）", _ui_text(at))
+
+
+class KakuteiProLoginTest(_AppSmokeBase):
+    def test_free_trial_copy_and_connection_diagnostics(self):
+        at = self.run_app("kakutei_pro.py", {})
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("無料版は 10 件まで、ログインなしでそのまま使えます", text)
+        self.assertIn("接続診断（アカウント・接続先の確認）", [e.label for e in at.expander])
+
+    def test_login_failure_is_explained_in_japanese(self):
+        at = self.run_app("kakutei_pro.py", {})
+        next(t for t in at.text_input if t.label == "メールアドレス").set_value("member@example.com")
+        next(t for t in at.text_input if t.label == "パスワード").set_value("wrong-password")
+        next(b for b in at.button if b.label == "ログインして連携する").click().run()
+
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("ログインできませんでした：メールアドレスかパスワードが違います", text)
+        self.assertIn("サーバーの応答: Invalid login credentials", text)
 
 
 if __name__ == "__main__":
