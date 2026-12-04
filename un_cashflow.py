@@ -508,6 +508,14 @@ st.markdown(
     [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"] {
         display: none !important;
     }
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] {
+        border: none !important;
+        background: transparent !important;
+        padding: 0 !important;
+        min-height: 0 !important;
+        width: fit-content !important;
+        max-width: 100% !important;
+    }
     [data-testid="stFileUploader"] button[data-pro-btn] {
         font-size: 0 !important;
         line-height: 0 !important;
@@ -515,7 +523,7 @@ st.markdown(
         color: #faf7f2 !important;
         border: none !important;
         border-radius: 10px !important;
-        padding: 8px 16px !important;
+        padding: 10px 18px !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn] > *,
     [data-testid="stFileUploader"] button[data-pro-btn] svg,
