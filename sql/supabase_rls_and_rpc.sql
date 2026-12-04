@@ -44,6 +44,26 @@ alter table public.un_users
   add column if not exists monthly_fixed_income integer not null default 0;
 
 -- ------------------------------------------------------------
+-- 1-c) 毎月の固定収支（複数の固定収入・固定支出）
+--      形: [{"id":"fx_ab12cd34","flow_type":"入金"|"出金","name":"給与","amount":250000}, ...]
+--      何度実行しても安全な冪等マイグレーション。
+--      monthly_fixed_income はアプリ側で「入金」項目の合計とつねに同期して保存される。
+-- ------------------------------------------------------------
+alter table public.un_users
+  add column if not exists fixed_items jsonb not null default '[]'::jsonb;
+
+-- 参考: DB 側でも旧 monthly_fixed_income を fixed_items に移す場合
+--       （アプリは空配列を読んだとき「固定収入（手取り）」1件として救済するため、必須ではない）
+-- update public.un_users
+--    set fixed_items = jsonb_build_array(jsonb_build_object(
+--          'id', 'legacy_income',
+--          'flow_type', '入金',
+--          'name', '固定収入（手取り）',
+--          'amount', monthly_fixed_income))
+--  where monthly_fixed_income > 0
+--    and (fixed_items is null or fixed_items = '[]'::jsonb);
+
+-- ------------------------------------------------------------
 -- 2) RLS 有効化（3 テーブル）
 -- ------------------------------------------------------------
 alter table public.un_users        enable row level security;

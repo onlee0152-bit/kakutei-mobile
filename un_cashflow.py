@@ -18,6 +18,8 @@ from PIL import Image, ImageOps
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from un_common import (
+    FIXED_FLOW_EXPENSE,
+    FIXED_FLOW_INCOME,
     MEMBERSHIP_FREE,
     MEMBERSHIP_MONITOR,
     MEMBERSHIP_STRIPE,
@@ -30,10 +32,12 @@ from un_common import (
     make_row_hash,
     membership_portal_note,
     normalize_date,
+    normalize_fixed_items,
     parse_id_list,
     parse_yen,
     safe_email_html,
     should_show_stripe_portal,
+    summarize_fixed_items,
 )
 
 try:
@@ -921,10 +925,11 @@ def update_user_profile(
     un_balance: int,
     stage: str,
     monthly_fixed_income=None,
+    fixed_items=None,
 ):
     """un_users の本人行を更新する。
 
-    monthly_fixed_income は明示的に渡したときだけ payload に載せる。
+    monthly_fixed_income / fixed_items は明示的に渡したときだけ payload に載せる。
     （SQL マイグレーション前の DB でも、他の保存が巻き添えで失敗しないように）
     """
     payload = {
@@ -936,6 +941,8 @@ def update_user_profile(
     }
     if monthly_fixed_income is not None:
         payload["monthly_fixed_income"] = int(monthly_fixed_income)
+    if fixed_items is not None:
+        payload["fixed_items"] = normalize_fixed_items(fixed_items)
     sb_request(
         "PATCH",
         "un_users",
@@ -1184,8 +1191,14 @@ def period_net_cf(df, year: str) -> int:
     return inflow - outflow
 
 
-def persist_monthly_fixed_income(email: str, amount: int) -> tuple[bool, str]:
-    """毎月の固定収入を保存する。列が未作成なら、何を実行すべきかを返す。"""
+def persist_fixed_items(email: str, items) -> tuple[bool, str]:
+    """毎月の固定収支（fixed_items）を保存する。
+
+    monthly_fixed_income 列には「入金」の合計を同じ PATCH で同期させる
+    （旧コード・旧画面との互換のため）。列が未作成なら、何を実行すべきかを返す。
+    """
+    clean_items = normalize_fixed_items(items)
+    income_total = summarize_fixed_items(clean_items)[0]
     try:
         update_user_profile(
             email,
@@ -1193,21 +1206,22 @@ def persist_monthly_fixed_income(email: str, amount: int) -> tuple[bool, str]:
             int(st.session_state.get("tax_reserve_rate", 20)),
             int(st.session_state.get("un_balance", 0)),
             st.session_state.get("current_stage", "Stage 1：整頓のはじまり"),
-            monthly_fixed_income=int(amount),
+            monthly_fixed_income=income_total,
+            fixed_items=clean_items,
         )
         return True, ""
     except Exception as exc:
         message = str(exc)
         if any(
             token in message
-            for token in ("PGRST204", "monthly_fixed_income", "column", "Could not find")
+            for token in ("PGRST204", "fixed_items", "monthly_fixed_income", "column", "Could not find")
         ):
             return False, (
-                "毎月の固定収入の列がデータベースにまだありません。"
+                "毎月の固定収支の列がデータベースにまだありません。"
                 "Supabase の SQL Editor で sql/supabase_rls_and_rpc.sql の"
-                "「monthly_fixed_income」の ALTER TABLE を実行してから、もう一度保存してください。"
+                "「fixed_items」の ALTER TABLE を実行してから、もう一度保存してください。"
             )
-        return False, f"毎月の固定収入を保存できませんでした: {message}"
+        return False, f"毎月の固定収支を保存できませんでした: {message}"
 
 
 def persist_tax_reserve_rate(email: str, rate: int) -> bool:
@@ -1344,8 +1358,13 @@ except Exception as exc:
 st.session_state["opening_balance"] = int(user_row.get("opening_balance", 500000))
 st.session_state["tax_reserve_rate"] = int(user_row.get("tax_reserve_rate", 20))
 st.session_state["un_balance"] = int(user_row.get("un_balance", 0))
-# 列がまだ無い DB（SQL マイグレーション前）でも 0 で動く。
-st.session_state["monthly_fixed_income"] = int(parse_yen(user_row.get("monthly_fixed_income", 0)))
+# 列がまだ無い DB（SQL マイグレーション前）でも 0 件・[ ] で動く。
+# 旧スキーマの monthly_fixed_income だけのユーザーは「固定収入（手取り）」1 件として救済。
+st.session_state["fixed_items"] = normalize_fixed_items(
+    user_row.get("fixed_items"),
+    legacy_fixed_income=user_row.get("monthly_fixed_income", 0),
+)
+st.session_state["monthly_fixed_income"] = summarize_fixed_items(st.session_state["fixed_items"])[0]
 
 # --- 集計・計算 ---
 if tx_rows:
@@ -1378,18 +1397,24 @@ else:
 net_cf = total_in - total_out
 current_cash = st.session_state["opening_balance"] + net_cf
 avg_monthly_out = (total_out / months_count) if total_out > 0 else 0
-runway_months = (current_cash / avg_monthly_out) if avg_monthly_out > 0 else 0.0
 retention_rate = ((net_cf + invest_out) / total_in * 100.0) if total_in > 0 else 0.0
 watch_ratio = (watch_out / total_out * 100.0) if total_out > 0 else 0.0
 
-# 毎月の固定収入（給与など・手取り）。入金記録が無い月でも収入として数える。
-monthly_fixed_income = int(st.session_state["monthly_fixed_income"])
+# 毎月の固定収支（手取りの固定収入・家賃などの固定支出）。
+# 入金・支払いの記録がない月でも、ここの金額は収入・支出として数える。
+fixed_items = st.session_state["fixed_items"]
+monthly_fixed_income, monthly_fixed_expense = summarize_fixed_items(fixed_items)
 avg_monthly_in = (total_in / months_count) if total_in > 0 else 0.0
+# 毎月の支出 = 変動支出の平均（記録した出金）＋ 固定支出。
+monthly_variable_out = int(round(avg_monthly_out))
+monthly_total_out = monthly_variable_out + monthly_fixed_expense
+runway_months = (current_cash / monthly_total_out) if monthly_total_out > 0 else 0.0
 
-# UN Score（支出効率と資産ステージ）。固定収入は期間分を収入に足して評価する。
+# UN Score（支出効率と資産ステージ）。固定収入は期間分を収入に、固定支出は支出に足して評価する。
 un_score = calculate_un_score(
     income=total_in + monthly_fixed_income * months_count,
     expense=total_out,
+    fixed_monthly_expense=monthly_fixed_expense,
     invest=invest_out,
     watch=watch_out,
 )
@@ -1405,10 +1430,10 @@ dash_tax_base = period_net_cf(df_all, dash_tax_year) if dash_tax_year != "全期
 dash_tax_rate = int(st.session_state.get("tax_reserve_rate", 20))
 dash_tax_reserve = int(max(0, dash_tax_base) * (dash_tax_rate / 100.0))
 dash_tax_label = "全期間" if dash_tax_year == "全期間" else f"{dash_tax_year}年"
-# 「今月使っていいお金」は、手元資金から納税リザーブと生活費1ヶ月分を引いた余白。
-monthly_buffer = int(round(avg_monthly_out))
-spendable = max(0, current_cash - dash_tax_reserve - monthly_buffer)
-runway_pct = max(0.0, min(100.0, runway_months / 12.0 * 100.0)) if avg_monthly_out > 0 else 0.0
+# 「今月使っていいお金」は、手元資金から納税リザーブと毎月の支出（固定＋変動）1ヶ月分を引いた余白。
+monthly_buffer = monthly_total_out
+spendable = max(0, current_cash - dash_tax_reserve - monthly_total_out)
+runway_pct = max(0.0, min(100.0, runway_months / 12.0 * 100.0)) if monthly_total_out > 0 else 0.0
 
 # 2つのRunway（今のまま / 会社を辞めたら）。納税リザーブを除いた手元資金が土台。
 runway_dual = calculate_dual_runway(
@@ -1417,6 +1442,7 @@ runway_dual = calculate_dual_runway(
     avg_monthly_out=avg_monthly_out,
     monthly_fixed_income=monthly_fixed_income,
     avg_variable_income=avg_monthly_in,
+    fixed_monthly_expense=monthly_fixed_expense,
 )
 
 st.markdown(
@@ -1454,7 +1480,7 @@ else:
 # タブ1：流れ（ダッシュボード）
 # ==========================================
 with tab_dash:
-    runway_str = f"{runway_months:.1f} ヶ月" if avg_monthly_out > 0 else "—"
+    runway_str = f"{runway_months:.1f} ヶ月" if monthly_total_out > 0 else "—"
     ret_str = f"{retention_rate:.1f}%" if total_in > 0 else "—"
 
     if is_member:
@@ -1478,7 +1504,7 @@ with tab_dash:
             <div class="decision-kicker">01 / THIS MONTH</div>
             <div class="decision-label">今月使っていいお金（目安）</div>
             <div class="decision-value">¥{spendable:,}</div>
-            <div class="decision-note">手元資金 ¥{current_cash:,} から、納税リザーブと生活費1ヶ月分（¥{monthly_buffer:,}）を引いた余白</div>
+            <div class="decision-note">手元資金 ¥{current_cash:,} から、納税リザーブと毎月の支出（固定 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）を引いた余白</div>
           </div>
           <div class="decision-card">
             <div class="decision-kicker">02 / TAX RESERVE</div>
@@ -1491,11 +1517,11 @@ with tab_dash:
             <div class="decision-label">安心の余白（Runway）</div>
             <div class="decision-value">{runway_str}</div>
             <div class="cushion-track"><div class="cushion-fill" style="width:{runway_pct:.0f}%"></div></div>
-            <div class="decision-note">平均支出 ¥{monthly_buffer:,}/月 で計算（12ヶ月で満タン）。下の「2つのRunway」で今のまま・退職後を比較できます</div>
+            <div class="decision-note">毎月の支出 ¥{monthly_buffer:,}/月（固定 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）で計算（12ヶ月で満タン）。下の「2つのRunway」で今のまま・退職後を比較できます</div>
           </div>
         </div>
         <div class="balance-strip">
-          現在の手元資金 <strong>¥{current_cash:,}</strong>　スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,} ／ 毎月の固定収入 ¥{monthly_fixed_income:,}
+          現在の手元資金 <strong>¥{current_cash:,}</strong>　スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,} ／ 毎月の固定収入 ¥{monthly_fixed_income:,}・固定支出 ¥{monthly_fixed_expense:,}
         </div>
         """,
         unsafe_allow_html=True,
@@ -1525,13 +1551,13 @@ with tab_dash:
             <div class="decision-kicker">01 / KEEP GOING</div>
             <div class="decision-label">今のペースなら（固定収入あり）</div>
             <div class="decision-value compact">{html.escape(runway_dual['now_label'])}</div>
-            <div class="decision-note">毎月の収入：固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,} ／ 平均支出 ¥{monthly_buffer:,}</div>
+            <div class="decision-note">毎月の収入：固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,} ／ 毎月の支出：固定 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}</div>
           </div>
           <div class="decision-card">
             <div class="decision-kicker">02 / IF YOU QUIT</div>
             <div class="decision-label">会社を辞めたら（固定収入ゼロ）</div>
             <div class="decision-value compact">{html.escape(runway_dual['quit_label'])}</div>
-            <div class="decision-note">納税リザーブを除いた手元資金 ¥{runway_dual['net_cash']:,} ÷ 平均支出 ¥{monthly_buffer:,}/月</div>
+            <div class="decision-note">納税リザーブを除いた手元資金 ¥{runway_dual['net_cash']:,} ÷ 毎月の支出 ¥{monthly_buffer:,}/月（固定 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）</div>
           </div>
         </div>
         """,
@@ -1561,10 +1587,10 @@ with tab_dash:
         monthly_df = pd.DataFrame(m_rows)
 
         st.markdown('<div class="section-title">月ごとの流れ</div>', unsafe_allow_html=True)
-        if monthly_fixed_income > 0:
+        if monthly_fixed_income > 0 or monthly_fixed_expense > 0:
             st.caption(
-                f"グラフは入金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,} は、"
-                "上のスコアとRunwayに自動で反映しています（毎月の入金記録は不要）。"
+                f"グラフは入出金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,}・固定支出 ¥{monthly_fixed_expense:,} は、"
+                "上のスコアとRunwayに自動で反映しています（毎月の入金・支払い記録は不要）。"
             )
         st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#b08d57", "#9c8f84"])
         with st.expander("月別の詳細データを見る"):
@@ -1671,27 +1697,81 @@ with tab_import:
                     else:
                         st.warning("同じ内容の入金がすでに登録されています。")
 
-        st.markdown('<div class="section-title">3. 毎月の固定収入とスタート時の手元資金</div>', unsafe_allow_html=True)
-        fixed_value = st.number_input(
-            "毎月の固定収入（手取り・税引後・円）",
-            min_value=0,
-            step=10000,
-            value=int(st.session_state.get("monthly_fixed_income", 0)),
-            help="給与など、毎月決まって入る金額（税引後）。一度設定すれば毎月入力する必要はありません。",
-        )
+        st.markdown('<div class="section-title">3. 毎月の固定収支（手取り収入・固定支出）</div>', unsafe_allow_html=True)
         st.caption(
-            "給与を毎月「入金」としても記録している場合は、二重計上を避けるためどちらか一方にしてください。"
+            "給与などの手取り収入と、家賃・通信費などの毎月決まった支出を、項目ごとに登録できます。"
+            "一度登録すれば、毎月の入金・支払いを記録しなくても、スコアとRunwayに自動で反映されます。"
         )
-        if st.button("固定収入を保存", use_container_width=True):
-            saved, message = persist_monthly_fixed_income(current_email, int(fixed_value))
+        fixed_income_total, fixed_expense_total = summarize_fixed_items(fixed_items)
+        st.markdown(
+            f"""
+            <div class="balance-strip">
+              固定収入 合計 <strong>¥{fixed_income_total:,}</strong>　固定支出 合計 <strong>¥{fixed_expense_total:,}</strong>　毎月の固定収支 <strong>{fixed_income_total - fixed_expense_total:+,} 円</strong>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        def _apply_fixed_items(new_items: list, success_message: str) -> None:
+            """fixed_items を保存し、set_flash で結果を予約してから rerun する。"""
+            saved, error = persist_fixed_items(current_email, new_items)
             if saved:
-                st.session_state["monthly_fixed_income"] = int(fixed_value)
-                set_flash("success", "毎月の固定収入を保存しました。")
-                st.rerun()
+                normalized = normalize_fixed_items(new_items)
+                st.session_state["fixed_items"] = normalized
+                st.session_state["monthly_fixed_income"] = summarize_fixed_items(normalized)[0]
+                set_flash("success", success_message)
             else:
-                st.warning(message)
+                set_flash("warning", error)
+            st.rerun()
+
+        for flow_type, flow_label in (
+            (FIXED_FLOW_INCOME, "固定収入（入金）"),
+            (FIXED_FLOW_EXPENSE, "固定支出（出金）"),
+        ):
+            subset = [item for item in fixed_items if item.get("flow_type") == flow_type]
+            subtotal = sum(int(item.get("amount", 0)) for item in subset)
+            st.markdown(f"**{flow_label}**　合計 ¥{subtotal:,}/月")
+            if not subset:
+                st.caption("まだ登録はありません。")
+            for item in subset:
+                col_name, col_amount, col_delete = st.columns([5, 2, 1])
+                col_name.markdown(str(item.get("name", "")))
+                col_amount.markdown(f"¥{int(item.get('amount', 0)):,}")
+                if col_delete.button("削除", key=f"fixed_del_{item.get('id', '')}"):
+                    remaining = [x for x in fixed_items if x.get("id") != item.get("id")]
+                    _apply_fixed_items(remaining, f"「{item.get('name', '')}」を削除しました。")
+
+        with st.form("fixed_item_form", clear_on_submit=True):
+            col_type, col_name, col_amount = st.columns([3, 3, 2])
+            fixed_type_label = col_type.selectbox(
+                "種別", ["固定収入（手取り）", "固定支出（家賃・通信費等）"]
+            )
+            fixed_name = col_name.text_input("項目名", placeholder="例：給与（手取り）、家賃")
+            fixed_amount = col_amount.number_input("月額・円", min_value=0, step=10000, value=0)
+            if st.form_submit_button("追加して保存", use_container_width=True):
+                item_name = fixed_name.strip()
+                if fixed_amount <= 0:
+                    st.warning("月額を 1 円以上で入力してください。")
+                elif not item_name:
+                    st.warning("項目名を入力してください。")
+                else:
+                    new_item = {
+                        "flow_type": (
+                            FIXED_FLOW_INCOME
+                            if fixed_type_label == "固定収入（手取り）"
+                            else FIXED_FLOW_EXPENSE
+                        ),
+                        "name": item_name,
+                        "amount": int(fixed_amount),
+                    }
+                    _apply_fixed_items(fixed_items + [new_item], f"「{item_name}」を追加しました。")
+
+        st.caption(
+            "同じ金額を毎月「入金」「出金」としても記録している場合は、二重計上を避けるためどちらか一方にしてください。"
+        )
 
         st.markdown("")
+        st.markdown('<div class="section-title">4. スタート時の手元資金</div>', unsafe_allow_html=True)
         st.caption("「記録を開始した時点」の口座＋現金の合計です。現在の残高ではありません。")
         new_bal = st.number_input("記録開始時点の手元資金（円）", min_value=0, step=50000, value=st.session_state["opening_balance"])
         st.caption("※ ここを変えると、その後に登録済みの取引が改めて加算されます。")
