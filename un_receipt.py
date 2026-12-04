@@ -9,8 +9,11 @@ google-genai は解析実行時だけ読み込むので、単体テストは API
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
+import zipfile
 
 from un_common import (
     ACCOUNT_CATEGORIES,
@@ -248,6 +251,51 @@ def next_record_hash(existing: list[dict], date_str: str, store, amount) -> str:
         and record_key(rec.get("日付"), rec.get("取引先・店名"), rec.get("税込金額")) == key
     )
     return make_row_hash(key[0], "出金", key[1], key[2], seq=seq)
+
+
+def receipt_image_filename(date_str, seq: int, ext: str = "jpg") -> str:
+    """ZIP に入れるレシート画像のファイル名（Pro と同じ「日付_連番.拡張子」）。"""
+    day = normalize_date(date_str, default="").replace("-", "") or "undated"
+    clean_ext = re.sub(r"[^0-9A-Za-z]", "", str(ext or "").lower()) or "jpg"
+    try:
+        number = max(1, int(seq))
+    except (TypeError, ValueError):
+        number = 1
+    return f"{day}_{number:03d}.{clean_ext}"
+
+
+IMAGE_INDEX_COLUMNS = ["日付", "取引先・内容", "金額", "画像ファイル名"]
+
+
+def build_receipt_zip(
+    excel_bytes: bytes,
+    excel_name: str,
+    images: dict | None = None,
+    index_rows: list[dict] | None = None,
+) -> bytes:
+    """Excel とレシート画像を1つの ZIP にまとめる（Pro の「画像もZIPに同梱する」と同じ形）。
+
+    images は {ファイル名: 画像/PDF のバイト}。index_rows があれば
+    `receipts/index.csv`（日付・取引先・金額・画像ファイル名）も入れて、
+    Excel の明細と画像を突き合わせられるようにする。
+    """
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        if excel_bytes and excel_name:
+            zf.writestr(excel_name, excel_bytes)
+        for name, data in (images or {}).items():
+            if not name or data is None:
+                continue
+            zf.writestr(f"receipts/{name}", data)
+        rows = [row for row in (index_rows or []) if isinstance(row, dict)]
+        if rows:
+            text = io.StringIO()
+            writer = csv.DictWriter(text, fieldnames=IMAGE_INDEX_COLUMNS)
+            writer.writeheader()
+            for row in rows:
+                writer.writerow({key: row.get(key, "") for key in IMAGE_INDEX_COLUMNS})
+            zf.writestr("receipts/index.csv", text.getvalue().encode("utf-8-sig"))
+    return buf.getvalue()
 
 
 def summarize_records(records: list[dict]) -> dict:

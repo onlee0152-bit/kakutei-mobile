@@ -439,14 +439,75 @@ class UnIntegratedProTest(_AppSmokeBase):
         # 別アプリへ移動しないことが伝わる
         self.assertIn("レシートを撮る（撮るだけ確定申告 Pro）", text)
         self.assertIn("別のアプリへ移動する必要はありません", text)
-        # 撮影と一括アップロード、レシートなしの経費入力、確定申告用の書き出し
-        self.assertTrue(at.camera_input)
-        self.assertIn("画像・PDFをまとめて選ぶ", [u.label for u in at.file_uploader])
+        # Pro と同じ「撮影（背面カメラ）＋画像・PDFを選ぶ」で、st.camera_input は使わない
+        self.assertFalse(at.camera_input)
+        uploader_labels = [u.label for u in at.file_uploader]
+        self.assertIn("撮影", uploader_labels)
+        self.assertIn("画像・PDFを選ぶ", uploader_labels)
+        self.assertIn("画像もZIPに同梱する", [t.label for t in at.toggle])
+        # Pro と同じ「登録 / 出力」の2ビュー
+        tab_labels = [t.label for t in at.tabs]
+        self.assertIn("登録", tab_labels)
+        self.assertIn("出力", tab_labels)
+        # レシートなしの経費入力と、確定申告用の書き出し
         self.assertIn("勘定科目", [s.label for s in at.selectbox])
         self.assertIn(
             "確定申告用 経費明細 Excel をダウンロード (.xlsx)",
             [b.label for b in at.download_button],
         )
+        # UN メンバーは件数の上限を設けない（10件・50件の制限を出さない）
+        self.assertIn("登録できる件数に上限がありません", text)
+        self.assertNotIn("無料お試し枠", text)
+        self.assertNotIn("50 件", text)
+
+    def test_zip_toggle_is_remembered_in_session(self):
+        at = self._run()
+        toggle = next(t for t in at.toggle if t.label == "画像もZIPに同梱する")
+        self.assertFalse(toggle.value)
+        self.assertFalse(at.session_state["un_keep_images"])
+
+        toggle.set_value(True).run()
+        self.assertEqual([], list(at.exception))
+        self.assertTrue(at.session_state["un_keep_images"])
+
+    def test_turning_zip_toggle_off_clears_kept_images(self):
+        at = self._run(
+            extra={
+                "un_keep_images": True,
+                "un_saved_images": {"20261201_001.jpg": b"fake-image"},
+            }
+        )
+        self.assertEqual([], list(at.exception))
+        self.assertTrue(at.session_state["un_saved_images"])
+
+        next(t for t in at.toggle if t.label == "画像もZIPに同梱する").set_value(False).run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual({}, at.session_state["un_saved_images"])
+        self.assertNotIn(
+            "ZIP一括ダウンロード（Excel＋レシート画像）",
+            [b.label for b in at.download_button],
+        )
+
+    def test_zip_download_appears_when_images_are_kept(self):
+        at = self._run(
+            extra={
+                "un_keep_images": True,
+                "un_saved_images": {"20261201_001.jpg": b"fake-image"},
+                "un_image_index": [
+                    {
+                        "日付": "2026-12-01",
+                        "取引先・内容": "文具店",
+                        "金額": 30000,
+                        "画像ファイル名": "20261201_001.jpg",
+                    }
+                ],
+            }
+        )
+        self.assertEqual([], list(at.exception))
+        labels = [b.label for b in at.download_button]
+        self.assertIn("ZIP一括ダウンロード（Excel＋レシート画像）", labels)
+        self.assertIn("確定申告用 経費明細 Excel をダウンロード (.xlsx)", labels)
+        self.assertIn("レシート画像 1 枚", _ui_text(at))
 
     def test_free_user_sees_gate_and_free_pro_link(self):
         at = self._run(FREE_EMAIL)
@@ -456,6 +517,8 @@ class UnIntegratedProTest(_AppSmokeBase):
         self.assertIn("10 件まで無料で使えます", text)
         self.assertIn("kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app", text)
         self.assertFalse(at.camera_input)
+        self.assertNotIn("撮影", [u.label for u in at.file_uploader])
+        self.assertNotIn("画像もZIPに同梱する", [t.label for t in at.toggle])
 
 
 class UnVisionTest(_AppSmokeBase):
