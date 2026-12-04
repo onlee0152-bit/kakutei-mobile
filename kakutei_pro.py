@@ -28,14 +28,12 @@ from un_common import (
     dedupe_row_hashes,
     lookup_membership,
     make_row_hash,
-    mask_ref,
     membership_portal_note,
     normalize_date,
     parse_id_list,
     parse_yen,
     records_signature,
     safe_email_html,
-    supabase_project_ref,
     transaction_patch_payload,
 )
 from un_receipt import analyze_receipt_bytes, next_record_hash, normalize_receipt, receipt_to_record
@@ -1107,29 +1105,16 @@ else:
                 else:
                     st.error("パスコードが一致しません。")
 
-with st.expander("接続診断（アカウント・接続先の確認）"):
-    project_ref = supabase_project_ref(get_secret("SUPABASE_URL"), get_secret("SUPABASE_KEY"))
-    project_text = (
-        mask_ref(project_ref)
-        if project_ref
-        else ("未設定（Secrets に SUPABASE_URL がありません）" if not get_secret("SUPABASE_URL") else "不明（URL から判別できません）")
+if logged_email:
+    st.markdown(
+        f'<div class="account-line">ログイン中：'
+        f'<span class="un-email">{safe_email_html(logged_email)}</span></div>',
+        unsafe_allow_html=True,
     )
-    st.caption(f"接続先 Supabase プロジェクト：{project_text}")
-    st.caption(
-        "UN（金持ちのキャッシュフロー）と同じプロジェクト・同じメールアドレスなら、"
-        "ここで登録した明細は UN の「明細」と「流れ」にそのまま出ます。"
-    )
-    st.caption(f"この画面の登録件数：{len(st.session_state['records'])} 件（保存先 un_transactions）")
-    if logged_email:
-        st.markdown(
-            f'<div class="account-line">ログイン中：'
-            f'<span class="un-email">{safe_email_html(logged_email)}</span></div>',
-            unsafe_allow_html=True,
-        )
-    else:
-        st.caption("まだログインしていません（無料お試しはログインなしで使えます）。")
-    un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
-    st.link_button("UN（金持ちのキャッシュフロー）を開く", un_url, use_container_width=True)
+else:
+    st.caption("まだログインしていません（無料お試しはログインなしで使えます）。")
+un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
+st.link_button("UN（金持ちのキャッシュフロー）を開く", un_url, use_container_width=True)
 
 keep_images_val = st.toggle("画像もZIPに同梱する", value=st.session_state["keep_images"])
 if keep_images_val != st.session_state["keep_images"]:
