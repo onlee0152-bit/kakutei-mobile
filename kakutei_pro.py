@@ -283,10 +283,13 @@ st.markdown(
         box-shadow: 0 10px 26px rgba(36, 31, 26, 0.04);
     }
     [data-testid="stForm"] [data-baseweb="input"],
-    [data-testid="stForm"] [data-baseweb="base-input"] {
+    [data-testid="stForm"] [data-baseweb="base-input"],
+    [data-testid="stTextInputRootElement"],
+    [data-testid="stNumberInputContainer"] {
         border-radius: 999px !important;
     }
-    [data-testid="stForm"] input {
+    [data-testid="stForm"] input,
+    [data-testid="stTextInputField"] {
         border-radius: 999px !important;
     }
     [data-testid="stFormSubmitButton"] button,
@@ -296,13 +299,17 @@ st.markdown(
         font-weight: 600 !important;
         letter-spacing: 0.02em;
     }
-    [data-testid="stFormSubmitButton"] button[kind="primary"] {
+    [data-testid="stFormSubmitButton"] button[kind="primary"],
+    [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"],
+    [data-testid="stBaseButton-primaryFormSubmit"] {
         background: #211D19 !important;
         border: 1px solid #211D19 !important;
         color: #FBF9F5 !important;
     }
-    [data-testid="stFormSubmitButton"] button[kind="primary"]:hover {
+    [data-testid="stFormSubmitButton"] button[kind="primary"]:hover,
+    [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"]:hover {
         background: #332C26 !important;
+        border-color: #332C26 !important;
     }
     [data-testid="stDownloadButton"] button,
     [data-testid="stLinkButton"] a {
@@ -314,12 +321,14 @@ st.markdown(
         gap: 6px;
         background: transparent;
     }
-    [data-testid="stTabs"] button[data-baseweb="tab"] {
+    [data-testid="stTabs"] button[data-baseweb="tab"],
+    [data-testid="stTabs"] button[role="tab"] {
         background: #EFECE5;
         border-radius: 999px;
         padding: 7px 18px;
     }
-    [data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] {
+    [data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"],
+    [data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
         background: #E2DDD3;
     }
     [data-testid="stTabs"] [data-baseweb="tab-highlight"],
