@@ -42,8 +42,11 @@ from un_session import (
     forget_pending_deletes,
     keep_session_cookie,
     mark_session_cookie_deleted,
+    read_cookies,
+    read_text_cookie,
     refresh_from_cookie,
     render_pending_deletes,
+    write_text_cookie,
 )
 
 try:
@@ -66,7 +69,8 @@ st.markdown(
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap');
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
-        background-color: #faf7f2 !important;
+        background-color: #F4F2EC !important;
+        color: #241F1A;
         font-family: "Noto Sans JP", -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif !important;
     }
     [data-testid="stHeader"],
@@ -154,54 +158,173 @@ st.markdown(
         font-size: var(--un-fs-caption) !important;
     }
 
-    /* --- ヒーロー（落ち着いた導入） --- */
+    /* --- ヒーロー（オフホワイト＋細い線の落ち着いた導入） --- */
     .pro-hero {
-        background: linear-gradient(135deg, #2e2824 0%, #433a33 100%);
-        color: #faf7f2;
-        padding: 26px 24px 22px;
-        border-radius: 22px;
-        margin-bottom: 18px;
-        border: 1px solid rgba(197, 164, 126, 0.25);
-        box-shadow: 0 12px 30px rgba(46, 40, 36, 0.12);
+        background: #FFFFFF;
+        color: #241F1A;
+        padding: 24px 22px 20px;
+        border-radius: 26px;
+        margin-bottom: 16px;
+        border: 1px solid #EAE5DC;
+        box-shadow: 0 10px 26px rgba(36, 31, 26, 0.05);
     }
     .pro-brand {
         font-family: 'Cormorant Garamond', Georgia, serif;
         font-size: var(--un-fs-note);
         letter-spacing: 0.22em;
-        color: #d6bc92;
+        color: #A8875A;
         text-transform: uppercase;
         margin-bottom: 8px;
     }
     .pro-title {
         font-size: var(--un-fs-title);
         font-weight: 700;
-        letter-spacing: 0.03em;
+        letter-spacing: 0.02em;
         margin: 0;
-        color: #ffffff;
+        color: #1F1B17;
     }
     .pro-sub {
         font-size: var(--un-fs-body);
-        color: #d2c8bc;
+        color: #6E665C;
         margin-top: 8px;
         line-height: 1.7;
-        letter-spacing: 0.02em;
+        letter-spacing: 0.01em;
     }
     .pro-status {
-        margin-top: 16px;
-        display: flex;
+        margin-top: 14px;
+        display: inline-flex;
         align-items: center;
-        gap: 10px;
+        gap: 8px;
         flex-wrap: wrap;
+        background: #F2EFE9;
+        border: 1px solid #E7E2D9;
+        border-radius: 999px;
+        padding: 7px 14px;
+        max-width: 100%;
     }
     .pro-status-text {
         font-size: var(--un-fs-label);
-        color: #e7dcc8;
-        letter-spacing: 0.02em;
+        color: #4B443B;
+        letter-spacing: 0.01em;
     }
     .pro-hero .un-member-badge {
-        color: #e3cda6;
-        border-color: rgba(214, 188, 146, 0.55);
-        background: rgba(214, 188, 146, 0.10);
+        color: #8C6B3B;
+        border-color: rgba(176, 141, 87, 0.45);
+        background: rgba(176, 141, 87, 0.10);
+    }
+
+    /* --- 無料お試しの入口（オフホワイト＋丸い選択バー） ---
+       IMG のメニュー画面を参考に、白い面・細い線・丸いバー・大きめの余白で作る。 */
+    .free-card {
+        background: #FFFFFF;
+        border: 1px solid #EAE5DC;
+        border-radius: 26px;
+        padding: 18px 16px 12px;
+        margin: 14px 0 12px;
+        box-shadow: 0 10px 26px rgba(36, 31, 26, 0.04);
+    }
+    .free-label {
+        font-size: var(--un-fs-note);
+        letter-spacing: 0.12em;
+        color: #8C8275;
+        margin: 2px 6px 12px;
+    }
+    .free-row {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        background: #F4F1EB;
+        border-radius: 999px;
+        padding: 12px 18px;
+        margin: 8px 0;
+        font-size: var(--un-fs-body);
+        color: #2B2620;
+        line-height: 1.5;
+    }
+    .free-row.on {
+        background: #E7E2D8;
+    }
+    .free-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #B08D57;
+        flex: 0 0 auto;
+    }
+    .free-sep {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 18px 2px 6px;
+        color: #8C8275;
+        font-size: var(--un-fs-note);
+        letter-spacing: 0.06em;
+    }
+    .free-sep::before,
+    .free-sep::after {
+        content: "";
+        height: 1px;
+        background: #E4DFD6;
+        flex: 1;
+    }
+    .free-foot {
+        margin: 14px 2px 0;
+        font-size: var(--un-fs-caption);
+        color: #7C7368;
+        line-height: 1.8;
+    }
+
+    /* --- 入力欄とボタンは丸いバーにそろえる --- */
+    [data-testid="stForm"] {
+        background: #FFFFFF;
+        border: 1px solid #EAE5DC;
+        border-radius: 26px;
+        padding: 18px 18px 20px;
+        box-shadow: 0 10px 26px rgba(36, 31, 26, 0.04);
+    }
+    [data-testid="stForm"] [data-baseweb="input"],
+    [data-testid="stForm"] [data-baseweb="base-input"] {
+        border-radius: 999px !important;
+    }
+    [data-testid="stForm"] input {
+        border-radius: 999px !important;
+    }
+    [data-testid="stFormSubmitButton"] button,
+    .stButton button {
+        border-radius: 999px !important;
+        min-height: 46px;
+        font-weight: 600 !important;
+        letter-spacing: 0.02em;
+    }
+    [data-testid="stFormSubmitButton"] button[kind="primary"] {
+        background: #211D19 !important;
+        border: 1px solid #211D19 !important;
+        color: #FBF9F5 !important;
+    }
+    [data-testid="stFormSubmitButton"] button[kind="primary"]:hover {
+        background: #332C26 !important;
+    }
+    [data-testid="stDownloadButton"] button,
+    [data-testid="stLinkButton"] a {
+        border-radius: 999px !important;
+        min-height: 46px;
+    }
+    /* タブも丸い選択バーにする */
+    [data-testid="stTabs"] [data-baseweb="tab-list"] {
+        gap: 6px;
+        background: transparent;
+    }
+    [data-testid="stTabs"] button[data-baseweb="tab"] {
+        background: #EFECE5;
+        border-radius: 999px;
+        padding: 7px 18px;
+    }
+    [data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] {
+        background: #E2DDD3;
+    }
+    [data-testid="stTabs"] [data-baseweb="tab-highlight"],
+    [data-testid="stTabs"] [data-baseweb="tab-border"] {
+        display: none !important;
     }
 
     /* --- 画面下のスポットライト（金持ちのキャッシュフロー） --- */
@@ -245,6 +368,11 @@ WARN_LIMIT_WITH_IMAGES = 150
 # UN（金持ちのキャッシュフロー）。メンバーは UN の中で撮影できるので、このアプリへの
 # ログインは「単体で使う人の任意の連携」に下げられる。Secrets の UN_APP_URL で差し替え可。
 DEFAULT_UN_APP_URL = "https://un-cashflow.streamlit.app/"
+# このアプリ自身の URL（確認メールの戻り先）。Secrets の PRO_APP_URL で差し替え可。
+DEFAULT_PRO_APP_URL = "https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app"
+# 無料お試しで登録したメールアドレスを覚えておく Cookie（30日）。
+# これがないと、画面を更新するたびに登録をやり直すことになる。
+FREE_COOKIE = "pro_free"
 
 
 def get_secret(key: str, fallback: str = "") -> str:
@@ -312,6 +440,133 @@ def get_membership_price_ids() -> list[str]:
 def get_membership_product_ids() -> list[str]:
     """Secrets の STRIPE_PRODUCT_IDS（カンマ区切り）。未設定なら空 list（従来互換）。"""
     return parse_id_list(get_secret("STRIPE_PRODUCT_IDS"))
+
+
+def pro_app_url() -> str:
+    """このアプリの公開 URL（確認メールの戻り先）。"""
+    return (get_secret("PRO_APP_URL") or DEFAULT_PRO_APP_URL).rstrip("/")
+
+
+def verified_url() -> str:
+    return f"{pro_app_url()}/?verified=1"
+
+
+def register_free_lead(email: str, source: str = "pro_free") -> bool:
+    """無料お試しのメールアドレスを un_leads に残す（未ログインでも通る RPC）。
+
+    auth/v1/signup は、確認メールの送信制限や通信エラーで失敗することがある。
+    そのときでもメールアドレスだけは残しておきたいので、登録の前にこれを呼ぶ。
+    記録できなくても画面は止めない（無料お試しの価値を先に渡す）。
+    """
+    em = normalize_email(email)
+    if not em:
+        return False
+    try:
+        base_url = get_secret("SUPABASE_URL").rstrip("/")
+        api_key = get_secret("SUPABASE_KEY")
+        if not base_url or not api_key:
+            return False
+        payload = json.dumps({"p_email": em, "p_source": source}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url}/rest/v1/rpc/un_register_lead",
+            data=payload,
+            headers={
+                "apikey": api_key,
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            resp.read()
+        return True
+    except Exception:
+        return False
+
+
+def remember_free_email(email: str) -> str:
+    """無料お試しのメールアドレスを、画面と Cookie（30日）の両方に覚える。"""
+    em = normalize_email(email)
+    if not em:
+        return ""
+    st.session_state["pro_free_email"] = em
+    write_text_cookie(FREE_COOKIE, em)
+    return em
+
+
+def start_free_trial_after_signup(email: str, res: dict) -> None:
+    """登録できた後の共通処理（セッションが返ればログインまで進める）。"""
+    token = str((res or {}).get("access_token") or "")
+    remember_free_email(email)
+    if not token:
+        # メール確認が有効なプロジェクトでは、確認前はセッションが返らない。
+        # それでも無料の10件は今すぐ使えるようにする（メール認証で締め出さない）。
+        st.session_state["last_status"] = (
+            "success",
+            f"{email} に確認メールをお送りしました。今すぐ10件まで無料でお使いいただけます。"
+            "メールのボタンを押すと、次回からログインして続きを使えるようになります。",
+        )
+        return
+    start_un_login(email, token, res.get("refresh_token", ""))
+    ok, plan_label, _, kind = verify_email_subscription(email)
+    st.session_state["is_pro"] = ok
+    st.session_state["pro_email"] = email if ok else ""
+    st.session_state["pro_plan_label"] = plan_label if ok else ""
+    st.session_state["pro_membership_kind"] = kind if ok else ""
+    st.session_state["last_status"] = (
+        "success",
+        "ようこそ。10件まで無料でお使いいただけます。",
+    )
+
+
+def handle_free_signup(email_raw: str, password: str) -> None:
+    """無料お試しの入口: メールで登録して 10 件の無料枠を使い始める。"""
+    email = normalize_email(email_raw)
+    local, _, domain = email.partition("@")
+    if not local or "." not in domain or " " in email:
+        st.warning("メールアドレスの形式をご確認ください（例: example@gmail.com）。")
+        return
+    if len(str(password or "")) < 6:
+        st.warning("パスワードは6文字以上で設定してください。")
+        return
+
+    # 登録が失敗してもメールアドレスだけは残す（DM・ご案内の宛先にできるように）
+    register_free_lead(email)
+
+    with st.spinner("登録しています…"):
+        try:
+            res = un_auth_request(
+                "signup",
+                {
+                    "email": email,
+                    "password": password,
+                    "options": {"email_redirect_to": verified_url()},
+                },
+            )
+        except Exception as exc:
+            message = str(exc)
+            lowered = message.lower()
+            if "already registered" in lowered or "already been registered" in lowered:
+                remember_free_email(email)
+                st.session_state["last_status"] = (
+                    "success",
+                    f"{email} は登録済みでした。無料お試しをそのまま使えます。"
+                    "（ログインすると、明細がクラウドに保存されます）",
+                )
+                st.rerun()
+            if "rate limit" in lowered or "too many requests" in lowered:
+                remember_free_email(email)
+                st.session_state["last_status"] = (
+                    "warning",
+                    "確認メールの送信が混み合っています。無料お試しはそのままお使いいただけます。",
+                )
+                st.rerun()
+            st.error(f"登録できませんでした：{auth_error_hint(message)}")
+            st.caption(f"サーバーの応答: {message}")
+            return
+
+    start_free_trial_after_signup(email, res or {})
+    st.rerun()
 
 
 # ==========================================
@@ -787,9 +1042,134 @@ def ensure_records_loaded():
         st.session_state["export_dirty"] = True
 
 
+def render_member_login_form(form_key: str = "pro_un_login_form", submit_label: str = "メンバーログイン") -> None:
+    """メンバーログインの入力欄と処理（入口の画面と画面下の両方で使う）。"""
+    with st.form(form_key):
+        u_mail = st.text_input(
+            "メールアドレス", placeholder="example@gmail.com", key=f"{form_key}_mail"
+        )
+        u_pw = st.text_input("パスワード", type="password", key=f"{form_key}_pw")
+        login_submitted = st.form_submit_button(submit_label, width="stretch")
+    # 通信中に何も出ずに固まったように見えないよう、押した直後から応答を返す
+    if login_submitted:
+        if not u_mail or not u_pw:
+            st.warning("メールアドレスとパスワードを入力してください。")
+        else:
+            with st.spinner("ログインしています…"):
+                try:
+                    res = un_auth_request(
+                        "token?grant_type=password",
+                        {"email": normalize_email(u_mail), "password": u_pw},
+                    )
+                    token = res.get("access_token", "")
+                    if token:
+                        em = normalize_email(u_mail)
+                        start_un_login(em, token, res.get("refresh_token", ""))
+                        ok, plan_label, _, kind = verify_email_subscription(em)
+                        st.session_state["is_pro"] = ok
+                        st.session_state["pro_email"] = em if ok else ""
+                        st.session_state["pro_plan_label"] = plan_label if ok else ""
+                        st.session_state["pro_membership_kind"] = kind if ok else ""
+                        synced_existing = 0
+                        if st.session_state["records"]:
+                            try:
+                                synced_existing = sync_records_to_un(st.session_state["records"])
+                            except Exception:
+                                pass
+                        note = (
+                            f"（登録済みの {synced_existing} 件をUNへ同期しました）"
+                            if synced_existing > 0
+                            else ""
+                        )
+                        st.session_state["last_status"] = ("success", f"ログインしました{note}")
+                        st.rerun()
+                    else:
+                        st.session_state["pro_login_error"] = "サーバーからログイン情報が返りませんでした。"
+                except Exception as exc:
+                    st.session_state["pro_login_error"] = str(exc)
+
+    # フォームの中にボタンを置けないので、失敗の案内と再送ボタンは外に出す
+    login_error = st.session_state.pop("pro_login_error", "")
+    if login_error:
+        hint = auth_error_hint(login_error)
+        st.error(f"ログインできませんでした：{hint}")
+        st.caption(f"サーバーの応答: {login_error}")
+        if "確認" in hint:
+            if st.button("確認メールを再送する", key=f"{form_key}_resend", width="stretch"):
+                try:
+                    un_auth_request("resend", {"type": "signup", "email": normalize_email(u_mail)})
+                    st.success(
+                        f"{normalize_email(u_mail)} 宛てに確認メールを再送しました。"
+                        "メールのリンクを開いてから、もう一度ログインしてください。"
+                    )
+                except Exception as exc:
+                    st.error(f"再送できませんでした：{auth_error_hint(exc)}")
+
+
+def render_free_entry() -> None:
+    """無料お試しの入口。メールで登録してから 10 件の無料枠を始める。"""
+    st.markdown(
+        """
+        <div class="pro-hero">
+          <div class="pro-brand">確定申告 × UN</div>
+          <div class="pro-title">撮るだけ確定申告 Pro</div>
+          <div class="pro-sub">レシートを撮るだけで、経費の明細ができあがります。</div>
+        </div>
+        <div class="free-card">
+          <div class="free-label">無料お試し ・ 10件まで</div>
+          <div class="free-row on"><span class="free-dot"></span>日付・店名・金額まで、撮るだけで読み取ります</div>
+          <div class="free-row"><span class="free-dot"></span>Excel と画像ZIPで、そのまま保存できます</div>
+          <div class="free-row"><span class="free-dot"></span>メールで登録すると、次回からも続けられます</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if st.query_params.get("verified") == "1":
+        st.success(
+            "メールアドレスの確認が完了しました。下の「ログイン」から、"
+            "登録したメールアドレスとパスワードでお入りください。"
+        )
+
+    with st.form("pro_free_form", border=False):
+        free_mail = st.text_input(
+            "メールアドレス", placeholder="example@gmail.com", key="pro_free_mail"
+        )
+        free_pw = st.text_input(
+            "パスワード（6文字以上）",
+            type="password",
+            key="pro_free_pw",
+            help="次回からこのメールアドレスとパスワードでログインできます。",
+        )
+        free_submitted = st.form_submit_button("無料ではじめる", type="primary", width="stretch")
+    if free_submitted:
+        handle_free_signup(free_mail, free_pw)
+
+    st.caption(
+        "ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります。"
+        "不要なときは配信停止できます。"
+    )
+
+    st.markdown(
+        '<div class="free-sep"><span>すでにアカウントをお持ちの方</span></div>',
+        unsafe_allow_html=True,
+    )
+    with st.expander("ログイン（メールアドレスとパスワード）"):
+        render_member_login_form("pro_gate_login_form")
+
+    un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
+    st.markdown(
+        '<div class="free-foot">UN メンバーシップは月額 880円／年額 8,800円（税込）。'
+        "1つの契約で、この「撮るだけ確定申告 Pro」の枚数無制限と"
+        f'「<a href="{html.escape(un_url)}" target="_blank" rel="noopener">金持ちのキャッシュフロー（UN）</a>」'
+        "の全機能が使えます。</div>",
+        unsafe_allow_html=True,
+    )
+
+
 def init_session():
     defaults = {
-        "is_pro": False,
+        "is_pro": False, "pro_free_email": "",
         "pro_email": "",
         "pro_plan_label": "",
         "pro_membership_kind": "",
@@ -826,10 +1206,17 @@ if (
     and not st.session_state.get("_un_restore_done")
 ):
     with st.spinner("ログイン状態を確認しています…"):
+        # Cookie は 1 回だけ読み、ログインの復元と無料お試しの記憶の両方に使う
+        _cookie_snapshot = read_cookies()
         _restore_status, _restored = refresh_from_cookie(
             SESSION_COOKIE,
             lambda rt: un_auth_request("token?grant_type=refresh_token", {"refresh_token": rt}),
+            cookies=_cookie_snapshot,
         )
+        if not st.session_state.get("pro_free_email"):
+            _saved_free = normalize_email(read_text_cookie(_cookie_snapshot, FREE_COOKIE))
+            if _saved_free:
+                st.session_state["pro_free_email"] = _saved_free
         if _restore_status == "ok":
             st.session_state["un_sync_email"] = _restored["email"]
             st.session_state["un_access_token"] = _restored["access_token"]
@@ -871,6 +1258,17 @@ if st.session_state.pop("_pro_booting", False):
         ensure_records_loaded()
 else:
     ensure_records_loaded()
+
+# --- 無料お試しの入口 ------------------------------------------------------------
+# 未ログインで、まだメール登録をしていない人は、まずメールで登録してもらう。
+# （有料メンバー・パスコード枠・ログイン中の人は、これまで通りそのまま進む）
+if (
+    not st.session_state.get("un_access_token")
+    and not st.session_state.get("is_pro")
+    and not st.session_state.get("pro_free_email")
+):
+    render_free_entry()
+    st.stop()
 
 
 def apply_camera_capture_preference():
@@ -1128,7 +1526,8 @@ elif logged_in:
     status_text = f"無料お試し 残り {rem_count}/{FREE_TRIAL_LIMIT} 件 ・ UN自動同期中"
     status_badge = ""
 else:
-    status_text = f"無料お試し（{FREE_TRIAL_LIMIT}件まで・ログイン不要）"
+    rem_count = max(0, FREE_TRIAL_LIMIT - total_records)
+    status_text = f"無料お試し 残り {rem_count}/{FREE_TRIAL_LIMIT} 件 ・ メール登録済み"
     status_badge = ""
 
 st.markdown(
@@ -1160,7 +1559,7 @@ with tab_input:
         st.caption(
             "無料お試しの明細は、この画面の中だけに保存されます（ブラウザを更新・終了すると消えます）。"
             "区切りごとに「出力」タブから Excel か ZIP で保存しておくと安心です。"
-            "メンバーログインすると、明細は UN のクラウドに保存され、更新しても残ります。"
+            "確認メールのリンクを開いてメンバーログインすると、明細は UN のクラウドに保存され、更新しても残ります。"
         )
     warn_threshold = WARN_LIMIT_WITH_IMAGES if st.session_state["keep_images"] else WARN_LIMIT_TEXT_ONLY
     if total_records >= warn_threshold:
@@ -1390,6 +1789,14 @@ if logged_in:
         f'<span class="un-email">{safe_email_html(logged_email)}</span> ・ UN自動同期中</div>',
         unsafe_allow_html=True,
     )
+elif st.session_state.get("pro_free_email"):
+    rem_count = max(0, FREE_TRIAL_LIMIT - len(st.session_state["records"]))
+    st.markdown(
+        f'<div class="account-line">無料お試し 残り {rem_count}/{FREE_TRIAL_LIMIT} 件 ・ '
+        f'<span class="un-email">{safe_email_html(st.session_state["pro_free_email"])}</span>'
+        ' ・ メール登録済み（ログインするとクラウドに保存）</div>',
+        unsafe_allow_html=True,
+    )
 
 st.link_button("金持ちのキャッシュフロー（UN）を開く", un_url, width="stretch")
 
@@ -1451,66 +1858,7 @@ else:
         )
         t_in, t_up = st.tabs(["メンバーログイン", "新規アカウント作成"])
         with t_in:
-            with st.form("pro_un_login_form"):
-                u_mail = st.text_input("メールアドレス", placeholder="example@gmail.com")
-                u_pw = st.text_input("パスワード", type="password")
-                pro_login_submitted = st.form_submit_button("メンバーログイン", width="stretch")
-            # 通信中に何も出ずに固まったように見えないよう、押した直後から応答を返す
-            if pro_login_submitted:
-                if not u_mail or not u_pw:
-                    st.warning("メールアドレスとパスワードを入力してください。")
-                else:
-                    with st.spinner("ログインしています…"):
-                        try:
-                            res = un_auth_request(
-                                "token?grant_type=password",
-                                {"email": normalize_email(u_mail), "password": u_pw},
-                            )
-                            token = res.get("access_token", "")
-                            if token:
-                                em = normalize_email(u_mail)
-                                start_un_login(em, token, res.get("refresh_token", ""))
-                                ok, plan_label, _, kind = verify_email_subscription(em)
-                                st.session_state["is_pro"] = ok
-                                st.session_state["pro_email"] = em if ok else ""
-                                st.session_state["pro_plan_label"] = plan_label if ok else ""
-                                st.session_state["pro_membership_kind"] = kind if ok else ""
-                                synced_existing = 0
-                                if st.session_state["records"]:
-                                    try:
-                                        synced_existing = sync_records_to_un(st.session_state["records"])
-                                    except Exception:
-                                        pass
-                                note = (
-                                    f"（登録済みの {synced_existing} 件をUNへ同期しました）"
-                                    if synced_existing > 0
-                                    else ""
-                                )
-                                st.session_state["last_status"] = ("success", f"ログインしました{note}")
-                                st.rerun()
-                            else:
-                                st.session_state["pro_login_error"] = "サーバーからログイン情報が返りませんでした。"
-                        except Exception as exc:
-                            st.session_state["pro_login_error"] = str(exc)
-
-            # フォームの中にボタンを置けないので、失敗の案内と再送ボタンは外に出す
-            login_error = st.session_state.pop("pro_login_error", "")
-            if login_error:
-                hint = auth_error_hint(login_error)
-                st.error(f"ログインできませんでした：{hint}")
-                st.caption(f"サーバーの応答: {login_error}")
-                if "確認" in hint:
-                    if st.button("確認メールを再送する", key="pro_resend_confirm", width="stretch"):
-                        try:
-                            un_auth_request(
-                                "resend", {"type": "signup", "email": normalize_email(u_mail)}
-                            )
-                            st.success(
-                                f"{normalize_email(u_mail)} 宛てに確認メールを再送しました。"
-                                "メールのリンクを開いてから、もう一度ログインしてください。"
-                            )
-                        except Exception as exc:
-                            st.error(f"再送できませんでした：{auth_error_hint(exc)}")
+            render_member_login_form("pro_un_login_form")
 
         with t_up:
             with st.form("pro_un_signup_form"):
@@ -1526,9 +1874,17 @@ else:
                 elif s_pw != s_pw2:
                     st.warning("確認用パスワードが一致していません。")
                 else:
+                    register_free_lead(normalize_email(s_mail))
                     with st.spinner("アカウントを作成しています…"):
                         try:
-                            res = un_auth_request("signup", {"email": normalize_email(s_mail), "password": s_pw})
+                            res = un_auth_request(
+                                "signup",
+                                {
+                                    "email": normalize_email(s_mail),
+                                    "password": s_pw,
+                                    "options": {"email_redirect_to": verified_url()},
+                                },
+                            )
                             token = res.get("access_token", "")
                             if token:
                                 em = normalize_email(s_mail)
