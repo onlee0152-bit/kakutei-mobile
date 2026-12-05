@@ -859,6 +859,228 @@ def transaction_patch_payload(old_tx: dict, new_tx: dict, new_row_hash: str = ""
 
 
 # ==========================================
+# 文字サイズの基準（UN / Pro 共通）
+# ==========================================
+# iPhone（390px 幅）で読めることを最優先にした最小サイズ。
+# 画面ごとに px を書き足すと、片方だけ小さいまま残るので、ここだけで決めて
+# CSS 変数（--un-fs-*）として両アプリに配る。個別 CSS は必ずこの変数を参照する。
+#
+#   本文・説明文          16px 以上
+#   注記・アイブロウ      14px（下限 13px。11〜12px は使わない）
+#   補足・キャプション    16px
+#     ※ Pro は以前、全文字を 16.8px に上げていたため、14px にすると
+#       かえって小さくなる。両アプリで 16px に揃える。
+#   セクション見出し      18px / 見出し 20px / 画面タイトル 24px
+#   主役の数字            40px（残高・今月使っていいお金・UN スコア）
+#   行間                  1.6〜1.7
+#   タップ領域            44px 以上
+TYPE_SCALE = {
+    "body": "16px",
+    "label": "16px",
+    "caption": "16px",
+    "note": "14px",
+    "tab": "15px",
+    "section": "18px",
+    "heading": "20px",
+    "title": "22px",
+    "subnumber": "24px",
+    "number": "40px",
+    "lh_body": "1.7",
+    "lh_small": "1.6",
+    "tap": "44px",
+}
+
+# Streamlit の標準部品（本文・キャプション・ラベル・ボタン・入力欄・タブ・
+# エクスパンダ・metric・アラート）を基準サイズへ寄せる。
+# 画面固有の見た目（カードなど）は各アプリ側の CSS がこの変数を参照する。
+_TYPOGRAPHY_CSS = """
+<style>
+:root {
+    --un-fs-body: %(body)s;
+    --un-fs-label: %(label)s;
+    --un-fs-caption: %(caption)s;
+    --un-fs-note: %(note)s;
+    --un-fs-tab: %(tab)s;
+    --un-fs-section: %(section)s;
+    --un-fs-heading: %(heading)s;
+    --un-fs-title: %(title)s;
+    --un-fs-subnumber: %(subnumber)s;
+    --un-fs-number: %(number)s;
+    --un-lh-body: %(lh_body)s;
+    --un-lh-small: %(lh_small)s;
+    --un-tap: %(tap)s;
+}
+
+/* --- 本文・説明文（16px 以上） --- */
+[data-testid="stAppViewContainer"],
+[data-testid="stApp"] {
+    font-size: var(--un-fs-body) !important;
+    line-height: var(--un-lh-body);
+}
+[data-testid="stAppViewContainer"] [data-testid="stMarkdownContainer"] p,
+[data-testid="stAppViewContainer"] .stMarkdown p,
+[data-testid="stAppViewContainer"] .stMarkdown li,
+[data-testid="stAppViewContainer"] .stMarkdown td,
+[data-testid="stAppViewContainer"] .stMarkdown th,
+[data-testid="stAppViewContainer"] .stMarkdown blockquote {
+    font-size: var(--un-fs-body) !important;
+    line-height: var(--un-lh-body) !important;
+}
+
+/* --- 補足・キャプション（14px／下限 13px） --- */
+[data-testid="stCaptionContainer"],
+[data-testid="stCaptionContainer"] p,
+[data-testid="stCaptionContainer"] li,
+[data-testid="stCaptionContainer"] a,
+.stCaption,
+.stCaption p {
+    font-size: var(--un-fs-caption) !important;
+    line-height: var(--un-lh-small) !important;
+}
+
+/* --- 見出し --- */
+[data-testid="stMarkdownContainer"] h4 {
+    font-size: var(--un-fs-heading) !important;
+    line-height: 1.5 !important;
+}
+[data-testid="stMarkdownContainer"] h5,
+[data-testid="stMarkdownContainer"] h6 {
+    font-size: var(--un-fs-section) !important;
+    line-height: 1.5 !important;
+}
+
+/* --- 入力欄・ウィジェットのラベル（14px） --- */
+[data-testid="stWidgetLabel"],
+[data-testid="stWidgetLabel"] p,
+[data-testid="stWidgetLabel"] label,
+label p,
+.stSelectbox label,
+.stNumberInput label,
+.stTextInput label,
+.stDateInput label,
+.stSlider label {
+    font-size: var(--un-fs-label) !important;
+    line-height: 1.5 !important;
+}
+
+/* --- ボタン（文字 16px・高さ 44px 以上） --- */
+.stButton > button,
+.stFormSubmitButton > button,
+.stDownloadButton > button,
+.stLinkButton > a {
+    font-size: var(--un-fs-body) !important;
+    line-height: 1.4 !important;
+    min-height: var(--un-tap) !important;
+}
+
+/* --- 入力欄（文字 16px・高さ 44px 以上） --- */
+[data-baseweb="input"],
+[data-baseweb="base-input"] {
+    min-height: var(--un-tap) !important;
+}
+[data-baseweb="input"] input,
+[data-baseweb="base-input"] input,
+textarea,
+[data-baseweb="textarea"] textarea {
+    font-size: var(--un-fs-body) !important;
+    line-height: 1.5 !important;
+}
+[data-baseweb="select"] > div {
+    min-height: var(--un-tap) !important;
+}
+[data-baseweb="select"] div[role="button"],
+[data-baseweb="menu"] li,
+[role="option"] {
+    font-size: var(--un-fs-body) !important;
+}
+[data-testid="stSliderTickBarMin"],
+[data-testid="stSliderTickBarMax"],
+[data-testid="stThumbValue"] {
+    font-size: var(--un-fs-note) !important;
+}
+[data-testid="stRadio"] label p,
+[data-testid="stCheckbox"] label p,
+[data-testid="stToggle"] label p {
+    font-size: var(--un-fs-body) !important;
+}
+
+/* --- タブ（文字 16px・タップ 44px） --- */
+/* タブは 15px（16px だと UN の5タブが 390px 幅に収まらない） */
+.stTabs [data-baseweb="tab"] {
+    font-size: var(--un-fs-tab) !important;
+    min-height: var(--un-tap) !important;
+}
+.stTabs [data-baseweb="tab"] p {
+    font-size: var(--un-fs-tab) !important;
+}
+.stTabs [data-baseweb="tab"],
+.stTabs [data-baseweb="tab"] p {
+    white-space: nowrap !important;
+}
+
+/* --- エクスパンダの見出し（文字 16px・タップ 44px） --- */
+[data-testid="stExpander"] summary {
+    min-height: var(--un-tap) !important;
+}
+[data-testid="stExpander"] summary,
+[data-testid="stExpander"] summary p {
+    font-size: var(--un-fs-body) !important;
+    line-height: 1.5 !important;
+}
+
+/* --- metric（ラベル 14px／数字は主役 40px） ---
+   ※ 390px 幅の2列では長い金額が「…」で切れるので、折り返して全部見せる。 */
+[data-testid="stMetricLabel"],
+[data-testid="stMetricLabel"] p {
+    font-size: var(--un-fs-label) !important;
+    line-height: 1.5 !important;
+}
+[data-testid="stMetricValue"],
+[data-testid="stMetricValue"] > div {
+    font-size: var(--un-fs-number) !important;
+    line-height: 1.2 !important;
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    word-break: normal;
+    overflow-wrap: normal;
+}
+[data-testid="stMetricDelta"] {
+    font-size: var(--un-fs-label) !important;
+}
+
+/* --- アラート・通知（本文 16px） --- */
+[data-testid="stAlert"] p,
+[data-testid="stAlert"] [data-testid="stMarkdownContainer"] p {
+    font-size: var(--un-fs-body) !important;
+    line-height: var(--un-lh-body) !important;
+}
+
+/* --- ファイルアップローダのボタン --- */
+[data-testid="stFileUploader"] button {
+    font-size: var(--un-fs-body) !important;
+    min-height: var(--un-tap) !important;
+}
+
+/* --- 表（st.dataframe / st.data_editor）について ---
+   表は canvas に描画され、文字サイズは CSS ではなくアプリ全体の基準サイズ
+   （[theme] baseFontSize、既定 16px）× 0.875 で決まる。ここでは変えられないため、
+   表の文字は既定の 14px のままになる（詳しくは PR の説明を参照）。 */
+</style>
+"""
+
+
+def base_css() -> str:
+    """両アプリ共通の文字サイズ基準（<style> ブロック全体）を返す。
+
+    `st.set_page_config(...)` の直後に
+    `st.markdown(base_css(), unsafe_allow_html=True)` で読み込む。
+    画面固有の CSS はこの後に置き、色・レイアウトだけを上書きする。
+    """
+    return _TYPOGRAPHY_CSS % TYPE_SCALE
+
+
+# ==========================================
 # 接続診断（どの Supabase プロジェクト / アカウントを見ているか）
 # ==========================================
 def supabase_project_ref(url: str = "", key: str = "") -> str:

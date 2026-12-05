@@ -22,6 +22,7 @@ from un_common import (
     MEMBERSHIP_PASSCODE,
     MEMBERSHIP_STRIPE,
     auth_error_hint,
+    base_css,
     classify_cf_attribute,
     clean_text,
     classify_membership,
@@ -50,11 +51,13 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
+# 文字サイズの基準（本文 16px / 補足 13〜14px / 見出し 20px / タップ 44px）は
+# un_common.base_css() に一本化。ここでは色・余白・カードの形だけを足す。
+st.markdown(base_css(), unsafe_allow_html=True)
 st.markdown(
     """
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap');
-
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
         background-color: #faf7f2 !important;
         font-family: "Noto Sans JP", -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif !important;
@@ -69,16 +72,8 @@ st.markdown(
         padding-top: 1.2rem !important;
         padding-bottom: 1.5rem !important;
     }
-    .stMarkdown p,
-    .stCaption,
-    .stAlert,
-    label,
-    .stButton > button,
-    .stLinkButton > a,
-    .stDownloadButton > button,
-    [data-baseweb="tab"] {
-        font-size: 1.05rem !important;
-    }
+    /* 文字サイズは un_common.base_css() の基準（16px / 14px / 13px / 44px）に
+       一本化したので、ここでは個別に指定しない。 */
     /* --- アップローダは「日本語のボタン1つ」だけにする ---
        ラベル（同じ言葉の見出し）と英語の説明文は、ボタンと重複するので出さない。 */
     [data-testid="stFileUploader"] label[data-testid="stWidgetLabel"],
@@ -104,7 +99,7 @@ st.markdown(
     }
     [data-testid="stFileUploader"] button[data-pro-btn]::after {
         display: inline-block;
-        font-size: 0.95rem !important;
+        font-size: var(--un-fs-body) !important;
         line-height: 1.4 !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after {
@@ -125,7 +120,7 @@ st.markdown(
         background: rgba(176, 141, 87, 0.08);
         color: #8c6b3b;
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 0.8rem;
+        font-size: var(--un-fs-note);
         letter-spacing: 0.14em;
         text-transform: uppercase;
     }
@@ -133,7 +128,7 @@ st.markdown(
         margin: 4px 0 2px;
     }
     .account-line {
-        font-size: 0.86rem;
+        font-size: var(--un-fs-caption);
         color: #6b6259;
         line-height: 1.7;
         padding: 2px 0 4px;
@@ -149,7 +144,7 @@ st.markdown(
     [data-testid="stCaptionContainer"] a {
         color: #7d7369 !important;
         text-decoration: underline dotted !important;
-        font-size: 0.9rem !important;
+        font-size: var(--un-fs-caption) !important;
     }
 
     /* --- ヒーロー（落ち着いた導入） --- */
@@ -164,21 +159,21 @@ st.markdown(
     }
     .pro-brand {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 0.8rem;
+        font-size: var(--un-fs-note);
         letter-spacing: 0.22em;
         color: #d6bc92;
         text-transform: uppercase;
         margin-bottom: 8px;
     }
     .pro-title {
-        font-size: 1.46rem;
+        font-size: var(--un-fs-title);
         font-weight: 700;
         letter-spacing: 0.03em;
         margin: 0;
         color: #ffffff;
     }
     .pro-sub {
-        font-size: 0.9rem;
+        font-size: var(--un-fs-body);
         color: #d2c8bc;
         margin-top: 8px;
         line-height: 1.7;
@@ -192,7 +187,7 @@ st.markdown(
         flex-wrap: wrap;
     }
     .pro-status-text {
-        font-size: 0.82rem;
+        font-size: var(--un-fs-label);
         color: #e7dcc8;
         letter-spacing: 0.02em;
     }
@@ -213,20 +208,20 @@ st.markdown(
     }
     .pro-spotlight-kicker {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 0.72rem;
+        font-size: var(--un-fs-note);
         letter-spacing: 0.2em;
         color: #b08d57;
         text-transform: uppercase;
         margin-bottom: 8px;
     }
     .pro-spotlight-title {
-        font-size: 1.12rem;
+        font-size: var(--un-fs-heading);
         font-weight: 700;
         color: #2e2925;
         line-height: 1.6;
     }
     .pro-spotlight-copy {
-        font-size: 0.86rem;
+        font-size: var(--un-fs-body);
         color: #6b6259;
         line-height: 1.9;
         margin-top: 8px;
