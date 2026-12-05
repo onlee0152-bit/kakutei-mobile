@@ -322,18 +322,24 @@ st.markdown(
         background: transparent;
     }
     [data-testid="stTabs"] button[data-baseweb="tab"],
-    [data-testid="stTabs"] button[role="tab"] {
+    [data-testid="stTabs"] button[role="tab"],
+    [data-testid="stTabs"] [data-testid="stTab"] {
         background: #EFECE5;
-        border-radius: 999px;
-        padding: 7px 18px;
+        border-radius: 999px !important;
+        padding: 8px 18px;
+        border: none !important;
+        cursor: pointer;
     }
     [data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"],
-    [data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
-        background: #E2DDD3;
+    [data-testid="stTabs"] button[role="tab"][aria-selected="true"],
+    [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] {
+        background: #E2DDD3 !important;
     }
     [data-testid="stTabs"] [data-baseweb="tab-highlight"],
-    [data-testid="stTabs"] [data-baseweb="tab-border"] {
+    [data-testid="stTabs"] [data-baseweb="tab-border"],
+    [data-testid="stTabs"] [data-testid="stTab"]::after {
         display: none !important;
+        background: transparent !important;
     }
 
     /* --- 画面下のスポットライト（金持ちのキャッシュフロー） --- */
@@ -460,6 +466,11 @@ def verified_url() -> str:
     return f"{pro_app_url()}/?verified=1"
 
 
+def signup_endpoint() -> str:
+    """確認メールの戻り先を Pro にする（GoTrue は ?redirect_to= を見る）。"""
+    return "signup?redirect_to=" + urllib.parse.quote(verified_url(), safe="")
+
+
 def register_free_lead(email: str, source: str = "pro_free") -> bool:
     """無料お試しのメールアドレスを un_leads に残す（未ログインでも通る RPC）。
 
@@ -512,7 +523,7 @@ def start_free_trial_after_signup(email: str, res: dict) -> None:
         # それでも無料の10件は今すぐ使えるようにする（メール認証で締め出さない）。
         st.session_state["last_status"] = (
             "success",
-            f"{email} に確認メールをお送りしました。今すぐ10件まで無料でお使いいただけます。"
+            "確認メールをお送りしました。今すぐ10件まで無料でお使いいただけます。"
             "メールのボタンを押すと、次回からログインして続きを使えるようになります。",
         )
         return
@@ -545,12 +556,8 @@ def handle_free_signup(email_raw: str, password: str) -> None:
     with st.spinner("登録しています…"):
         try:
             res = un_auth_request(
-                "signup",
-                {
-                    "email": email,
-                    "password": password,
-                    "options": {"email_redirect_to": verified_url()},
-                },
+                signup_endpoint(),
+                {"email": email, "password": password},
             )
         except Exception as exc:
             message = str(exc)
@@ -559,7 +566,7 @@ def handle_free_signup(email_raw: str, password: str) -> None:
                 remember_free_email(email)
                 st.session_state["last_status"] = (
                     "success",
-                    f"{email} は登録済みでした。無料お試しをそのまま使えます。"
+                    "このメールアドレスは登録済みでした。無料お試しをそのまま使えます。"
                     "（ログインすると、明細がクラウドに保存されます）",
                 )
                 st.rerun()
@@ -1115,6 +1122,16 @@ def render_member_login_form(form_key: str = "pro_un_login_form", submit_label: 
                     st.error(f"再送できませんでした：{auth_error_hint(exc)}")
 
 
+def verified_note() -> str:
+    """確認メールのリンクから戻ってきたときの案内。"""
+    if st.query_params.get("verified") != "1":
+        return ""
+    return (
+        "メールアドレスの確認が完了しました。「ログイン」から、登録した"
+        "メールアドレスとパスワードでお入りください（明細がクラウドに保存されます）。"
+    )
+
+
 def render_free_entry() -> None:
     """無料お試しの入口。メールで登録してから 10 件の無料枠を始める。"""
     st.markdown(
@@ -1134,11 +1151,8 @@ def render_free_entry() -> None:
         unsafe_allow_html=True,
     )
 
-    if st.query_params.get("verified") == "1":
-        st.success(
-            "メールアドレスの確認が完了しました。下の「ログイン」から、"
-            "登録したメールアドレスとパスワードでお入りください。"
-        )
+    if verified_note():
+        st.success(verified_note())
 
     with st.form("pro_free_form", border=False):
         free_mail = st.text_input(
@@ -1278,6 +1292,9 @@ if (
 ):
     render_free_entry()
     st.stop()
+
+if verified_note() and not st.session_state.get("un_access_token"):
+    st.success(verified_note())
 
 
 def apply_camera_capture_preference():
@@ -1887,12 +1904,8 @@ else:
                     with st.spinner("アカウントを作成しています…"):
                         try:
                             res = un_auth_request(
-                                "signup",
-                                {
-                                    "email": normalize_email(s_mail),
-                                    "password": s_pw,
-                                    "options": {"email_redirect_to": verified_url()},
-                                },
+                                signup_endpoint(),
+                                {"email": normalize_email(s_mail), "password": s_pw},
                             )
                             token = res.get("access_token", "")
                             if token:

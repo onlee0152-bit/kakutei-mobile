@@ -185,6 +185,7 @@ class _FakeSupabaseHandler(BaseHTTPRequestHandler):
                 return
 
             if "signup" in self.path:
+                _STATE.setdefault("signups", []).append(self.path)
                 # 登録済みのメール（メンバー登録でよくあるケース）
                 if str(payload.get("email") or "") == MEMBER_EMAIL:
                     self._send_json({"msg": "User already registered"}, status=422)
@@ -243,6 +244,7 @@ class _AppSmokeBase(unittest.TestCase):
         _STATE["user_row"] = copy.deepcopy(user_row or USER_ROW)
         _STATE["writes"] = []
         _STATE["leads"] = []
+        _STATE["signups"] = []
         at = AppTest.from_file(str(REPO / filename), default_timeout=90)
         for key, value in session_state.items():
             at.session_state[key] = value
@@ -846,6 +848,12 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         text = _ui_text(at)
         # メール確認待ちでも、今すぐ 10 件の無料枠で始められる
         self.assertIn("今すぐ10件まで無料でお使いいただけます", text)
+        # 確認メールのリンクは Pro に戻る（?verified=1）
+        self.assertEqual(1, len(_STATE["signups"]))
+        self.assertIn(
+            "redirect_to=https%3A%2F%2Fkakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app%2F%3Fverified%3D1",
+            _STATE["signups"][0],
+        )
         self.assertIn("無料お試し 残り 10/10 件 ・ メール登録済み", text)
         self.assertIn("登録", [t.label for t in at.tabs])
         self.assertIn("ブラウザを更新・終了すると消えます", text)
