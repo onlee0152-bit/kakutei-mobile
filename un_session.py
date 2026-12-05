@@ -1,0 +1,301 @@
+"""ログイン状態をブラウザに覚えておき、再読み込みのあとも復元する。
+
+Streamlit はブラウザを再読み込み（更新）すると st.session_state を全部失うため、
+これまでは画面を更新するたびにログインし直す必要があった。
+
+そこで Supabase の refresh token をブラウザの Cookie に預けておき、次の訪問で
+その Cookie からログインを戻す。アクセストークン（1時間で切れる）ではなく
+refresh token（30日）を預けるので、翌日開いても自動で戻る。
+
+Cookie の読み書きを Python から直接は行えない。
+- st.context.cookies は「最初のリクエストの Cookie」しか見えず、Community Cloud の
+  プロキシは既知の Cookie 以外をアプリへ転送しない（= 独自 Cookie は届かない）。
+そこで、ブラウザ側で動く小さなコンポーネント（extra-streamlit-components の
+CookieManager）に読み書きを任せる。このパッケージが無い・動かない環境では、
+Cookie を使わず「その画面だけのログイン」に静かに戻る（アプリは壊れない）。
+
+テスト（AppTest）ではブラウザの JS が動かないため、st.session_state の
+TEST_COOKIE_KEY に辞書を入れると Cookie の代わりにそれを使う。
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import time
+from datetime import datetime, timedelta
+
+import streamlit as st
+
+# Cookie の寿命（日）。Supabase の refresh token も既定で長く持つ。
+COOKIE_MAX_AGE_DAYS = 30
+# ブラウザのコンポーネントが応答するまでに、何回まで描き直して待つか。
+MAX_COOKIE_PROBES = 6
+PROBE_SLEEP_SECONDS = 0.12
+# テスト用: {"cookie_name": "encoded value"} を入れると Cookie の代わりに使う。
+TEST_COOKIE_KEY = "_un_test_cookies"
+# 消す処理は「予約」しておき、画面が落ち着いたログイン画面で同じ key のまま描く
+# （描画の途中で st.rerun() されると iframe が読み込まれずに消えることがあるため）。
+DELETE_KEY = "_un_cookie_delete"
+
+# refresh token が「もう使えない」ことを示す応答の手がかり（ネットワーク障害と区別する）。
+EXPIRED_HINTS = (
+    "invalid refresh",
+    "refresh token",
+    "refresh_token_not_found",
+    "invalid_grant",
+    "not found",
+    "not_found",
+    "revoked",
+    "expired",
+    "already used",
+)
+
+
+def encode_session(email: str, refresh_token: str) -> str:
+    """Cookie に置く 1 本の文字列にする（メール＋refresh token の JSON を base64url で）。"""
+    payload = {
+        "e": str(email or "").strip().lower(),
+        "r": str(refresh_token or ""),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def decode_session(value) -> dict | None:
+    """Cookie の文字列を {"email", "refresh_token"} に戻す。壊れていれば None。"""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    padding = "=" * (-len(text) % 4)
+    try:
+        raw = base64.urlsafe_b64decode(text + padding)
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    email = str(data.get("e") or "").strip().lower()
+    token = str(data.get("r") or "")
+    if "@" not in email or not token:
+        return None
+    return {"email": email, "refresh_token": token}
+
+
+def is_expired_refresh_error(message) -> bool:
+    """refresh token が失効している（＝ログインし直しが必要）かを判定する。"""
+    text = str(message or "").lower()
+    return any(hint in text for hint in EXPIRED_HINTS)
+
+
+def _manager(manager_key: str):
+    """Cookie を読み書きするコンポーネント。使えなければ None。"""
+    try:
+        from extra_streamlit_components import CookieManager
+    except Exception:
+        return None
+    try:
+        return CookieManager(key=manager_key)
+    except Exception:
+        return None
+
+
+def _next_operation_id() -> int:
+    """同じ描画の中で同じ key を 2 度使わないための連番。"""
+    current = int(st.session_state.get("_un_cookie_ops", 0) or 0)
+    st.session_state["_un_cookie_ops"] = current + 1
+    return current
+
+
+def probe_session_cookies(manager_key: str = "un_cookie_read") -> dict | None:
+    """ブラウザの Cookie 一覧を読む。
+
+    戻り値:
+      None  … コンポーネントがまだ応答していない（少し待って描き直す）
+      {}    … 応答済みで Cookie が無い
+      {...} … 読み取れた Cookie
+    """
+    override = st.session_state.get(TEST_COOKIE_KEY)
+    if isinstance(override, dict):
+        return dict(override)
+
+    manager = _manager(manager_key)
+    if manager is None:
+        return {}
+    cookies = dict(getattr(manager, "cookies", None) or {})
+    if cookies:
+        return cookies
+
+    counter_key = f"{manager_key}::probes"
+    probes = int(st.session_state.get(counter_key, 0) or 0)
+    st.session_state[counter_key] = probes + 1
+    return None if probes < MAX_COOKIE_PROBES else {}
+
+
+def wait_for_session_cookies(manager_key: str = "un_cookie_read") -> dict:
+    """Cookie が読めるまで、短い待ち＋描き直しで待ってから返す（最大 MAX_COOKIE_PROBES 回）。"""
+    cookies = probe_session_cookies(manager_key)
+    if cookies is not None:
+        return cookies
+    time.sleep(PROBE_SLEEP_SECONDS)
+    st.rerun()
+    return {}  # st.rerun() でここには来ない
+
+
+def read_session_cookie(cookie_name: str, manager_key: str = "un_cookie_read") -> dict | None:
+    """Cookie から {"email", "refresh_token"} を取り出す。無ければ None。"""
+    cookies = wait_for_session_cookies(manager_key)
+    return decode_session(cookies.get(cookie_name))
+
+
+def write_session_cookie(
+    cookie_name: str,
+    email: str,
+    refresh_token: str,
+    manager_prefix: str = "un_cookie_set",
+    stable: bool = False,
+) -> bool:
+    """ログイン状態を Cookie に保存する（30日）。成功したら True。
+
+    stable=True のときは毎回同じ key で描く（描き直しで iframe が消えない）。
+    ログイン中の「Cookie を保つ」用途で使う。
+    """
+    value = encode_session(email, refresh_token)
+    if not value:
+        return False
+
+    override = st.session_state.get(TEST_COOKIE_KEY)
+    if isinstance(override, dict):
+        override[cookie_name] = value
+        return True
+
+    op = 0 if stable else _next_operation_id()
+    suffix = "" if stable else f"_{op}"
+    manager = _manager(f"{manager_prefix}_get{suffix}")
+    if manager is None:
+        return False
+    try:
+        manager.set(
+            cookie_name,
+            value,
+            key=f"{manager_prefix}_set{suffix}",
+            path="/",
+            expires_at=datetime.now() + timedelta(days=COOKIE_MAX_AGE_DAYS),
+            max_age=COOKIE_MAX_AGE_DAYS * 24 * 60 * 60,
+            same_site="lax",
+        )
+        return True
+    except Exception:
+        return False
+
+
+def keep_session_cookie(cookie_name: str, email: str, refresh_token: str) -> bool:
+    """ログイン中、Cookie を最新の状態に保つ（毎回同じ位置に描く）。
+
+    同じ key で描き続けることで、描き直しで iframe が消えない。token が回ったとき
+    だけ JS が書き換えるので、毎回書き直すわけではない。
+    """
+    if not email or not refresh_token:
+        return False
+    return write_session_cookie(
+        cookie_name, email, refresh_token, manager_prefix="un_cookie_keep", stable=True
+    )
+
+
+def clear_session_cookie(
+    cookie_name: str,
+    manager_prefix: str = "un_cookie_clear",
+    stable: bool = False,
+) -> None:
+    """Cookie を消す（ログアウト・期限切れ時）。
+
+    コンポーネントの delete は、同じ描画で先に読み取り用コンポーネントを出していると
+    実行されないことがあったため、確実に動く「期限切れの set」で消す。
+    """
+    override = st.session_state.get(TEST_COOKIE_KEY)
+    if isinstance(override, dict):
+        override.pop(cookie_name, None)
+        return
+
+    op = 0 if stable else _next_operation_id()
+    suffix = "" if stable else f"_{op}"
+    manager = _manager(f"{manager_prefix}_get{suffix}")
+    if manager is None:
+        return
+    try:
+        manager.set(
+            cookie_name,
+            "",
+            key=f"{manager_prefix}_del{suffix}",
+            path="/",
+            expires_at=datetime.now() - timedelta(days=1),
+            max_age=0,
+            same_site="lax",
+        )
+    except Exception:
+        # 消せなくても、期限切れの token は次回の復元で失敗するだけ（アプリは止めない）
+        pass
+
+
+def mark_session_cookie_deleted(cookie_name: str) -> None:
+    """「この Cookie は消す」と記録する。
+
+    消す処理を描画するのは画面が落ち着いた場所（ログイン画面）にする。同じ key で
+    毎回描くことで、描き直しがあっても iframe が消えず、確実に実行される。
+    """
+    st.session_state[DELETE_KEY] = str(cookie_name or "")
+
+
+def render_pending_deletes(manager_prefix: str = "un_cookie_clear") -> bool:
+    """消す予約があれば、Cookie を期限切れにする要素を描く（同じ key で毎回）。"""
+    cookie_name = str(st.session_state.get(DELETE_KEY) or "")
+    if not cookie_name:
+        return False
+    clear_session_cookie(cookie_name, manager_prefix=manager_prefix, stable=True)
+    return True
+
+
+def forget_pending_deletes() -> None:
+    """ログインし直したら「消す予約」は不要になる。"""
+    st.session_state.pop(DELETE_KEY, None)
+
+
+def refresh_from_cookie(cookie_name: str, refresh) -> tuple[str, dict]:
+    """Cookie の refresh token でログインを復元する。
+
+    refresh(refresh_token) は Supabase の token?grant_type=refresh_token を叩く
+    呼び出し側の関数（成功で dict、失敗で例外）。
+
+    戻り値: (状態, セッション情報)
+      "none"    … Cookie が無い（初めての人・ログアウト済み）
+      "ok"      … 復元できた（session には email / access_token / refresh_token）
+      "expired" … Cookie はあるがもう使えない（消してログイン画面へ）
+      "error"   … 通信など一時的な失敗（Cookie は残す／ログイン画面も出す）
+    """
+    saved = read_session_cookie(cookie_name)
+    if not saved:
+        return "none", {}
+
+    try:
+        res = refresh(saved["refresh_token"]) or {}
+    except Exception as exc:
+        if is_expired_refresh_error(exc):
+            # 消す処理は描画が落ち着いた場所で実行する（ここで描画すると、直後の
+            # 描き直しで iframe が消えて Cookie が残ることがある）。
+            mark_session_cookie_deleted(cookie_name)
+            return "expired", {}
+        return "error", {}
+
+    token = str(res.get("access_token") or "")
+    if not token:
+        mark_session_cookie_deleted(cookie_name)
+        return "expired", {}
+
+    new_refresh = str(res.get("refresh_token") or saved["refresh_token"])
+    session = {
+        "email": saved["email"],
+        "access_token": token,
+        "refresh_token": new_refresh,
+    }
+    # token が回ったときは、次の描画の keep_session_cookie() が新しい値を書く。
+    return "ok", session

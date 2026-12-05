@@ -1,7 +1,14 @@
-streamlit>=1.55
+# Streamlit Community Cloud は requirements.txt の指定で毎回インストールする。
+# バージョンは「動作を確認したもの」に固定する（未固定だと、ある日 Streamlit が
+# 非推奨 API を削除した版に上がって、アプリが起動しなくなることがある）。
+# 上げるときは python -m unittest discover -s tests と実画面の確認をしてから。
+streamlit==1.68.0
 pandas
 pillow
 pillow-heif
 openpyxl
 google-genai
 stripe
+# ログイン状態をブラウザの Cookie に覚えるため（再読み込みでログアウトしない）。
+# Streamlit のコンポーネントとして動く。純 Python パッケージなので Cloud でも入る。
+extra-streamlit-components==0.1.81
