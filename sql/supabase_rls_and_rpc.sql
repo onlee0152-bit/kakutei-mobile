@@ -234,3 +234,46 @@ notify pgrst, 'reload schema';
 --  * un_award を作る前でも、アプリは従来方式（ログ挿入＋自 row 更新）に
 --    自動フォールバックするので、デプロイ順はどちらでもよい。
 -- ============================================================
+
+-- ------------------------------------------------------------
+-- 9) 無料お試しのメール登録（un_leads）
+--    Pro の無料利用でもメールアドレスを残す。詳細は sql/un_leads.sql。
+-- ------------------------------------------------------------
+create table if not exists public.un_leads (
+  email         text primary key,
+  source        text not null default 'pro_free',
+  first_seen_at timestamptz not null default now(),
+  last_seen_at  timestamptz not null default now(),
+  open_count    integer not null default 1
+);
+alter table public.un_leads enable row level security;
+revoke all on public.un_leads from anon, authenticated;
+
+create or replace function public.un_register_lead(p_email text, p_source text default 'pro_free')
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  em text := lower(btrim(coalesce(p_email, '')));
+  src text := coalesce(nullif(btrim(p_source), ''), 'pro_free');
+begin
+  if em = '' or length(em) > 254
+     or em !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' then
+    raise exception 'invalid email';
+  end if;
+  if length(src) > 40 then
+    src := left(src, 40);
+  end if;
+  insert into public.un_leads (email, source)
+  values (em, src)
+  on conflict (email) do update
+     set last_seen_at = now(),
+         open_count = public.un_leads.open_count + 1,
+         source = excluded.source;
+end $$;
+
+revoke all on function public.un_register_lead(text, text) from public;
+grant execute on function public.un_register_lead(text, text) to anon, authenticated;
+notify pgrst, 'reload schema';

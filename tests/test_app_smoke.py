@@ -133,6 +133,14 @@ class _FakeSupabaseHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self._read_body()
+        if "rpc/un_register_lead" in self.path:
+            try:
+                payload = json.loads(body or b"{}")
+            except ValueError:
+                payload = {}
+            _STATE.setdefault("leads", []).append(payload)
+            self._send_json({})
+            return
         if "/auth/v1/" in self.path:
             try:
                 payload = json.loads(body or b"{}")
@@ -177,6 +185,10 @@ class _FakeSupabaseHandler(BaseHTTPRequestHandler):
                 return
 
             if "signup" in self.path:
+                # 登録済みのメール（メンバー登録でよくあるケース）
+                if str(payload.get("email") or "") == MEMBER_EMAIL:
+                    self._send_json({"msg": "User already registered"}, status=422)
+                    return
                 # メール確認が必要な状態（access_token なし）を返す
                 self._send_json({"id": "user-1", "email": payload.get("email", "")})
                 return
@@ -230,6 +242,7 @@ class _AppSmokeBase(unittest.TestCase):
         # 各アプリ実行のたびに DB のユーザー行を初期値に戻す（テスト間の独立性）
         _STATE["user_row"] = copy.deepcopy(user_row or USER_ROW)
         _STATE["writes"] = []
+        _STATE["leads"] = []
         at = AppTest.from_file(str(REPO / filename), default_timeout=90)
         for key, value in session_state.items():
             at.session_state[key] = value
@@ -464,12 +477,15 @@ class KakuteiProSmokeTest(_AppSmokeBase):
             "摘要・品目": "",
             "画像ファイル名": "",
         }
-        at = self.run_app("kakutei_pro.py", {"records": [record]})
+        at = self.run_app(
+            "kakutei_pro.py", {"records": [record], "pro_free_email": FREE_EMAIL}
+        )
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
 
-        # ヒーローのステータスは「無料お試し（10件まで・ログイン不要）」
-        self.assertIn("無料お試し（10件まで・ログイン不要）", text)
+        # メール登録ずみの無料ユーザーのステータス（残り件数）
+        self.assertIn("無料お試し 残り 9/10 件", text)
+        self.assertIn("メール登録済み", text)
         self.assertIn("撮るだけ確定申告 Pro", text)
         # 画面下のスポットライトとログイン導線
         self.assertIn("「金持ちのキャッシュフロー（UN）」を使うと、撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わり", text)
@@ -765,7 +781,9 @@ class KakuteiProLoginTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し（10件まで・ログイン不要）", text)
+        # 最初の画面は「メールで登録して無料10件」の入口
+        self.assertIn("無料お試し ・ 10件まで", text)
+        self.assertIn("無料ではじめる", [b.label for b in at.button])
         # 接続診断（Supabase プロジェクトID・テーブル名）は画面に出さない
         self.assertNotIn("接続診断（アカウント・接続先の確認）", [e.label for e in at.expander])
         self.assertNotIn("接続診断", text)
@@ -774,14 +792,121 @@ class KakuteiProLoginTest(_AppSmokeBase):
 
     def test_login_failure_is_explained_in_japanese(self):
         at = self.run_app("kakutei_pro.py", {})
-        next(t for t in at.text_input if t.label == "メールアドレス").set_value("member@example.com")
-        next(t for t in at.text_input if t.label == "パスワード").set_value("wrong-password")
+        at.text_input(key="pro_gate_login_form_mail").set_value("member@example.com")
+        at.text_input(key="pro_gate_login_form_pw").set_value("wrong-password")
         next(b for b in at.button if b.label == "メンバーログイン").click().run()
 
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("ログインできませんでした：メールアドレスかパスワードが違います", text)
         self.assertIn("サーバーの応答: Invalid login credentials", text)
+
+
+class ProFreeEmailEntryTest(_AppSmokeBase):
+    """無料でもメール登録をしてから 10 件を使う入口。
+
+    - 初めての人は、いきなり撮影画面ではなくメール登録の画面から始まる
+    - 登録したメールは un_leads（RPC）と Cookie に残る
+    - メール確認が必須のプロジェクトでも、確認待ちで締め出されない
+    - 有料メンバー・ログイン済みの人は、今まで通りそのまま進む
+    """
+
+    def test_first_visit_is_the_free_entry(self):
+        at = self.run_app("kakutei_pro.py", {})
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("無料お試し ・ 10件まで", text)
+        self.assertIn("メールで登録すると、次回からも続けられます", text)
+        self.assertIn("ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります", text)
+        self.assertEqual(["無料ではじめる", "メンバーログイン"], [b.label for b in at.button])
+        # まだ撮影画面（タブ）は出さない
+        self.assertEqual([], [t.label for t in at.tabs if t.label in ("登録", "出力")])
+        self.assertNotIn("un_transactions", text)
+        self.assertNotIn("Supabase", text)
+
+    def test_signup_stores_email_and_opens_ten_item_trial(self):
+        at = self.run_app("kakutei_pro.py", {"_un_test_cookies": {}})
+        at.text_input(key="pro_free_mail").set_value("NewFree@Example.com")
+        at.text_input(key="pro_free_pw").set_value("secret123")
+        next(b for b in at.button if b.label == "無料ではじめる").click().run()
+
+        self.assertEqual([], list(at.exception))
+        # メールは DB（un_leads）に残る
+        self.assertEqual(
+            [{"p_email": "newfree@example.com", "p_source": "pro_free"}],
+            _STATE["leads"],
+        )
+        # 画面と Cookie が覚えている（次に開いても登録を繰り返さない）
+        self.assertEqual("newfree@example.com", at.session_state["pro_free_email"])
+        from un_session import read_text_cookie
+
+        self.assertEqual(
+            "newfree@example.com", read_text_cookie(at.session_state["_un_test_cookies"], "pro_free")
+        )
+        text = _ui_text(at)
+        # メール確認待ちでも、今すぐ 10 件の無料枠で始められる
+        self.assertIn("今すぐ10件まで無料でお使いいただけます", text)
+        self.assertIn("無料お試し 残り 10/10 件 ・ メール登録済み", text)
+        self.assertIn("登録", [t.label for t in at.tabs])
+        self.assertIn("ブラウザを更新・終了すると消えます", text)
+
+    def test_registered_email_still_gets_the_free_trial(self):
+        at = self.run_app("kakutei_pro.py", {})
+        at.text_input(key="pro_free_mail").set_value(MEMBER_EMAIL)
+        at.text_input(key="pro_free_pw").set_value("secret123")
+        next(b for b in at.button if b.label == "無料ではじめる").click().run()
+
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("は登録済みでした。無料お試しをそのまま使えます", text)
+        self.assertIn("無料お試し 残り 10/10 件", text)
+
+    def test_short_password_is_rejected_and_nothing_is_stored(self):
+        at = self.run_app("kakutei_pro.py", {})
+        at.text_input(key="pro_free_mail").set_value("someone@example.com")
+        at.text_input(key="pro_free_pw").set_value("123")
+        next(b for b in at.button if b.label == "無料ではじめる").click().run()
+
+        self.assertEqual([], list(at.exception))
+        self.assertIn("パスワードは6文字以上で設定してください。", _ui_text(at))
+        self.assertEqual([], _STATE["leads"])
+        self.assertFalse(at.session_state["pro_free_email"])
+
+    def test_free_cookie_brings_you_back_without_asking_again(self):
+        from un_session import encode_text
+
+        at = self.run_app(
+            "kakutei_pro.py",
+            {"_un_test_cookies": {"pro_free": encode_text(FREE_EMAIL)}},
+        )
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("無料お試し 残り 10/10 件", text)
+        self.assertNotIn("無料ではじめる", [b.label for b in at.button])
+
+    def test_member_and_logged_in_users_skip_the_entry(self):
+        member = self.run_app(
+            "kakutei_pro.py",
+            {
+                "un_sync_email": MEMBER_EMAIL,
+                "un_access_token": "test-access-token",
+                "is_pro": True,
+                "pro_membership_kind": "stripe",
+                "pro_plan_label": "UN メンバーシップ有効中（月額プラン）",
+            },
+        )
+        self.assertEqual([], list(member.exception))
+        self.assertNotIn("無料ではじめる", [b.label for b in member.button])
+        self.assertIn("UN Member", _ui_text(member))
+
+        # 無料アカウントでログイン済みの人も、そのまま撮影できる
+        logged_in_free = self.run_app(
+            "kakutei_pro.py",
+            {"un_sync_email": FREE_EMAIL, "un_access_token": "test-access-token"},
+        )
+        self.assertEqual([], list(logged_in_free.exception))
+        self.assertNotIn("無料ではじめる", [b.label for b in logged_in_free.button])
+        self.assertIn("UN自動同期中", _ui_text(logged_in_free))
 
 
 class UploaderLabelCleanupTest(unittest.TestCase):
@@ -905,7 +1030,7 @@ class LoginPersistenceTest(_AppSmokeBase):
         self.assertIn("UN メンバーシップ有効中", text)
 
     def test_pro_free_trial_says_reload_clears_it(self):
-        at = self.run_app("kakutei_pro.py", {})
+        at = self.run_app("kakutei_pro.py", {"pro_free_email": FREE_EMAIL})
         self.assertEqual([], list(at.exception))
         self.assertIn("ブラウザを更新・終了すると消えます", _ui_text(at))
 

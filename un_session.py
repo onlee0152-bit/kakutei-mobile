@@ -148,19 +148,13 @@ def read_session_cookie(cookie_name: str, manager_key: str = "un_cookie_read") -
     return decode_session(cookies.get(cookie_name))
 
 
-def write_session_cookie(
+def _write_cookie_value(
     cookie_name: str,
-    email: str,
-    refresh_token: str,
-    manager_prefix: str = "un_cookie_set",
-    stable: bool = False,
+    value: str,
+    manager_prefix: str,
+    stable: bool,
 ) -> bool:
-    """ログイン状態を Cookie に保存する（30日）。成功したら True。
-
-    stable=True のときは毎回同じ key で描く（描き直しで iframe が消えない）。
-    ログイン中の「Cookie を保つ」用途で使う。
-    """
-    value = encode_session(email, refresh_token)
+    """決められた文字列を Cookie に保存する（30日）。成功したら True。"""
     if not value:
         return False
 
@@ -187,6 +181,69 @@ def write_session_cookie(
         return True
     except Exception:
         return False
+
+
+def write_session_cookie(
+    cookie_name: str,
+    email: str,
+    refresh_token: str,
+    manager_prefix: str = "un_cookie_set",
+    stable: bool = False,
+) -> bool:
+    """ログイン状態を Cookie に保存する（30日）。成功したら True。
+
+    stable=True のときは毎回同じ key で描く（描き直しで iframe が消えない）。
+    ログイン中の「Cookie を保つ」用途で使う。
+    """
+    value = encode_session(email, refresh_token)
+    if not value:
+        return False
+    return _write_cookie_value(cookie_name, value, manager_prefix, stable)
+
+
+# --- ログインとは別に「この端末が覚えている文字列」を置く Cookie -----------------
+# 無料お試しのメール登録など、トークンを持たない小さな記憶に使う。
+# 値は「t:」＋base64 で入れる（ログイン Cookie と取り違えないため）。
+TEXT_PREFIX = "t:"
+
+
+def encode_text(value: str) -> str:
+    raw = str(value or "").strip().encode("utf-8")
+    if not raw:
+        return ""
+    return TEXT_PREFIX + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def decode_text(value) -> str:
+    text = str(value or "").strip()
+    if not text.startswith(TEXT_PREFIX):
+        return ""
+    body = text[len(TEXT_PREFIX):]
+    if not body:
+        return ""
+    try:
+        raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+        return raw.decode("utf-8").strip()
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        return ""
+
+
+def write_text_cookie(
+    cookie_name: str,
+    value: str,
+    manager_prefix: str = "un_cookie_text",
+    stable: bool = True,
+) -> bool:
+    """短い文字列（メールアドレスなど）を Cookie に保存する（30日）。"""
+    encoded = encode_text(value)
+    if not encoded:
+        return False
+    return _write_cookie_value(cookie_name, encoded, manager_prefix, stable)
+
+
+def read_text_cookie(cookies: dict, cookie_name: str) -> str:
+    """read_cookies() で読んだ一覧から、保存した文字列を取り出す。"""
+    return decode_text((cookies or {}).get(cookie_name))
 
 
 def keep_session_cookie(cookie_name: str, email: str, refresh_token: str) -> bool:
@@ -260,7 +317,15 @@ def forget_pending_deletes() -> None:
     st.session_state.pop(DELETE_KEY, None)
 
 
-def refresh_from_cookie(cookie_name: str, refresh) -> tuple[str, dict]:
+def read_cookies(manager_key: str = "un_cookie_read") -> dict:
+    """ブラウザの Cookie 一覧を読む（コンポーネントの応答を待つ）。
+
+    ログイン復元と無料お試しの記憶を 1 回の読み取りで済ませるために使う。
+    """
+    return wait_for_session_cookies(manager_key)
+
+
+def refresh_from_cookie(cookie_name: str, refresh, cookies: dict | None = None) -> tuple[str, dict]:
     """Cookie の refresh token でログインを復元する。
 
     refresh(refresh_token) は Supabase の token?grant_type=refresh_token を叩く
@@ -272,7 +337,10 @@ def refresh_from_cookie(cookie_name: str, refresh) -> tuple[str, dict]:
       "expired" … Cookie はあるがもう使えない（消してログイン画面へ）
       "error"   … 通信など一時的な失敗（Cookie は残す／ログイン画面も出す）
     """
-    saved = read_session_cookie(cookie_name)
+    if cookies is None:
+        saved = read_session_cookie(cookie_name)
+    else:
+        saved = decode_session((cookies or {}).get(cookie_name))
     if not saved:
         return "none", {}
 
