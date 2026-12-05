@@ -64,6 +64,13 @@ from un_receipt import (
     receipt_to_transaction,
     summarize_records,
 )
+from un_session import (
+    forget_pending_deletes,
+    keep_session_cookie,
+    mark_session_cookie_deleted,
+    refresh_from_cookie,
+    render_pending_deletes,
+)
 
 try:
     import stripe
@@ -795,15 +802,15 @@ def render_upgrade_gate(email: str, feature_name: str):
 
     c1, c2 = st.columns(2)
     if yearly_url:
-        c1.link_button("年額 8,800円（税込・2ヶ月分お得）", yearly_url, use_container_width=True)
+        c1.link_button("年額 8,800円（税込・2ヶ月分お得）", yearly_url, width="stretch")
     if monthly_url:
-        c2.link_button("月額 880円（税込）", monthly_url, use_container_width=True)
+        c2.link_button("月額 880円（税込）", monthly_url, width="stretch")
 
     st.markdown(
         f'<div class="account-line">※ 決済画面ではログイン中の「<span class="un-email">{safe_email_html(email)}</span>」が自動入力されます。</div>',
         unsafe_allow_html=True,
     )
-    if st.button("決済完了後にステータスを更新する", key=f"recheck_{feature_name}", use_container_width=True):
+    if st.button("決済完了後にステータスを更新する", key=f"recheck_{feature_name}", width="stretch"):
         # 2分キャッシュを捨ててその場で再判定し、結果を次の描画で知らせる
         check_un_membership.clear()
         ok, label, _kind = check_un_membership(email)
@@ -821,6 +828,11 @@ def render_upgrade_gate(email: str, feature_name: str):
 # ==========================================
 # Supabase Auth（メール＋パスワード正規認証）
 # ==========================================
+# 再読み込み（更新）でもログインが続くように、refresh token をブラウザの Cookie に
+# 預ける（un_session）。Cookie が使えない環境でも、その画面の中では従来どおり動く。
+SESSION_COOKIE = "un_login"
+
+
 def sb_auth_request(endpoint: str, payload: dict) -> dict:
     base_url = get_secret("SUPABASE_URL").rstrip("/")
     api_key = get_secret("SUPABASE_KEY")
@@ -859,14 +871,29 @@ def sb_signin(email: str, password: str) -> dict:
 # ==========================================
 # Supabase REST API ヘルパー
 # ==========================================
-def clear_login_state():
+def start_login_session(email: str, token: str, refresh_token: str) -> None:
+    """ログイン成功時に、画面の状態へ保存する（Cookie は次の描画で書き込む）。"""
+    st.session_state["user_email"] = email.strip().lower()
+    st.session_state["access_token"] = token
+    st.session_state["refresh_token"] = refresh_token
+    st.session_state.pop("_un_login_note", None)
+    forget_pending_deletes()
+
+
+def clear_login_state(clear_cookie: bool = True):
     st.session_state["user_email"] = ""
     st.session_state["access_token"] = ""
     st.session_state["refresh_token"] = ""
+    if clear_cookie:
+        mark_session_cookie_deleted(SESSION_COOKIE)
 
 
 def sb_refresh_session() -> bool:
-    """refresh_token で access_token を更新する。成功したら True。"""
+    """refresh_token で access_token を更新する。成功したら True。
+
+    Supabase は更新のたびに refresh token を回すので、Cookie も最新にそろえる
+    （古いままだと、次に再読み込みしたときにログインを戻せなくなる）。
+    """
     refresh_token = st.session_state.get("refresh_token", "")
     if not refresh_token:
         return False
@@ -1548,6 +1575,14 @@ def analyze_and_store_receipt(
                     "画像ファイル名": image_name,
                 }
             )
+    else:
+        # 同じ日付・店・金額の明細がすでにある（二重登録はしない）。
+        # 何も出さずに終わると「押しても何も起きない」に見えるので、理由を返す。
+        return (
+            record,
+            0,
+            "同じ日付・取引先・金額の経費がすでに登録されています（重複は自動でスキップしました）。",
+        )
     return record, added, ""
 
 
@@ -1623,27 +1658,64 @@ if "un_saved_images" not in st.session_state:
 if "un_image_index" not in st.session_state:
     st.session_state["un_image_index"] = []
 
+# --- 再読み込み（ブラウザの更新）でもログインを続ける -------------------------
+# Streamlit は更新で session_state を失う。Cookie に預けた refresh token から
+# ログインを戻す（Cookie が無い・使えない環境では、何もせずログイン画面へ）。
+if (
+    not st.session_state["user_email"] or not st.session_state["access_token"]
+) and not st.session_state.get("_un_restore_done"):
+    with st.spinner("ログイン状態を確認しています…"):
+        _restore_status, _restored = refresh_from_cookie(
+            SESSION_COOKIE,
+            lambda rt: sb_auth_request("token?grant_type=refresh_token", {"refresh_token": rt}),
+        )
+    # ここまで来たら判定は確定（Cookie 待ちで st.rerun() になった場合は未確定のまま再試行）
+    st.session_state["_un_restore_done"] = True
+    if _restore_status == "ok":
+        st.session_state["user_email"] = _restored["email"]
+        st.session_state["access_token"] = _restored["access_token"]
+        st.session_state["refresh_token"] = _restored["refresh_token"]
+        st.session_state["_un_booting"] = True
+        st.session_state.pop("_un_login_note", None)
+        forget_pending_deletes()
+    elif _restore_status == "expired":
+        # 描画がやり直されても消えないよう、案内は session_state に残す
+        st.session_state["_un_login_note"] = (
+            "前回のログインの有効期限が切れました。お手数ですが、もう一度ログインしてください。"
+        )
+    elif _restore_status == "error":
+        st.session_state["_un_login_note"] = (
+            "ログイン状態を確認できませんでした（通信エラー）。下のフォームからログインしてください。"
+        )
+
 if not st.session_state["user_email"] or not st.session_state["access_token"]:
     st.markdown(hero_html(), unsafe_allow_html=True)
     if st.query_params.get("verified") == "1":
         st.success("メールアドレスの確認が完了しました。下のフォームからログインしてください。")
+    _login_note = st.session_state.get("_un_login_note", "")
+    if _login_note:
+        st.info(_login_note)
     tab_login, tab_signup = st.tabs(["ログイン", "はじめての方（新規登録）"])
 
     with tab_login:
         with st.form("login_form"):
             email_in = st.text_input("メールアドレス", placeholder="example@gmail.com")
             pw_in = st.text_input("パスワード", type="password", placeholder="6文字以上")
-            if st.form_submit_button("ラウンジへ入る", use_container_width=True):
-                if not email_in or not pw_in:
-                    st.warning("メールアドレスとパスワードを入力してください。")
-                else:
+            login_submitted = st.form_submit_button("ラウンジへ入る", width="stretch")
+        # 通信中は何も出ずに固まったように見えるため、押した直後から応答を返す
+        if login_submitted:
+            if not email_in or not pw_in:
+                st.warning("メールアドレスとパスワードを入力してください。")
+            else:
+                with st.spinner("ログインしています…"):
                     try:
                         res = sb_signin(email_in, pw_in)
                         token = res.get("access_token", "")
                         if token:
-                            st.session_state["user_email"] = email_in.strip().lower()
-                            st.session_state["access_token"] = token
-                            st.session_state["refresh_token"] = res.get("refresh_token", "")
+                            start_login_session(
+                                email_in, token, res.get("refresh_token", "")
+                            )
+                            st.session_state["_un_booting"] = True
                             st.rerun()
                         else:
                             st.error("ログインに失敗しました。入力内容をご確認ください。")
@@ -1657,36 +1729,76 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
             new_email = st.text_input("メールアドレス", placeholder="example@gmail.com", key="su_email")
             new_pw = st.text_input("パスワード（6文字以上）", type="password", key="su_pw")
             new_pw2 = st.text_input("パスワード（確認用）", type="password", key="su_pw2")
-            if st.form_submit_button("アカウントを作成する", use_container_width=True):
-                if "@" not in new_email or "." not in new_email:
-                    st.warning("正しいメールアドレスを入力してください。")
-                elif len(new_pw) < 6:
-                    st.warning("パスワードは6文字以上で設定してください。")
-                elif new_pw != new_pw2:
-                    st.warning("確認用パスワードが一致していません。")
-                else:
+            signup_submitted = st.form_submit_button("アカウントを作成する", width="stretch")
+        if signup_submitted:
+            if "@" not in new_email or "." not in new_email:
+                st.warning("正しいメールアドレスを入力してください。")
+            elif len(new_pw) < 6:
+                st.warning("パスワードは6文字以上で設定してください。")
+            elif new_pw != new_pw2:
+                st.warning("確認用パスワードが一致していません。")
+            else:
+                with st.spinner("アカウントを作成しています…"):
                     try:
                         res = sb_signup(new_email, new_pw)
                         token = res.get("access_token", "")
                         if token:
-                            st.session_state["user_email"] = new_email.strip().lower()
-                            st.session_state["access_token"] = token
-                            st.session_state["refresh_token"] = res.get("refresh_token", "")
+                            start_login_session(
+                                new_email, token, res.get("refresh_token", "")
+                            )
+                            st.session_state["_un_booting"] = True
                             st.rerun()
                         else:
-                            st.success("仮登録が完了しました。確認メールのリンクを開いたあと、ログインしてください。")
+                            st.success(
+                                "仮登録が完了しました。確認メールのリンクを開いたあと、ログインしてください。"
+                            )
                     except Exception as exc:
                         st.error(f"登録できませんでした：{auth_error_hint(exc)}")
+    st.caption(
+        "このブラウザは30日間ログインしたまま開けます（別の端末では再ログインが必要です）。"
+        "共用の端末では、使い終わりに「ログアウト」を押してください。"
+    )
+    render_pending_deletes()  # 「ログアウトした」等で消す予約があれば、ここで実行する
     st.stop()
 
 current_email = st.session_state["user_email"]
 is_admin = current_email in get_admin_emails()
+# 「消す」予約があればここで実行し、ログイン中は Cookie を最新に保つ
+render_pending_deletes()
+# ログイン中は Cookie を最新の状態に保つ（再読み込みでログアウトしないため）
+keep_session_cookie(
+    SESSION_COOKIE, current_email, st.session_state.get("refresh_token", "")
+)
 
 # Stripe 決済から戻ってきたら 2分キャッシュを捨てて即時に再判定する
 from_checkout = checkout_returned()
 if from_checkout:
     check_un_membership.clear()
-is_member, member_label, membership_kind = check_un_membership(current_email)
+def _boot_membership_and_data(email: str):
+    """会員判定と初期データ読込（ログイン直後・復元直後はスピナーで包む）。"""
+    return check_un_membership(email), load_user_data(email)
+
+
+booting = bool(st.session_state.pop("_un_booting", False))
+try:
+    if booting:
+        with st.spinner("ラウンジを準備しています…"):
+            (
+                (is_member, member_label, membership_kind),
+                (user_row, tx_rows, wallet_logs),
+            ) = _boot_membership_and_data(current_email)
+    else:
+        (
+            (is_member, member_label, membership_kind),
+            (user_row, tx_rows, wallet_logs),
+        ) = _boot_membership_and_data(current_email)
+except Exception as exc:
+    st.error(f"データベース接続エラー: {exc}")
+    if st.button("ログアウトしてやり直す"):
+        clear_login_state()
+        st.rerun()
+    st.stop()
+
 if from_checkout:
     if is_member:
         set_flash("success", "メンバーシップを確認しました。すべての機能が解放されています。")
@@ -1706,15 +1818,6 @@ if is_member:
 else:
     st.markdown(hero_html('<div class="preview-chip">無料プレビュー</div>'), unsafe_allow_html=True)
 show_flash_messages()
-
-try:
-    user_row, tx_rows, wallet_logs = load_user_data(current_email)
-except Exception as exc:
-    st.error(f"データベース接続エラー: {exc}")
-    if st.button("ログアウトしてやり直す"):
-        clear_login_state()
-        st.rerun()
-    st.stop()
 
 st.session_state["opening_balance"] = int(user_row.get("opening_balance", 500000))
 st.session_state["tax_reserve_rate"] = int(user_row.get("tax_reserve_rate", 20))
@@ -1829,7 +1932,7 @@ col_u1.markdown(
     f'<div class="account-line"><span class="un-email">{safe_email_html(current_email)}</span> ・ {html.escape(member_label)}</div>',
     unsafe_allow_html=True,
 )
-if col_u2.button("ログアウト", use_container_width=True):
+if col_u2.button("ログアウト", width="stretch"):
     clear_login_state()
     st.rerun()
 
@@ -1981,7 +2084,7 @@ with tab_dash:
             )
         st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#b08d57", "#9c8f84"])
         with st.expander("月別の詳細データを見る"):
-            st.dataframe(monthly_df, use_container_width=True, hide_index=True)
+            st.dataframe(monthly_df, width="stretch", hide_index=True)
 
         st.markdown('<div class="section-title">お金の行き先（支出の質）</div>', unsafe_allow_html=True)
         out_df = df_all[df_all["区分"] == "出金"]
@@ -1989,7 +2092,7 @@ with tab_dash:
             attr_df = out_df.groupby("CF属性", as_index=False)["金額"].sum()
             st.bar_chart(attr_df.set_index("CF属性")["金額"], color="#b08d57")
             with st.expander("支出属性の内訳を見る"):
-                st.dataframe(attr_df, use_container_width=True, hide_index=True)
+                st.dataframe(attr_df, width="stretch", hide_index=True)
 
 # ==========================================
 # タブ2：撮影（撮るだけ確定申告 Pro 一体型）
@@ -2141,7 +2244,7 @@ with tab_capture:
                     expense_partner = st.text_input("取引先・内容", placeholder="例：JR東日本")
                     expense_category = st.selectbox("勘定科目", ACCOUNT_CATEGORIES)
                     expense_memo = st.text_input("メモ（任意）")
-                    if st.form_submit_button("経費を保存する", use_container_width=True):
+                    if st.form_submit_button("経費を保存する", width="stretch"):
                         if int(expense_amount) <= 0:
                             st.warning("金額を 1 円以上で入力してください。")
                         else:
@@ -2205,7 +2308,7 @@ with tab_capture:
                 )
                 st.dataframe(
                     pro_df.drop(columns=["ID", "年月", "CF属性"]),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
 
@@ -2221,7 +2324,7 @@ with tab_capture:
                     data=cached_expense_excel(df_all),
                     file_name=excel_name,
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    use_container_width=True,
+                    width="stretch",
                 )
 
             if st.session_state.get("un_keep_images") and saved_images:
@@ -2239,7 +2342,7 @@ with tab_capture:
                     ),
                     file_name=f"kakutei_set_{datetime.now().strftime('%Y%m%d_%H%M')}.zip",
                     mime="application/zip",
-                    use_container_width=True,
+                    width="stretch",
                 )
 
 # ==========================================
@@ -2261,7 +2364,7 @@ with tab_import:
             key=f"shot_up_{st.session_state['shot_up_key']}",
             label_visibility="collapsed",
         )
-        if shot_file is not None and st.button("スクショから抽出して保存", use_container_width=True):
+        if shot_file is not None and st.button("スクショから抽出して保存", width="stretch"):
             with st.spinner("履歴を読み取っています..."):
                 try:
                     items = parse_smartpay_screenshot(optimize_image(shot_file.getvalue()))
@@ -2308,7 +2411,7 @@ with tab_import:
             in_partner = st.text_input("入金元・案件名", placeholder="例：〇〇株式会社 売上振込")
             in_cat = st.selectbox("区分", ["事業売上", "配当・資産収入", "その他入金"])
             in_memo = st.text_input("メモ（任意）")
-            if st.form_submit_button("入金を保存する", use_container_width=True):
+            if st.form_submit_button("入金を保存する", width="stretch"):
                 if in_amt > 0:
                     d_str = in_date.strftime("%Y-%m-%d")
                     pt = in_partner or in_cat
@@ -2391,7 +2494,7 @@ with tab_import:
             )
             fixed_name = col_name.text_input("項目名", placeholder="例：給与（手取り）、家賃")
             fixed_amount = col_amount.number_input("月額・円", min_value=0, step=10000, value=0)
-            if st.form_submit_button("追加して保存", use_container_width=True):
+            if st.form_submit_button("追加して保存", width="stretch"):
                 item_name = fixed_name.strip()
                 if fixed_amount <= 0:
                     st.warning("月額を 1 円以上で入力してください。")
@@ -2420,7 +2523,7 @@ with tab_import:
         st.caption("「記録を開始した時点」の口座＋現金の合計です。現在の残高ではありません。")
         new_bal = st.number_input("記録開始時点の手元資金（円）", min_value=0, step=50000, value=st.session_state["opening_balance"])
         st.caption("※ ここを変えると、その後に登録済みの取引が改めて加算されます。")
-        if st.button("手元資金を保存", use_container_width=True):
+        if st.button("手元資金を保存", width="stretch"):
             update_user_profile(
                 current_email,
                 int(new_bal),
@@ -2440,7 +2543,7 @@ with tab_import:
                 accept_multiple_files=True,
                 label_visibility="collapsed",
             )
-            if excel_files and st.button("クラウドへ一括保存する", use_container_width=True):
+            if excel_files and st.button("クラウドへ一括保存する", width="stretch"):
                 rows_to_save = []
                 file_errors = []
                 for f in excel_files:
@@ -2612,7 +2715,7 @@ with tab_data:
         edited_df = st.data_editor(
             edit_source,
             num_rows="dynamic",
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             key=editor_key,
             disabled=["ID", "出所"],
@@ -2648,7 +2751,7 @@ with tab_data:
                     "残しておきたい行は、保存する前に表へ戻してください。"
                 )
 
-            if st.button("変更を保存（クラウドへ反映）", type="primary", use_container_width=True):
+            if st.button("変更を保存（クラウドへ反映）", type="primary", width="stretch"):
                 edit_plan["insert_rows"] = build_insert_rows(edit_plan, current_email)
 
                 def _patch_tx(row_id, payload):
@@ -2720,7 +2823,7 @@ with tab_data:
                 data=excel_bytes,
                 file_name=f"un_cashflow_{datetime.now().strftime('%Y%m%d')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
+                width="stretch",
             )
         else:
             render_upgrade_gate(current_email, "統合キャッシュフロー Excel 出力")
@@ -2730,7 +2833,7 @@ with tab_data:
         log_df = pd.DataFrame(
             [{"日時": str(r["created_at"])[:16].replace("T", " "), "内容": r["reason"], "獲得UN": f"+{int(r['delta_un']):,} UN"} for r in wallet_logs]
         )
-        st.dataframe(log_df, use_container_width=True, hide_index=True)
+        st.dataframe(log_df, width="stretch", hide_index=True)
     else:
         st.caption("データを取り込むとUN紙幣が貯まります。")
 
@@ -2801,7 +2904,7 @@ if is_admin:
                     if "amount" in cat_sum.columns:
                         cat_sum["amount"] = pd.to_numeric(cat_sum["amount"], errors="coerce").fillna(0).astype(int)
                     st.bar_chart(cat_sum.set_index("category")["amount"], color="#b08d57")
-                    st.dataframe(cat_sum, use_container_width=True, hide_index=True)
+                    st.dataframe(cat_sum, width="stretch", hide_index=True)
 
 
 # ==========================================

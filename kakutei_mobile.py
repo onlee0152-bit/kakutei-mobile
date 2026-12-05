@@ -129,7 +129,7 @@ with tab2:
         edited_df = st.data_editor(
             df,
             num_rows="dynamic",
-            use_container_width=True,
+            width="stretch",
             column_config={
                 "金額": st.column_config.NumberColumn("金額（円）", format="%d"),
                 "勘定科目": st.column_config.SelectboxColumn("勘定科目", options=ACCOUNTS),
@@ -145,7 +145,7 @@ with tab2:
         summary_df = pd.concat([summary_df, total_row], ignore_index=True)
 
         st.subheader("📊 勘定科目別 集計")
-        st.dataframe(summary_df, use_container_width=True, hide_index=True)
+        st.dataframe(summary_df, width="stretch", hide_index=True)
 
         output = io.BytesIO()
         with pd.ExcelWriter(output, engine="openpyxl") as writer:

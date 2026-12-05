@@ -32,6 +32,9 @@ except Exception:  # streamlit 未導入の環境では skip
 MEMBER_EMAIL = "member@example.com"
 MONITOR_EMAIL = "monitor@example.com"
 FREE_EMAIL = "free@example.com"
+# ログイン記憶（Cookie）テスト用: 偽 Supabase が受け付ける値
+GOOD_PASSWORD = "correct-password"
+VALID_REFRESH_TOKEN = "valid-refresh-token"
 
 FIXED_ITEMS = [
     {"id": "fx_salary", "flow_type": "入金", "name": "給与（手取り）", "amount": 250000},
@@ -129,9 +132,56 @@ class _FakeSupabaseHandler(BaseHTTPRequestHandler):
         _STATE.setdefault("writes", []).append(method + " " + self.path)
 
     def do_POST(self):
-        self._read_body()
+        body = self._read_body()
         if "/auth/v1/" in self.path:
-            # Supabase Auth の失敗応答（ログイン失敗の案内を確かめるため）
+            try:
+                payload = json.loads(body or b"{}")
+            except ValueError:
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+
+            if "grant_type=refresh_token" in self.path:
+                # ログイン記憶（Cookie）の復元を確かめるための応答
+                if str(payload.get("refresh_token") or "") == VALID_REFRESH_TOKEN:
+                    self._send_json(
+                        {
+                            "access_token": "access-restored",
+                            "refresh_token": VALID_REFRESH_TOKEN,
+                            "token_type": "bearer",
+                            "expires_in": 3600,
+                        }
+                    )
+                else:
+                    self._send_json(
+                        {
+                            "error": "invalid_grant",
+                            "error_description": "Invalid Refresh Token: Refresh Token Not Found",
+                        },
+                        status=400,
+                    )
+                return
+
+            if "grant_type=password" in self.path:
+                if str(payload.get("password") or "") == GOOD_PASSWORD:
+                    self._send_json(
+                        {
+                            "access_token": "access-from-password",
+                            "refresh_token": VALID_REFRESH_TOKEN,
+                            "token_type": "bearer",
+                            "expires_in": 3600,
+                        }
+                    )
+                else:
+                    self._send_json({"msg": "Invalid login credentials"}, status=400)
+                return
+
+            if "signup" in self.path:
+                # メール確認が必要な状態（access_token なし）を返す
+                self._send_json({"id": "user-1", "email": payload.get("email", "")})
+                return
+
+            # その他の Auth は失敗応答（ログイン失敗の案内を確かめるため）
             self._send_json({"msg": "Invalid login credentials"}, status=400)
             return
         self._send_json([])
@@ -775,6 +825,89 @@ class UploaderLabelCleanupTest(unittest.TestCase):
             self.assertIn('key.indexOf("cam_up_")', src, name)
             self.assertIn('getAttribute("aria-label")', src, name)
             self.assertNotIn('txt.includes("撮影")', src, name)
+
+
+@unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
+class LoginPersistenceTest(_AppSmokeBase):
+    """ブラウザの再読み込み（更新）でもログインが続くこと。
+
+    ブラウザの JS（Cookie コンポーネント）は AppTest では動かないため、
+    session_state の `_un_test_cookies` を Cookie の代わりに使う。
+    実際のブラウザでは un_session が同じ内容を Cookie に読み書きする。
+    """
+
+    @staticmethod
+    def _cookie(name: str, email: str, refresh_token: str) -> dict:
+        from un_session import encode_session
+
+        return {name: encode_session(email, refresh_token)}
+
+    def test_un_reload_restores_login_without_showing_form(self):
+        at = self.run_app(
+            "un_cashflow.py",
+            {"_un_test_cookies": self._cookie("un_login", MEMBER_EMAIL, VALID_REFRESH_TOKEN)},
+        )
+        self.assertEqual([], list(at.exception))
+        self.assertIn("UN Private Member", _ui_text(at))
+        self.assertNotIn("ラウンジへ入る", [b.label for b in at.button])
+
+    def test_un_expired_cookie_falls_back_to_login_with_reason(self):
+        cookies = self._cookie("un_login", MEMBER_EMAIL, "stale-refresh-token")
+        at = self.run_app("un_cashflow.py", {"_un_test_cookies": cookies})
+        self.assertEqual([], list(at.exception))
+        self.assertIn("ラウンジへ入る", [b.label for b in at.button])
+        self.assertIn("前回のログインの有効期限が切れました", _ui_text(at))
+        # 使えない Cookie は消して、次回も無駄な待ちをしない
+        self.assertNotIn("un_login", at.session_state["_un_test_cookies"])
+
+    def test_un_login_is_remembered_for_next_visit(self):
+        from un_session import decode_session
+
+        at = self.run_app("un_cashflow.py", {"_un_test_cookies": {}})
+        next(t for t in at.text_input if t.label == "メールアドレス").set_value(MEMBER_EMAIL)
+        next(t for t in at.text_input if t.label == "パスワード").set_value(GOOD_PASSWORD)
+        next(b for b in at.button if b.label == "ラウンジへ入る").click().run()
+
+        self.assertEqual([], list(at.exception))
+        self.assertIn("UN Private Member", _ui_text(at))
+        saved = decode_session(at.session_state["_un_test_cookies"].get("un_login"))
+        self.assertIsNotNone(saved)
+        self.assertEqual(MEMBER_EMAIL, saved["email"])
+        self.assertEqual(VALID_REFRESH_TOKEN, saved["refresh_token"])
+
+        # その Cookie で「翌日の再読み込み」を再現する（ログイン画面を経ずに入れる）
+        at2 = self.run_app(
+            "un_cashflow.py",
+            {"_un_test_cookies": dict(at.session_state["_un_test_cookies"])},
+        )
+        self.assertEqual([], list(at2.exception))
+        self.assertIn("UN Private Member", _ui_text(at2))
+        self.assertNotIn("ラウンジへ入る", [b.label for b in at2.button])
+
+    def test_un_logout_forgets_the_cookie(self):
+        at = self.run_app(
+            "un_cashflow.py",
+            {"_un_test_cookies": self._cookie("un_login", MEMBER_EMAIL, VALID_REFRESH_TOKEN)},
+        )
+        next(b for b in at.button if b.label == "ログアウト").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertIn("ラウンジへ入る", [b.label for b in at.button])
+        self.assertNotIn("un_login", at.session_state["_un_test_cookies"])
+
+    def test_pro_reload_restores_member_login(self):
+        at = self.run_app(
+            "kakutei_pro.py",
+            {"_un_test_cookies": self._cookie("pro_login", MEMBER_EMAIL, VALID_REFRESH_TOKEN)},
+        )
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("UN Member", text)
+        self.assertIn("UN メンバーシップ有効中", text)
+
+    def test_pro_free_trial_says_reload_clears_it(self):
+        at = self.run_app("kakutei_pro.py", {})
+        self.assertEqual([], list(at.exception))
+        self.assertIn("ブラウザを更新・終了すると消えます", _ui_text(at))
 
 
 if __name__ == "__main__":

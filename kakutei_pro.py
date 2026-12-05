@@ -38,6 +38,13 @@ from un_common import (
     transaction_patch_payload,
 )
 from un_receipt import analyze_receipt_bytes, next_record_hash, normalize_receipt, receipt_to_record
+from un_session import (
+    forget_pending_deletes,
+    keep_session_cookie,
+    mark_session_cookie_deleted,
+    refresh_from_cookie,
+    render_pending_deletes,
+)
 
 try:
     import stripe
@@ -310,6 +317,11 @@ def get_membership_product_ids() -> list[str]:
 # ==========================================
 # UN 認証・クラウド同期・Stripe会員判定（統合）
 # ==========================================
+# 再読み込み（更新）でもメンバーログインが続くように、refresh token を Cookie に預ける
+# （UN と同じ仕組み・同じ Supabase アカウント）。
+SESSION_COOKIE = "pro_login"
+
+
 def un_auth_request(endpoint: str, payload: dict) -> dict:
     base_url = get_secret("SUPABASE_URL").rstrip("/")
     api_key = get_secret("SUPABASE_KEY")
@@ -339,7 +351,10 @@ def un_auth_request(endpoint: str, payload: dict) -> dict:
 
 
 def un_refresh_session() -> bool:
-    """refresh_token で access_token を更新する。成功したら True。"""
+    """refresh_token で access_token を更新する。成功したら True。
+
+    Supabase は更新のたびに refresh token を回すので、Cookie も最新にそろえる。
+    """
     refresh_token = st.session_state.get("un_refresh_token", "")
     if not refresh_token:
         return False
@@ -356,7 +371,16 @@ def un_refresh_session() -> bool:
     return True
 
 
-def clear_un_login_state():
+def start_un_login(email: str, token: str, refresh_token: str) -> None:
+    """ログイン成功時に、画面の状態へ保存する（Cookie は次の描画で書き込む）。"""
+    st.session_state["un_sync_email"] = normalize_email(email)
+    st.session_state["un_access_token"] = token
+    st.session_state["un_refresh_token"] = refresh_token
+    st.session_state.pop("_pro_login_note", None)
+    forget_pending_deletes()
+
+
+def clear_un_login_state(clear_cookie: bool = True):
     st.session_state["un_sync_email"] = ""
     st.session_state["un_access_token"] = ""
     st.session_state["un_refresh_token"] = ""
@@ -364,6 +388,8 @@ def clear_un_login_state():
     st.session_state["pro_email"] = ""
     st.session_state["pro_plan_label"] = ""
     st.session_state["pro_membership_kind"] = ""
+    if clear_cookie:
+        mark_session_cookie_deleted(SESSION_COOKIE)
 
 
 def _un_send(method: str, url: str, headers: dict, data):
@@ -790,7 +816,61 @@ def init_session():
 
 
 init_session()
-ensure_records_loaded()
+
+# --- 再読み込み（ブラウザの更新）でもメンバーログインを続ける ---------------------
+# UN と同じ仕組み: Cookie の refresh token からログインを戻す。
+# Cookie が無い・使えない環境では何もせず、従来どおり画面下のログインから使える。
+_restore_note = ""
+if (
+    not st.session_state.get("un_access_token")
+    and not st.session_state.get("_un_restore_done")
+):
+    with st.spinner("ログイン状態を確認しています…"):
+        _restore_status, _restored = refresh_from_cookie(
+            SESSION_COOKIE,
+            lambda rt: un_auth_request("token?grant_type=refresh_token", {"refresh_token": rt}),
+        )
+        if _restore_status == "ok":
+            st.session_state["un_sync_email"] = _restored["email"]
+            st.session_state["un_access_token"] = _restored["access_token"]
+            st.session_state["un_refresh_token"] = _restored["refresh_token"]
+            _ok, _label, _msg, _kind = verify_email_subscription(_restored["email"])
+            st.session_state["is_pro"] = _ok
+            st.session_state["pro_email"] = _restored["email"] if _ok else ""
+            st.session_state["pro_plan_label"] = _label if _ok else ""
+            st.session_state["pro_membership_kind"] = _kind if _ok else ""
+    # ここまで来たら判定は確定（Cookie 待ちで st.rerun() になった場合は未確定のまま再試行）
+    st.session_state["_un_restore_done"] = True
+    if _restore_status == "ok":
+        st.session_state["_pro_booting"] = True
+        st.session_state.pop("_pro_login_note", None)
+        forget_pending_deletes()
+    elif _restore_status == "expired":
+        # 描画がやり直されても消えないよう、案内は session_state に残す
+        st.session_state["_pro_login_note"] = (
+            "前回のログインの有効期限が切れました。画面下の「メンバーログイン」から、"
+            "もう一度ログインしてください（無料お試しはそのまま使えます）。"
+        )
+    elif _restore_status == "error":
+        st.session_state["_pro_login_note"] = (
+            "ログイン状態を確認できませんでした（通信エラー）。必要なら画面下からログインし直してください。"
+        )
+_restore_note = st.session_state.get("_pro_login_note", "")
+
+# 「消す」予約があればここで実行し、ログイン中は Cookie を最新に保つ
+render_pending_deletes()
+# ログイン中は Cookie を最新の状態に保つ（再読み込みでログインが切れないように）
+keep_session_cookie(
+    SESSION_COOKIE,
+    st.session_state.get("un_sync_email", ""),
+    st.session_state.get("un_refresh_token", ""),
+)
+
+if st.session_state.pop("_pro_booting", False):
+    with st.spinner("前回の明細を読み込んでいます…"):
+        ensure_records_loaded()
+else:
+    ensure_records_loaded()
 
 
 def apply_camera_capture_preference():
@@ -1076,6 +1156,12 @@ with tab_input:
         f"登録済み {total_records} 件"
         + ("（有料プランは枚数無制限）" if st.session_state["is_pro"] else f"（無料は {FREE_TRIAL_LIMIT} 件まで）")
     )
+    if not logged_in:
+        st.caption(
+            "無料お試しの明細は、この画面の中だけに保存されます（ブラウザを更新・終了すると消えます）。"
+            "区切りごとに「出力」タブから Excel か ZIP で保存しておくと安心です。"
+            "メンバーログインすると、明細は UN のクラウドに保存され、更新しても残ります。"
+        )
     warn_threshold = WARN_LIMIT_WITH_IMAGES if st.session_state["keep_images"] else WARN_LIMIT_TEXT_ONLY
     if total_records >= warn_threshold:
         st.warning(f"現在 {total_records} 件登録されています。出力タブから保存してください。")
@@ -1172,7 +1258,7 @@ with tab_export:
         edited = st.data_editor(
             df_view,
             num_rows="dynamic",
-            use_container_width=True,
+            width="stretch",
             key="detail_editor",
         )
         st.caption(
@@ -1254,7 +1340,7 @@ with tab_export:
                 data=st.session_state["zip_bytes"],
                 file_name=st.session_state["zip_name"],
                 mime="application/zip",
-                use_container_width=True,
+                width="stretch",
             )
         elif st.session_state["excel_bytes"]:
             st.download_button(
@@ -1262,10 +1348,10 @@ with tab_export:
                 data=st.session_state["excel_bytes"],
                 file_name=st.session_state["excel_name"],
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
+                width="stretch",
             )
 
-        if st.button("データクリア", use_container_width=True):
+        if st.button("データクリア", width="stretch"):
             st.session_state["records"] = []
             st.session_state["saved_images"] = {}
             st.session_state["processed_hashes"] = set()
@@ -1305,7 +1391,7 @@ if logged_in:
         unsafe_allow_html=True,
     )
 
-st.link_button("金持ちのキャッシュフロー（UN）を開く", un_url, use_container_width=True)
+st.link_button("金持ちのキャッシュフロー（UN）を開く", un_url, width="stretch")
 
 if logged_in:
     with st.expander(
@@ -1323,10 +1409,10 @@ if logged_in:
             monthly_url = build_checkout_url(get_secret("STRIPE_URL_MONTHLY"), logged_email)
             c_y, c_m = st.columns(2)
             if yearly_url:
-                c_y.link_button("年額 8,800円（2ヶ月分お得）", yearly_url, use_container_width=True)
+                c_y.link_button("年額 8,800円（2ヶ月分お得）", yearly_url, width="stretch")
             if monthly_url:
-                c_m.link_button("月額 880円", monthly_url, use_container_width=True)
-            if st.button("決済完了後にステータスを更新する", use_container_width=True):
+                c_m.link_button("月額 880円", monthly_url, width="stretch")
+            if st.button("決済完了後にステータスを更新する", width="stretch"):
                 ok, plan_label, msg, kind = verify_email_subscription(logged_email)
                 if ok:
                     st.session_state["is_pro"] = True
@@ -1348,11 +1434,13 @@ if logged_in:
                     st.caption("お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちら")
                     st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
 
-        if st.button("ログアウトする", use_container_width=True):
+        if st.button("ログアウトする", width="stretch"):
             clear_un_login_state()
             st.session_state["last_status"] = ("warning", "ログアウトしました。")
             st.rerun()
 else:
+    if _restore_note:
+        st.info(_restore_note)
     with st.expander(
         "すでにメンバーの方はこちら（ログインして枚数無制限に）",
         expanded=(total_records >= FREE_TRIAL_LIMIT),
@@ -1366,10 +1454,13 @@ else:
             with st.form("pro_un_login_form"):
                 u_mail = st.text_input("メールアドレス", placeholder="example@gmail.com")
                 u_pw = st.text_input("パスワード", type="password")
-                if st.form_submit_button("メンバーログイン", use_container_width=True):
-                    if not u_mail or not u_pw:
-                        st.warning("メールアドレスとパスワードを入力してください。")
-                    else:
+                pro_login_submitted = st.form_submit_button("メンバーログイン", width="stretch")
+            # 通信中に何も出ずに固まったように見えないよう、押した直後から応答を返す
+            if pro_login_submitted:
+                if not u_mail or not u_pw:
+                    st.warning("メールアドレスとパスワードを入力してください。")
+                else:
+                    with st.spinner("ログインしています…"):
                         try:
                             res = un_auth_request(
                                 "token?grant_type=password",
@@ -1378,9 +1469,7 @@ else:
                             token = res.get("access_token", "")
                             if token:
                                 em = normalize_email(u_mail)
-                                st.session_state["un_sync_email"] = em
-                                st.session_state["un_access_token"] = token
-                                st.session_state["un_refresh_token"] = res.get("refresh_token", "")
+                                start_un_login(em, token, res.get("refresh_token", ""))
                                 ok, plan_label, _, kind = verify_email_subscription(em)
                                 st.session_state["is_pro"] = ok
                                 st.session_state["pro_email"] = em if ok else ""
@@ -1411,7 +1500,7 @@ else:
                 st.error(f"ログインできませんでした：{hint}")
                 st.caption(f"サーバーの応答: {login_error}")
                 if "確認" in hint:
-                    if st.button("確認メールを再送する", key="pro_resend_confirm", use_container_width=True):
+                    if st.button("確認メールを再送する", key="pro_resend_confirm", width="stretch"):
                         try:
                             un_auth_request(
                                 "resend", {"type": "signup", "email": normalize_email(u_mail)}
@@ -1428,22 +1517,22 @@ else:
                 s_mail = st.text_input("メールアドレス", placeholder="example@gmail.com", key="pro_su_mail")
                 s_pw = st.text_input("パスワード（6文字以上）", type="password", key="pro_su_pw")
                 s_pw2 = st.text_input("パスワード（確認用）", type="password", key="pro_su_pw2")
-                if st.form_submit_button("アカウントを作成する", use_container_width=True):
-                    if "@" not in s_mail or "." not in s_mail:
-                        st.warning("正しいメールアドレスを入力してください。")
-                    elif len(s_pw) < 6:
-                        st.warning("パスワードは6文字以上で設定してください。")
-                    elif s_pw != s_pw2:
-                        st.warning("確認用パスワードが一致していません。")
-                    else:
+                pro_signup_submitted = st.form_submit_button("アカウントを作成する", width="stretch")
+            if pro_signup_submitted:
+                if "@" not in s_mail or "." not in s_mail:
+                    st.warning("正しいメールアドレスを入力してください。")
+                elif len(s_pw) < 6:
+                    st.warning("パスワードは6文字以上で設定してください。")
+                elif s_pw != s_pw2:
+                    st.warning("確認用パスワードが一致していません。")
+                else:
+                    with st.spinner("アカウントを作成しています…"):
                         try:
                             res = un_auth_request("signup", {"email": normalize_email(s_mail), "password": s_pw})
                             token = res.get("access_token", "")
                             if token:
                                 em = normalize_email(s_mail)
-                                st.session_state["un_sync_email"] = em
-                                st.session_state["un_access_token"] = token
-                                st.session_state["un_refresh_token"] = res.get("refresh_token", "")
+                                start_un_login(em, token, res.get("refresh_token", ""))
                                 ok, plan_label, _, kind = verify_email_subscription(em)
                                 st.session_state["is_pro"] = ok
                                 st.session_state["pro_email"] = em if ok else ""
@@ -1461,14 +1550,14 @@ else:
         monthly_url = build_checkout_url(get_secret("STRIPE_URL_MONTHLY"))
         c1, c2 = st.columns(2)
         if yearly_url:
-            c1.link_button("年額 8,800円（2ヶ月分お得）", yearly_url, use_container_width=True)
+            c1.link_button("年額 8,800円（2ヶ月分お得）", yearly_url, width="stretch")
         if monthly_url:
-            c2.link_button("月額 880円", monthly_url, use_container_width=True)
+            c2.link_button("月額 880円", monthly_url, width="stretch")
 
         valid_codes = get_valid_passcodes()
         if valid_codes:
             entered_code = st.text_input("招待パスコード", type="password", key="unlock_code_input")
-            if st.button("パスコードを有効化", use_container_width=True):
+            if st.button("パスコードを有効化", width="stretch"):
                 if entered_code.strip() in valid_codes:
                     st.session_state["is_pro"] = True
                     st.session_state["pro_plan_label"] = "Pro版有効中（パスコード認証）"
