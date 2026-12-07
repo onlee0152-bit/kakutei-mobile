@@ -450,10 +450,10 @@ _UN_THEME_CSS = """
         border: 1px solid var(--border);
         background-color: #0A131C;
         background-image:
-            linear-gradient(180deg, rgba(10, 19, 28, 0.02) 0%, rgba(10, 19, 28, 0.50) 72%, rgba(10, 19, 28, 0.88) 100%),
+            linear-gradient(180deg, rgba(10, 19, 28, 0.00) 0%, rgba(10, 19, 28, 0.28) 58%, rgba(10, 19, 28, 0.82) 100%),
             url("__HERO_VESSELS__");
         background-size: cover;
-        background-position: center 46%;
+        background-position: center 74%;
     }
     .photo-band-copy { padding: 16px 20px 18px; }
     .photo-band-title {
