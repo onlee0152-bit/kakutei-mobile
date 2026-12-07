@@ -1,5 +1,10 @@
+# Streamlit の既定テーマ（このリポジトリから配信する両アプリ共通）。
+# 画面の配色は各アプリの CSS が上書きするので、ここは「入力欄・スライダー・
+# チェックなど Streamlit 標準部品」の基準色だけを、Pro（昼・生成り）に合わせる。
+# UN（夜・ネイビー×ゴールド）は un_cashflow.py 側の CSS で濃い面に上書きする。
 [theme]
-primaryColor = "#1F6E54"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F6F8F7"
-textColor = "#1F2937"
+base = "light"
+primaryColor = "#C8A96B"
+backgroundColor = "#F7F4EE"
+secondaryBackgroundColor = "#EFEAE0"
+textColor = "#221E19"

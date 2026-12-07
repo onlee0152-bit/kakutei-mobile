@@ -1,17 +1,20 @@
-# Render Blueprint（常時起動ホスト）
-# リポジトリ直下に置き、Render の「New +」→「Blueprint」でこのリポジトリを選ぶと
-# 下の 2 サービス（UN / Pro）がまとめて作られる。
-# 料金: plan 0.5c-512mb = 1 サービスあたり月 $7（0.5 CPU / 512MB）。
-#       このファイルは 2 サービスを作るので合計 月 $14。
-#       Free プランは 15 分無通信でスリープするため、常時起動には使わない。
+# Render Blueprint — UN（金持ちのキャッシュフロー）だけを常時起動で置く
+#
+# ねらい:
+#   - 有料メンバーが使う UN だけを Render（$7/月）に置き、12時間・15分の自動スリープをなくす。
+#   - 無料お試しの入口「撮るだけ確定申告 Pro」は Streamlit Community Cloud（$0）のまま。
+#     Pro は 12 時間アクセスがないと眠るので、必要なら外部から起こす（README 参照）。
+#
+# 使い方: Render の「New +」→「Blueprint」→ このリポジトリを選ぶ。
+#         `un-cashflow` 1 サービスだけが作られる。
 services:
-  # --- 金持ちのキャッシュフロー（UN） ---
   - type: web
     name: un-cashflow
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    plan: 0.5c-512mb
+    # Starter = 0.5 CPU / 512MB、月 $7（固定）。画像処理で OOM になる場合だけ standard へ。
+    plan: starter
     region: singapore
     healthCheckPath: /_stcore/health
     autoDeployTrigger: commit
@@ -23,38 +26,19 @@ services:
       - key: PYTHONUNBUFFERED
         value: "1"
       - fromGroup: kakutei-common
-      # 自分の公開 URL（ログイン確認メールの戻り先など）。デプロイ後に確定させる
+      # 自分の公開 URL（ログイン確認メールの戻り先など）。デプロイ後に確定させる。
+      # 例: https://un-cashflow.onrender.com
       - key: UN_APP_URL
         sync: false
+      # Pro は Streamlit Community Cloud のまま。UN から Pro へ案内するときの URL。
       - key: PRO_APP_URL
-        sync: false
+        value: https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app/
 
-  # --- 撮るだけ確定申告 Pro ---
-  - type: web
-    name: kakutei-pro
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
-    plan: 0.5c-512mb
-    region: singapore
-    healthCheckPath: /_stcore/health
-    autoDeployTrigger: commit
-    envVars:
-      - key: APP_FILE
-        value: kakutei_pro.py
-      - key: THEME_FILE
-        value: deploy/themes/pro.toml
-      - key: PYTHONUNBUFFERED
-        value: "1"
-      - fromGroup: kakutei-common
-      - key: PRO_APP_URL
-        sync: false
-      - key: UN_APP_URL
-        sync: false
-
+# 2 サービス共通だった秘密情報。UN だけでも同じキーを使う（Pro と同じ Supabase /
+# Stripe を見るため、値は Streamlit Cloud の Secrets と同じものを入れる）。
+# `sync: false` のキーは、Blueprint 適用後に Render ダッシュボードの
+# 「Environment」画面で 1 回だけ入力する。
 envVarGroups:
-  # 2 サービス共通の秘密情報。sync: false のキーは Render ダッシュボードで
-  # 1 回だけ入力する（Blueprint 適用後に「Environment」画面から）。
   - name: kakutei-common
     envVars:
       - key: SUPABASE_URL

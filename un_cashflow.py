@@ -1,3 +1,4 @@
+import base64
 import hmac
 import hashlib
 import html
@@ -9,7 +10,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -91,22 +93,46 @@ st.set_page_config(
 # un_common.base_css() に一本化した。ここでは色・余白・カードの形だけを足し、
 # 文字サイズは必ず var(--un-fs-*) を参照する。
 st.markdown(base_css(), unsafe_allow_html=True)
-st.markdown(
+_HERO_DIR = Path(__file__).resolve().parent / "assets" / "hero"
+
+
+@st.cache_data(show_spinner=False)
+def _hero_data_uri(filename: str, max_width: int = 1000, quality: int = 82) -> str:
+    """写真を CSS の background-image に埋め込める data URI にする。
+
+    ヒーロー写真は画面の一部なので、外部 URL にせず HTML に同梱する（Streamlit
+    Cloud / Render のどちらでも、追加の静的ファイル設定なしで表示できる）。
+    埋め込み用に幅 1000px・JPEG 品質 82 まで落とし、元ファイルはそのまま残す。
     """
+    path = _HERO_DIR / filename
+    if not path.exists():
+        return ""
+    try:
+        image = Image.open(path).convert("RGB")
+        if image.width > max_width:
+            height = int(round(image.height * max_width / image.width))
+            image = image.resize((max_width, height), Image.LANCZOS)
+        buffer = io.BytesIO()
+        image.save(buffer, "JPEG", quality=quality, optimize=True)
+        return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    except Exception:
+        return ""
+
+
+_UN_THEME_CSS = """
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap');
 
     :root {
-        --bg-main: #f8f5f0;
-        --bg-card: #ffffff;
-        --bg-soft: #f2ede4;
-        --text-main: #2e2925;
-        --text-muted: #7d7369;
-        --gold: #b08d57;
-        --gold-light: #e7dcc8;
-        --espresso: #332c27;
-        --espresso-hover: #1f1a17;
-        --border: #e8e1d5;
+        --bg-main: #0A131C;
+        --bg-card: #101E2A;
+        --bg-soft: #142533;
+        --text-main: #F4EFE6;
+        --text-muted: #9CAAB8;
+        --gold: #C8A96B;
+        --gold-bright: #E7CE9A;
+        --gold-dim: rgba(200, 169, 107, 0.22);
+        --border: rgba(200, 169, 107, 0.16);
     }
 
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
@@ -114,393 +140,489 @@ st.markdown(
         color: var(--text-main) !important;
         font-family: "Noto Sans JP", -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif !important;
     }
-
     [data-testid="stHeader"],
     [data-testid="stToolbar"],
     #MainMenu,
     footer {
         display: none !important;
     }
-
+    /* 下の固定ナビにコンテンツが隠れないよう、下に余白を残す */
     .block-container {
-        padding-top: 1.4rem !important;
-        padding-bottom: 2.8rem !important;
+        padding-top: 1.1rem !important;
+        padding-bottom: 6.4rem !important;
         max-width: 720px !important;
     }
 
-    .lounge-hero {
-        background: linear-gradient(135deg, #2e2824 0%, #433a33 100%);
-        color: #faf7f2;
-        padding: 26px 24px 22px;
-        border-radius: 22px;
-        margin-bottom: 16px;
-        box-shadow: 0 12px 30px rgba(46, 40, 36, 0.12);
-        border: 1px solid rgba(197, 164, 126, 0.25);
+    /* ==========================================
+       写真ヒーロー（メインの数字）
+       ========================================== */
+    .un-hero {
+        position: relative;
+        min-height: 462px;
+        border-radius: 26px;
+        overflow: hidden;
+        margin: 0 0 18px;
+        display: flex;
+        flex-direction: column;
+        border: 1px solid rgba(200, 169, 107, 0.20);
+        background-color: #0A131C;
+        background-image:
+            linear-gradient(180deg,
+                rgba(10, 19, 28, 0.34) 0%,
+                rgba(10, 19, 28, 0.04) 30%,
+                rgba(10, 19, 28, 0.58) 62%,
+                rgba(10, 19, 28, 0.97) 100%),
+            url("__HERO_UN__");
+        background-size: cover;
+        background-position: center 32%;
+        box-shadow: 0 20px 44px rgba(0, 0, 0, 0.38);
     }
-    .lounge-brand {
-        font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: var(--un-fs-note);
-        letter-spacing: 0.22em;
-        color: #d6bc92;
-        text-transform: uppercase;
-        margin-bottom: 6px;
-    }
-    .lounge-title {
-        font-size: var(--un-fs-title);
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        margin: 0;
-        color: #ffffff;
-    }
-    .lounge-sub {
-        font-size: var(--un-fs-body);
-        color: #d2c8bc;
-        margin-top: 6px;
-        letter-spacing: 0.02em;
-    }
-
-    .lounge-status {
+    .un-hero-top {
         display: flex;
         justify-content: space-between;
-        align-items: center;
-        background: var(--bg-card);
-        border: 1px solid var(--border);
-        border-radius: 16px;
-        padding: 13px 18px;
-        margin-bottom: 14px;
-        box-shadow: 0 4px 14px rgba(46, 40, 36, 0.04);
+        align-items: flex-start;
+        gap: 10px;
+        padding: 18px 20px 0;
     }
-    .lounge-stage {
-        font-size: var(--un-fs-body);
+    .un-wordmark {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 17px;
         font-weight: 600;
-        color: var(--text-main);
+        letter-spacing: 0.42em;
+        color: var(--gold-bright);
+        text-transform: uppercase;
     }
-    .lounge-stage span {
-        color: var(--gold);
-        font-size: var(--un-fs-note);
-        letter-spacing: 0.08em;
+    .un-wordmark small {
         display: block;
+        font-family: "Noto Sans JP", sans-serif;
+        font-size: 13px;
+        letter-spacing: 0.12em;
+        color: rgba(231, 206, 154, 0.78);
+        margin-top: 4px;
+        white-space: nowrap;
+    }
+    .un-hero-body {
+        margin-top: auto;
+        padding: 0 22px 24px;
+    }
+    .un-hero-label {
+        font-size: 15px;
+        font-weight: 500;
+        letter-spacing: 0.10em;
+        color: #EAE0D0;
         margin-bottom: 2px;
     }
-    .lounge-wallet {
+    .un-hero-value {
         font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: calc(var(--un-fs-number) * 1.45);
         font-weight: 600;
-        font-size: var(--un-fs-subnumber);
-        color: var(--espresso);
-        background: var(--bg-soft);
-        border: 1px solid var(--gold-light);
-        padding: 6px 14px;
-        border-radius: 999px;
-        letter-spacing: 0.04em;
+        line-height: 1.02;
+        letter-spacing: 0.01em;
+        color: var(--gold-bright);
+        text-shadow: 0 2px 22px rgba(0, 0, 0, 0.40);
         white-space: nowrap;
     }
-
-    .balance-card {
-        background: var(--bg-card);
-        border: 1px solid var(--border);
-        border-radius: 20px;
-        padding: 20px 22px;
-        margin-bottom: 14px;
-        box-shadow: 0 6px 20px rgba(46, 40, 36, 0.04);
-    }
-    .balance-label {
-        font-size: var(--un-fs-label);
-        color: var(--text-muted);
-        letter-spacing: 0.06em;
-        margin-bottom: 4px;
-    }
-    .balance-value {
-        font-size: var(--un-fs-number);
-        font-weight: 700;
-        color: var(--espresso);
+    .un-hero-sub {
+        font-size: 13px;
+        color: #C6BAA7;
+        margin-top: 7px;
         letter-spacing: 0.02em;
-        margin-bottom: 6px;
     }
-    .balance-note {
-        font-size: var(--un-fs-caption);
-        color: var(--text-muted);
+    .un-hero-meta {
+        font-size: 13px;
+        color: #9CAAB8;
+        margin-top: 11px;
+        letter-spacing: 0.02em;
     }
-
-    .kpi-grid {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 10px;
-        margin-bottom: 20px;
-    }
-    .kpi-card {
-        background: var(--bg-card);
-        border: 1px solid var(--border);
-        border-radius: 16px;
-        padding: 14px 12px;
-        box-shadow: 0 4px 12px rgba(46, 40, 36, 0.03);
-    }
-    .kpi-label {
-        font-size: var(--un-fs-note);
-        color: var(--text-muted);
-        margin-bottom: 6px;
-    }
-    .kpi-val {
-        font-size: var(--un-fs-subnumber);
-        font-weight: 700;
+    .un-hero-meta strong {
         color: var(--text-main);
+        font-weight: 600;
     }
-    .kpi-val.accent {
-        color: #8c6b3b;
-    }
-
-    .section-title {
-        font-size: var(--un-fs-section);
+    .un-hero-meta .up { color: var(--gold-bright); }
+    .un-hero-meta .down { color: #E3A98B; }
+    .un-hero-title {
+        font-size: 22px;
         font-weight: 700;
-        color: var(--espresso);
-        margin: 18px 0 10px;
-        padding-left: 10px;
-        border-left: 3px solid var(--gold);
-        letter-spacing: 0.03em;
+        color: #FFFFFF;
+        letter-spacing: 0.04em;
+        margin: 0;
     }
-
-    .vessel-card {
-        background: var(--bg-card);
-        border: 1px solid var(--border);
-        border-radius: 16px;
-        padding: 16px 18px;
-        margin-bottom: 10px;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        box-shadow: 0 4px 12px rgba(46, 40, 36, 0.03);
-    }
-    .vessel-name {
-        font-weight: 700;
-        font-size: var(--un-fs-body);
-        color: var(--espresso);
-    }
-    .vessel-sub {
-        font-size: var(--un-fs-note);
-        color: var(--text-muted);
-        margin-top: 2px;
-    }
-    .vessel-amt {
-        font-size: var(--un-fs-subnumber);
-        font-weight: 700;
-        color: #8c6b3b;
-        text-align: right;
-        white-space: nowrap;
-    }
-
-    .upgrade-box {
-        background: var(--bg-card);
-        border: 1px solid var(--gold-light);
-        border-radius: 20px;
-        padding: 20px 22px;
-        margin: 12px 0 16px;
-        box-shadow: 0 8px 24px rgba(46, 40, 36, 0.06);
+    .un-hero-copy {
+        font-size: 14px;
+        color: #D3C8B8;
+        margin-top: 8px;
+        line-height: 1.7;
     }
 
     /* --- 会員バッジ（上品なゴールド） --- */
     .member-badge {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        margin-top: 14px;
-        padding: 4px 12px;
+        gap: 6px;
+        padding: 4px 10px;
         border-radius: 999px;
-        border: 1px solid rgba(214, 188, 146, 0.55);
-        background: rgba(214, 188, 146, 0.10);
-        color: #e3cda6;
+        border: 1px solid rgba(214, 188, 146, 0.50);
+        background: rgba(10, 19, 28, 0.42);
+        color: #E7CE9A;
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: var(--un-fs-note);
-        letter-spacing: 0.16em;
+        font-size: 13px;
+        letter-spacing: 0.06em;
         text-transform: uppercase;
+        white-space: nowrap;
+        backdrop-filter: blur(6px);
     }
-    .member-badge .diamond {
-        font-size: var(--un-fs-note);
-        color: #d6bc92;
-    }
+    .member-badge .diamond { font-size: 13px; color: var(--gold); }
     .preview-chip {
         display: inline-block;
-        margin-top: 14px;
-        padding: 3px 11px;
+        padding: 4px 12px;
         border-radius: 999px;
-        border: 1px solid rgba(210, 200, 188, 0.32);
-        color: #c9beb1;
-        font-size: var(--un-fs-note);
-        letter-spacing: 0.1em;
+        border: 1px solid rgba(226, 214, 196, 0.34);
+        background: rgba(10, 19, 28, 0.42);
+        color: #D8CCBB;
+        font-size: 13px;
+        letter-spacing: 0.10em;
+        white-space: nowrap;
+        backdrop-filter: blur(6px);
     }
 
-    /* --- 無料プレビューの落ち着いた導入文 --- */
-    .preview-headline {
-        font-size: var(--un-fs-heading);
-        font-weight: 700;
-        line-height: 1.6;
-        color: var(--espresso);
-        margin: 2px 0 8px;
-        letter-spacing: 0.01em;
+    /* ==========================================
+       見出し・カード
+       ========================================== */
+    .section-title {
+        font-size: 19px;
+        font-weight: 600;
+        color: var(--text-main);
+        margin: 24px 0 10px;
+        letter-spacing: 0.05em;
     }
-    .preview-sub {
-        font-size: var(--un-fs-body);
-        color: var(--text-muted);
-        line-height: 1.7;
-        margin-bottom: 4px;
+    .section-kicker {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 13px;
+        letter-spacing: 0.20em;
+        color: var(--gold);
+        text-transform: uppercase;
+        margin-bottom: 2px;
     }
 
-    /* --- 3つの判断カード --- */
     .decision-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
         gap: 10px;
-        margin: 4px 0 12px;
+        margin: 0 0 14px;
     }
+    .decision-grid.two { grid-template-columns: repeat(2, 1fr); }
     .decision-card {
-        background: var(--bg-card);
-        border: 1px solid var(--gold-light);
+        background: linear-gradient(160deg, rgba(24, 44, 59, 0.92) 0%, rgba(13, 26, 37, 0.96) 100%);
+        border: 1px solid var(--border);
         border-radius: 18px;
-        padding: 16px 16px 14px;
-        box-shadow: 0 8px 22px rgba(46, 40, 36, 0.05);
+        padding: 14px 15px 13px;
         display: flex;
         flex-direction: column;
+        min-width: 0;
     }
     .decision-kicker {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: var(--un-fs-note);
+        font-size: 13px;
         letter-spacing: 0.16em;
         color: var(--gold);
-        margin-bottom: 8px;
+        margin-bottom: 7px;
+        white-space: nowrap;
     }
     .decision-label {
-        font-size: var(--un-fs-label);
+        font-size: 13px;
         color: var(--text-muted);
-        margin-bottom: 6px;
+        margin-bottom: 4px;
+        line-height: 1.5;
     }
     .decision-value {
-        font-size: var(--un-fs-number);
-        font-weight: 700;
-        color: var(--espresso);
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 27px;
+        font-weight: 600;
+        color: var(--gold-bright);
         letter-spacing: 0.01em;
-        line-height: 1.3;
+        line-height: 1.18;
         word-break: break-all;
     }
+    .decision-value.compact {
+        font-family: "Noto Sans JP", sans-serif;
+        font-size: 17px;
+        font-weight: 600;
+        line-height: 1.45;
+        color: var(--gold-bright);
+    }
     .decision-note {
-        font-size: var(--un-fs-note);
+        font-size: 13px;
         color: var(--text-muted);
         line-height: 1.6;
-        margin-top: auto;
-        padding-top: 10px;
+        margin-top: 8px;
     }
     .cushion-track {
-        background: var(--bg-soft);
-        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.08);
         border-radius: 999px;
-        height: 9px;
+        height: 8px;
         overflow: hidden;
-        margin: 12px 0 4px;
+        margin: 10px 0 2px;
     }
     .cushion-fill {
         height: 100%;
         border-radius: 999px;
-        background: linear-gradient(90deg, #e2d3b4 0%, #b08d57 100%);
+        background: linear-gradient(90deg, #8E7442 0%, #E7CE9A 100%);
     }
-    .decision-grid.preview .decision-card {
-        background: #fbf9f5;
-        border-color: var(--border);
+    .decision-grid.preview .decision-card,
+    .un-score-card.preview {
+        background: rgba(16, 30, 42, 0.55);
+        border-color: rgba(200, 169, 107, 0.10);
         box-shadow: none;
     }
-    .decision-grid.preview .decision-value {
-        color: #9a9086;
+    .decision-grid.preview .decision-value,
+    .un-score-card.preview .un-score-value,
+    .un-score-card.preview .un-score-stage {
+        color: #B9AC93;
     }
-    .decision-grid.preview .decision-kicker {
-        color: #b4a795;
-    }
-    .decision-grid.two {
-        grid-template-columns: repeat(2, 1fr);
-    }
-    .decision-value.compact {
-        font-size: var(--un-fs-heading);
+    .decision-grid.preview .decision-kicker { color: #A08A5F; }
+    .decision-grid.preview .preview-pill {
+        display: inline-block;
+        font-size: 13px;
+        letter-spacing: 0.08em;
+        color: #C3B8A4;
+        border: 1px solid rgba(200, 169, 107, 0.16);
+        border-radius: 999px;
+        padding: 2px 8px;
+        margin-bottom: 6px;
+        width: fit-content;
     }
 
-    /* --- UN Score（支出効率と資産ステージ） --- */
+    /* --- UN SCORE --- */
     .un-score-card {
-        background: var(--bg-card);
-        border: 1px solid var(--gold-light);
+        background: linear-gradient(160deg, rgba(24, 44, 59, 0.92) 0%, rgba(13, 26, 37, 0.96) 100%);
+        border: 1px solid var(--border);
         border-radius: 20px;
-        padding: 18px 20px 16px;
+        padding: 16px 20px 15px;
         margin: 0 0 16px;
-        box-shadow: 0 6px 20px rgba(46, 40, 36, 0.04);
     }
     .un-score-kicker {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: var(--un-fs-note);
-        letter-spacing: 0.16em;
+        font-size: 13px;
+        letter-spacing: 0.20em;
         color: var(--gold);
-        margin-bottom: 8px;
+        margin-bottom: 4px;
     }
     .un-score-head {
         display: flex;
         align-items: baseline;
         flex-wrap: wrap;
         gap: 8px;
-        margin-bottom: 2px;
     }
     .un-score-value {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: var(--un-fs-number);
+        font-size: calc(var(--un-fs-number) * 1.2);
         font-weight: 600;
         line-height: 1;
-        color: var(--espresso);
+        color: var(--gold-bright);
     }
     .un-score-max {
-        font-size: var(--un-fs-label);
+        font-size: 13px;
         color: var(--text-muted);
     }
     .un-score-stage {
         margin-left: auto;
-        font-size: var(--un-fs-label);
+        font-size: 14px;
         font-weight: 600;
-        color: #8c6b3b;
+        color: var(--gold);
         letter-spacing: 0.02em;
     }
     .un-score-reason {
-        font-size: var(--un-fs-body);
+        font-size: 13px;
         color: var(--text-muted);
-        line-height: 1.7;
+        line-height: 1.6;
         margin-top: 8px;
     }
-    .un-score-card.preview {
-        background: #fbf9f5;
-        border-color: var(--border);
-        box-shadow: none;
+
+    /* --- 写真バンド（守る・増やす・使う） --- */
+    .photo-band {
+        position: relative;
+        min-height: 176px;
+        border-radius: 20px;
+        overflow: hidden;
+        margin: 14px 0 4px;
+        display: flex;
+        align-items: flex-end;
+        border: 1px solid var(--border);
+        background-color: #0A131C;
+        background-image:
+            linear-gradient(180deg, rgba(10, 19, 28, 0.02) 0%, rgba(10, 19, 28, 0.50) 72%, rgba(10, 19, 28, 0.88) 100%),
+            url("__HERO_VESSELS__");
+        background-size: cover;
+        background-position: center 46%;
     }
-    .un-score-card.preview .un-score-value,
-    .un-score-card.preview .un-score-stage {
-        color: #9a9086;
+    .photo-band-copy { padding: 16px 20px 18px; }
+    .photo-band-title {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 27px;
+        font-weight: 600;
+        letter-spacing: 0.16em;
+        color: #F7F1E6;
+        text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45);
+    }
+    .photo-band-sub {
+        font-size: 13px;
+        color: #C9BDAA;
+        margin-top: 3px;
+        letter-spacing: 0.04em;
+    }
+
+    /* --- 最近の流れ --- */
+    .flow-list {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 2px 18px;
+        margin-bottom: 16px;
+    }
+    .flow-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        padding: 13px 0;
+        border-bottom: 1px solid rgba(200, 169, 107, 0.10);
+    }
+    .flow-row:last-child { border-bottom: 0; }
+    .flow-name {
+        font-size: 15px;
+        font-weight: 500;
+        color: var(--text-main);
+        line-height: 1.4;
+    }
+    .flow-meta {
+        font-size: 13px;
+        color: var(--text-muted);
+        margin-top: 2px;
+        letter-spacing: 0.02em;
+    }
+    .flow-amt {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 19px;
+        font-weight: 600;
+        white-space: nowrap;
+        color: var(--text-main);
+    }
+    .flow-amt.in { color: var(--gold-bright); }
+    .flow-empty {
+        padding: 16px 2px;
+        font-size: 13px;
+        color: var(--text-muted);
+        line-height: 1.7;
+    }
+    .capture-note {
+        text-align: center;
+        font-size: 13px;
+        color: var(--text-muted);
+        margin: -4px 0 4px;
+        letter-spacing: 0.02em;
     }
 
     .balance-strip {
-        font-size: var(--un-fs-caption);
+        font-size: 13px;
         color: var(--text-muted);
-        background: var(--bg-soft);
-        border: 1px solid var(--border);
+        background: rgba(16, 30, 42, 0.72);
+        border: 1px solid rgba(200, 169, 107, 0.10);
         border-radius: 12px;
         padding: 9px 14px;
-        margin-bottom: 16px;
+        margin: 14px 0 4px;
         line-height: 1.7;
     }
     .balance-strip strong {
-        color: var(--espresso);
-        font-weight: 700;
+        color: var(--text-main);
+        font-weight: 600;
     }
-
-    /* --- アカウント表示（メールはリンク化させない） --- */
-    .account-line {
-        font-size: var(--un-fs-caption);
+    .balance-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 20px 22px;
+        margin-bottom: 14px;
+    }
+    .balance-label {
+        font-size: 13px;
         color: var(--text-muted);
-        padding: 2px 0 6px;
+        letter-spacing: 0.04em;
+        margin-bottom: 4px;
+    }
+    .balance-value {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 40px;
+        font-weight: 600;
+        color: var(--gold-bright);
+        margin-bottom: 6px;
+    }
+    .balance-note {
+        font-size: 13px;
+        color: var(--text-muted);
         line-height: 1.6;
     }
-    .footer-divider {
-        height: 1px;
-        background: var(--border);
-        margin: 30px 0 4px;
-        border: none;
+
+    .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin-bottom: 18px;
+    }
+    .kpi-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 14px 14px;
+    }
+    .kpi-label { font-size: 13px; color: var(--text-muted); margin-bottom: 6px; }
+    .kpi-val { font-size: 20px; font-weight: 600; color: var(--text-main); }
+    .kpi-val.accent { color: var(--gold-bright); }
+
+    .vessel-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 15px 18px;
+        margin-bottom: 10px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+    }
+    .vessel-name { font-weight: 600; font-size: 14px; color: var(--text-main); }
+    .vessel-sub { font-size: 13px; color: var(--text-muted); margin-top: 2px; }
+    .vessel-amt {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 22px;
+        font-weight: 600;
+        color: var(--gold-bright);
+        text-align: right;
+        white-space: nowrap;
+    }
+
+    .upgrade-box {
+        background: linear-gradient(160deg, rgba(24, 44, 59, 0.92), rgba(13, 26, 37, 0.96));
+        border: 1px solid rgba(200, 169, 107, 0.30);
+        border-radius: 20px;
+        padding: 20px 22px;
+        margin: 14px 0 16px;
+    }
+    .upgrade-title { font-size: 18px; font-weight: 600; color: var(--gold-bright); margin-bottom: 6px; }
+    .upgrade-desc { font-size: 14px; color: var(--text-muted); line-height: 1.8; margin-bottom: 10px; }
+    .preview-headline {
+        font-size: 21px;
+        font-weight: 700;
+        line-height: 1.6;
+        color: var(--text-main);
+        margin: 2px 0 6px;
+    }
+    .preview-sub { font-size: 14px; color: var(--text-muted); line-height: 1.8; margin-bottom: 14px; }
+
+    .account-line {
+        font-size: 13px;
+        color: var(--text-muted);
+        padding: 2px 0 6px;
+        line-height: 1.7;
     }
     .un-email {
         color: inherit;
@@ -510,14 +632,19 @@ st.markdown(
         -webkit-user-select: text;
         user-select: text;
     }
+    .footer-divider {
+        height: 1px;
+        background: var(--border);
+        margin: 28px 0 8px;
+        border: none;
+    }
     [data-testid="stCaptionContainer"] a {
-        color: var(--text-muted) !important;
+        color: var(--gold) !important;
         text-decoration: underline dotted !important;
         font-size: var(--un-fs-caption);
     }
 
-    /* --- アップローダは「日本語のボタン1つ」だけにする（Pro と同じ表記） ---
-       ラベル（同じ言葉の見出し）と英語の説明文は、ボタンと重複するので出さない。 */
+    /* --- アップローダは「日本語のボタン1つ」だけにする（Pro と同じ表記） --- */
     [data-testid="stFileUploader"] label[data-testid="stWidgetLabel"],
     [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"] {
         display: none !important;
@@ -533,11 +660,11 @@ st.markdown(
     [data-testid="stFileUploader"] button[data-pro-btn] {
         font-size: 0 !important;
         line-height: 0 !important;
-        background-color: var(--espresso) !important;
-        color: #faf7f2 !important;
+        background-color: var(--gold) !important;
+        color: #1A1408 !important;
         border: none !important;
-        border-radius: 10px !important;
-        padding: 10px 18px !important;
+        border-radius: 999px !important;
+        padding: 11px 20px !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn] > *,
     [data-testid="stFileUploader"] button[data-pro-btn] svg,
@@ -549,41 +676,115 @@ st.markdown(
         font-size: var(--un-fs-body) !important;
         line-height: 1.4 !important;
         font-weight: 600;
-        color: #faf7f2;
+        color: #1A1408;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after {
-        content: "撮影";
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after { content: "撮影"; }
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after { content: "画像・PDFを選択"; }
+    [data-testid="stFileUploader"] button[data-pro-btn="screenshot"]::after { content: "スクショを選択"; }
+    [data-testid="stFileUploader"] button[data-pro-btn="excel"]::after { content: "Excel・CSVを選択"; }
+
+    /* --- ボタン（ゴールドの主ボタン／静かな副ボタン） --- */
+    .stButton > button,
+    .stFormSubmitButton > button,
+    .stDownloadButton > button,
+    .stLinkButton > a {
+        background-color: var(--bg-card) !important;
+        color: var(--text-main) !important;
+        border: 1px solid rgba(200, 169, 107, 0.24) !important;
+        border-radius: 999px !important;
+        padding: 0.62rem 1.2rem !important;
+        font-weight: 600 !important;
+        letter-spacing: 0.03em !important;
+        min-height: var(--un-tap) !important;
+        transition: all 0.2s ease !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after {
-        content: "画像・PDFを選択";
+    .stButton > button:hover,
+    .stFormSubmitButton > button:hover,
+    .stDownloadButton > button:hover,
+    .stLinkButton > a:hover {
+        border-color: var(--gold) !important;
+        color: var(--gold-bright) !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="screenshot"]::after {
-        content: "スクショを選択";
+    .stButton > button[kind="primary"],
+    .stButton > button[data-testid="stBaseButton-primary"],
+    .stFormSubmitButton > button[kind="primary"],
+    .stFormSubmitButton > button[data-testid="stBaseButton-primaryFormSubmit"],
+    [data-testid="stBaseButton-primary"] {
+        background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
+        background-color: var(--gold) !important;
+        color: #1A1408 !important;
+        border: 1px solid #C8A96B !important;
+        box-shadow: 0 8px 22px rgba(200, 169, 107, 0.20) !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="excel"]::after {
-        content: "Excel・CSVを選択";
-    }
-    .upgrade-title {
-        font-size: var(--un-fs-heading);
-        font-weight: 700;
-        color: var(--espresso);
-        margin-bottom: 6px;
-    }
-    .upgrade-desc {
-        font-size: var(--un-fs-body);
-        color: var(--text-muted);
-        line-height: 1.6;
-        margin-bottom: 12px;
+    .stButton > button[kind="primary"]:hover,
+    .stFormSubmitButton > button[kind="primary"]:hover {
+        background: linear-gradient(180deg, #F2E0B8 0%, #D6B87A 100%) !important;
+        color: #1A1408 !important;
     }
 
-    .stTabs [data-baseweb="tab-list"] {
+    [data-testid="stForm"] {
+        background: rgba(16, 30, 42, 0.72) !important;
+        border: 1px solid var(--border) !important;
+        border-radius: 20px !important;
+        padding: 18px !important;
+    }
+    [data-testid="stExpander"] details {
+        background: var(--bg-card) !important;
+        border: 1px solid var(--border) !important;
+        border-radius: 16px !important;
+    }
+    [data-testid="stExpander"] summary {
+        font-size: 14px !important;
+        color: var(--text-main) !important;
+    }
+    [data-testid="stAlert"] {
+        border-radius: 14px !important;
+        border: 1px solid var(--border) !important;
+        background: rgba(20, 37, 51, 0.92) !important;
+        color: var(--text-main) !important;
+    }
+    [data-testid="stMarkdownContainer"] a { color: var(--gold) !important; }
+
+    /* --- Streamlit 標準の入力部品も夜の面にそろえる --- */
+    [data-testid="stAppViewContainer"] [data-baseweb="input"],
+    [data-testid="stAppViewContainer"] [data-baseweb="base-input"],
+    [data-testid="stTextInputRootElement"],
+    [data-testid="stNumberInputContainer"],
+    [data-testid="stAppViewContainer"] textarea,
+    [data-testid="stAppViewContainer"] [data-baseweb="select"] > div {
+        background-color: #101E2A !important;
+        border-color: rgba(200, 169, 107, 0.26) !important;
+    }
+    [data-testid="stAppViewContainer"] input,
+    [data-testid="stAppViewContainer"] textarea {
+        color: #F4EFE6 !important;
+        -webkit-text-fill-color: #F4EFE6 !important;
+    }
+    [data-testid="stAppViewContainer"] input::placeholder,
+    [data-testid="stAppViewContainer"] textarea::placeholder {
+        color: #7D8C9B !important;
+        -webkit-text-fill-color: #7D8C9B !important;
+    }
+    [data-testid="stWidgetLabel"] p,
+    [data-testid="stWidgetLabel"] label {
+        color: #C9BDAA !important;
+    }
+    [data-testid="stAppViewContainer"] [data-testid="stDataFrame"],
+    [data-testid="stAppViewContainer"] [data-testid="stDataEditor"] {
+        border-radius: 14px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+    }
+
+    /* --- 通常のタブ（ログイン画面など） --- */
+    .stTabs [role="tablist"] {
         gap: 4px;
         background: var(--bg-soft);
         padding: 5px;
         border-radius: 14px;
         border: 1px solid var(--border);
     }
-    .stTabs [data-baseweb="tab"] {
+    .stTabs [data-testid="stTab"] {
         border-radius: 10px !important;
         padding: 8px 10px !important;
         font-size: var(--un-fs-tab) !important;
@@ -591,54 +792,94 @@ st.markdown(
         color: var(--text-muted) !important;
         background: transparent !important;
         border: none !important;
+        min-height: var(--un-tap) !important;
     }
-    .stTabs [aria-selected="true"] {
+    .stTabs [data-testid="stTab"][aria-selected="true"] {
         background: var(--bg-card) !important;
-        color: var(--espresso) !important;
-        box-shadow: 0 2px 8px rgba(46, 40, 36, 0.07) !important;
-    }
-    .stTabs [data-baseweb="tab-highlight"] {
-        display: none !important;
+        color: var(--gold-bright) !important;
     }
 
-    .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button, .stLinkButton > a {
-        background-color: var(--espresso) !important;
-        color: #faf7f2 !important;
+    /* --- 下タブ（画面下に固定するナビ） ---
+       Streamlit のタブそのものを使い、st.container(key="un_nav") の内側だけを
+       固定バーにする（ログイン画面のタブは普通のまま）。 */
+    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 100000;
+        max-width: 720px;
+        margin: 0 auto;
+        display: flex;
+        justify-content: space-between;
+        gap: 0;
+        background: rgba(8, 15, 22, 0.96);
         border: none !important;
-        border-radius: 12px !important;
-        padding: 0.6rem 1.1rem !important;
-        font-weight: 600 !important;
-        letter-spacing: 0.03em !important;
-        transition: all 0.2s ease !important;
+        border-top: 1px solid rgba(200, 169, 107, 0.22) !important;
+        border-radius: 0 !important;
+        padding: 0 6px calc(5px + env(safe-area-inset-bottom)) !important;
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
     }
-    .stButton > button:hover, .stFormSubmitButton > button:hover, .stDownloadButton > button:hover, .stLinkButton > a:hover {
-        background-color: var(--espresso-hover) !important;
-        color: #ffffff !important;
+    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] > [data-testid="stTab"] {
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 52px;
+        padding: 9px 2px 8px !important;
+        border: none !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        font-size: 13px !important;
+        font-weight: 500 !important;
+        letter-spacing: 0.06em;
+        color: #8FA0B0 !important;
+        white-space: nowrap;
+    }
+    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] > [data-testid="stTab"][aria-selected="true"] {
+        color: var(--gold-bright) !important;
+        background: transparent !important;
+        box-shadow: inset 0 2px 0 var(--gold) !important;
+    }
+    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] {
+        border-radius: 0 !important;
     }
 
-    [data-testid="stForm"] {
-        background: var(--bg-card) !important;
-        border: 1px solid var(--border) !important;
-        border-radius: 18px !important;
-        padding: 18px !important;
+    /* 5つ並ぶ下タブで「記録・取込」だけが長いので、表示だけ「記録」に短くする
+       （タブの値は「記録・取込」のまま。状態の復元・テストはそのまま動く）。 */
+    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] > [data-testid="stTab"]:nth-child(3),
+    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] > [data-testid="stTab"]:nth-child(3) * {
+        font-size: 0 !important;
+        letter-spacing: 0 !important;
     }
-
-    [data-testid="stAlert"] {
-        border-radius: 14px !important;
-        border: 1px solid var(--border) !important;
+    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] > [data-testid="stTab"]:nth-child(3)::after {
+        content: "記録";
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: 0.06em;
+        color: inherit;
     }
 
     @media (max-width: 520px) {
-        .kpi-grid {
-            grid-template-columns: 1fr;
-        }
-        .decision-grid,
-        .decision-grid.two {
-            grid-template-columns: 1fr;
-        }
+        .kpi-grid { grid-template-columns: 1fr; }
+        /* 幅が狭いときは WORDMARK の副題を出さず、会員バッジを右端に収める */
+        .un-wordmark small { display: none; }
+        .decision-value { font-size: 25px; }
+        .decision-value.compact { font-size: 16px; }
+        .un-hero { min-height: 440px; }
+        .un-hero-value { font-size: calc(var(--un-fs-number) * 1.32); }
+        .un-hero-body { padding: 0 18px 22px; }
+    }
+    @media (max-width: 370px) {
+        .un-hero-value { font-size: calc(var(--un-fs-number) * 1.18); }
+        .decision-value { font-size: 23px; }
     }
     </style>
-    """,
+"""
+st.markdown(
+    _UN_THEME_CSS.replace("__HERO_UN__", _hero_data_uri("hero-un-tokyo.jpg")).replace(
+        "__HERO_VESSELS__", _hero_data_uri("hero-un-vessels.jpg")
+    ),
     unsafe_allow_html=True,
 )
 
@@ -1631,13 +1872,65 @@ def build_expense_excel(df) -> bytes:
 # ヘッダー＆正規ログイン画面
 # ==========================================
 def hero_html(badge_html: str = "") -> str:
-    """ラウンジのヘッダー。会員はゴールドの UN Private Member バッジを添える。"""
+    """入口（ログイン・新規登録）の写真ヒーロー。"""
     return f"""
-    <div class="lounge-hero">
-      <div class="lounge-brand">UN — Private Wealth Lounge</div>
-      <div class="lounge-title">金持ちのキャッシュフロー</div>
-      <div class="lounge-sub">お金の流れと余白を、心地よく整える場所</div>
-      {badge_html}
+    <div class="un-hero">
+      <div class="un-hero-top">
+        <div class="un-wordmark">UN<small>WEALTH LOUNGE</small></div>
+        {badge_html}
+      </div>
+      <div class="un-hero-body">
+        <div class="un-hero-title">金持ちのキャッシュフロー</div>
+        <div class="un-hero-copy">お金の流れと余白を、心地よく整える場所。<br>
+        税金と生活費を混ぜずに、貯蓄できるお金がいちばん上に見える。</div>
+      </div>
+    </div>
+    """
+
+
+def member_hero(
+    savings: int,
+    *, is_member: bool,
+    prev_delta: int | None,
+    current_cash: int,
+    fixed_expense: int,
+) -> str:
+    """会員ホームの写真ヒーロー。いちばん大きな数字は「貯蓄できるお金」。
+
+    貯蓄できるお金 = 今月の見込み収入（固定収入＋変動入金の平均）
+                     − 前月の固定費（設定中の固定費で代用）
+    使わなければそのまま残る額、という意味で見せる。先月の実際の純CFとの差も添える。
+    """
+    if savings < 0:
+        value_html = f'-¥{abs(int(savings)):,}'
+    else:
+        value_html = f'¥{int(savings):,}'
+    if prev_delta is None:
+        meta_html = f"手元資金 <strong>¥{int(current_cash):,}</strong>　／　前月の固定費 ¥{int(fixed_expense):,} を基準"
+    else:
+        cls = "up" if prev_delta >= 0 else "down"
+        sign = "+" if prev_delta >= 0 else "−"
+        meta_html = (
+            f'先月より <span class="{cls}">{sign}¥{abs(int(prev_delta)):,}</span>　／　'
+            f"手元資金 <strong>¥{int(current_cash):,}</strong>"
+        )
+    badge = (
+        '<div class="member-badge"><span class="diamond">◆</span> UN Private Member</div>'
+        if is_member
+        else '<div class="preview-chip">無料プレビュー</div>'
+    )
+    return f"""
+    <div class="un-hero">
+      <div class="un-hero-top">
+        <div class="un-wordmark">UN<small>WEALTH LOUNGE</small></div>
+        {badge}
+      </div>
+      <div class="un-hero-body">
+        <div class="un-hero-label">貯蓄できるお金</div>
+        <div class="un-hero-value">{value_html}</div>
+        <div class="un-hero-sub">前月の固定費を除いた見込み（使わなければ残る額）</div>
+        <div class="un-hero-meta">{meta_html}</div>
+      </div>
     </div>
     """
 
@@ -1808,15 +2101,6 @@ if from_checkout:
             "決済直後は反映に数十秒かかることがあります。"
             "しばらく待って「決済完了後にステータスを更新する」を押してください。",
         )
-if is_member:
-    st.markdown(
-        hero_html(
-            '<div class="member-badge"><span class="diamond">◆</span> UN Private Member</div>'
-        ),
-        unsafe_allow_html=True,
-    )
-else:
-    st.markdown(hero_html('<div class="preview-chip">無料プレビュー</div>'), unsafe_allow_html=True)
 show_flash_messages()
 
 st.session_state["opening_balance"] = int(user_row.get("opening_balance", 500000))
@@ -1905,6 +2189,7 @@ spendable = max(0, current_cash - dash_tax_reserve - monthly_total_out)
 runway_pct = max(0.0, min(100.0, runway_months / 12.0 * 100.0)) if monthly_total_out > 0 else 0.0
 
 # 2つのRunway（今のまま / 会社を辞めたら）。納税リザーブを除いた手元資金が土台。
+# 2つのRunway（今のまま / 会社を辞めたら）。納税リザーブを除いた手元資金が土台。
 runway_dual = calculate_dual_runway(
     current_cash=current_cash,
     tax_reserve=dash_tax_reserve,
@@ -1914,29 +2199,35 @@ runway_dual = calculate_dual_runway(
     fixed_monthly_expense=monthly_fixed_expense,
 )
 
+# --- 貯蓄できるお金（ホームの主役の数字） -------------------------------
+# 「今月つかっていいお金」ではなく、前月の固定費を除いた「貯蓄できるお金」を見せる。
+# 今月の見込み収入（固定収入＋変動入金の月平均）− 前月の固定費（設定中の固定費で代用）。
+# 使わなければそのまま残る額、という意味。
+monthly_income_est = int(round(monthly_fixed_income + avg_monthly_in))
+savings_available = monthly_income_est - monthly_fixed_expense
+
+# 「先月より」の比較用：前月の実際の純キャッシュフロー（入金−出金）。
+prev_delta = None
+if not df_all.empty:
+    _prev_month = (datetime.now().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    _prev_rows = df_all[df_all["年月"] == _prev_month]
+    if not _prev_rows.empty:
+        _prev_net = int(
+            _prev_rows.loc[_prev_rows["区分"] == "入金", "金額"].sum()
+            - _prev_rows.loc[_prev_rows["区分"] == "出金", "金額"].sum()
+        )
+        prev_delta = savings_available - _prev_net
+
 st.markdown(
-    f"""
-    <div class="lounge-status">
-      <div class="lounge-stage">
-        <span>CURRENT STAGE</span>
-        {stage_label}
-      </div>
-      <div class="lounge-wallet">{st.session_state['un_balance']:,} UN</div>
-    </div>
-    """,
+    member_hero(
+        savings_available,
+        is_member=is_member,
+        prev_delta=prev_delta,
+        current_cash=current_cash,
+        fixed_expense=monthly_fixed_expense,
+    ),
     unsafe_allow_html=True,
 )
-
-col_u1, col_u2 = st.columns([4, 1])
-col_u1.markdown(
-    f'<div class="account-line"><span class="un-email">{safe_email_html(current_email)}</span> ・ {html.escape(member_label)}</div>',
-    unsafe_allow_html=True,
-)
-if col_u2.button("ログアウト", width="stretch"):
-    clear_login_state()
-    st.rerun()
-
-st.caption("レシート撮影は「撮影」タブから、この画面のまま行えます（別アプリへの移動・再ログインは不要）。")
 
 # タブの選択を st.session_state に覚えさせ、st.rerun() の後も
 # 作業中のタブ（記録・明細）にそのまま留まるようにする。
@@ -1946,11 +2237,12 @@ VIEW_CAPTURE = "撮影"
 VIEW_RECORD = "記録・取込"
 VIEW_VESSELS = "3つの器"
 VIEW_DETAIL = "明細"
+VIEW_SETTINGS = "設定"
 VIEW_ADMIN = "UNモニター"
 
-view_labels = [VIEW_DASH, VIEW_CAPTURE, VIEW_RECORD, VIEW_VESSELS, VIEW_DETAIL]
-if is_admin:
-    view_labels.append(VIEW_ADMIN)
+# 画面下の固定ナビ。3つの器は「流れ」の中の写真バンドから開き、
+# 運営モニターは「設定」の中に置く（ナビは常に5つで揃える）。
+view_labels = [VIEW_DASH, VIEW_CAPTURE, VIEW_RECORD, VIEW_DETAIL, VIEW_SETTINGS]
 
 
 def _persistent_tabs(labels, key, default):
@@ -1961,10 +2253,11 @@ def _persistent_tabs(labels, key, default):
         return st.tabs(labels)
 
 
-_tabs = _persistent_tabs(view_labels, "un_view", VIEW_DASH)
-tab_dash, tab_capture, tab_import, tab_vessels, tab_data = _tabs[:5]
-if is_admin:
-    tab_admin = _tabs[5]
+# st.container(key=...) の内側だけを、CSS で画面下の固定ナビにする
+# （ログイン画面のタブは普通のタブのまま）。
+with st.container(key="un_nav"):
+    _tabs = _persistent_tabs(view_labels, "un_view", VIEW_DASH)
+tab_dash, tab_capture, tab_import, tab_data, tab_settings = _tabs[:5]
 
 # ==========================================
 # タブ1：流れ（ダッシュボード）
@@ -1972,55 +2265,53 @@ if is_admin:
 with tab_dash:
     runway_str = f"{runway_months:.1f} ヶ月" if monthly_total_out > 0 else "—"
     ret_str = f"{retention_rate:.1f}%" if total_in > 0 else "—"
+    preview_class = "" if is_member else " preview"
+    preview_pill = "" if is_member else '<div class="preview-pill">プレビュー</div>'
 
-    if is_member:
-        st.markdown('<div class="section-title">今月の判断</div>', unsafe_allow_html=True)
-        preview_class = ""
-    else:
+    if not is_member:
         st.markdown(
             """
-            <div class="preview-headline">税金と生活費を混ぜない。<br>今月「使っていいお金」が一目でわかる</div>
-            <div class="preview-sub">UN メンバーシップなら、使っていいお金・納税リザーブ・安心の余白（Runway）の3つが、毎月ひと目で整います。</div>
+            <div class="preview-headline">税金と生活費を混ぜない。<br>今月「貯蓄できるお金」が一目でわかる</div>
+            <div class="preview-sub">UN メンバーシップなら、貯蓄できるお金・納税リザーブ・安心の余白（Runway）が、毎月ひと目で整います。</div>
             """,
             unsafe_allow_html=True,
         )
-        st.markdown('<div class="section-title">プレビュー：今月の判断</div>', unsafe_allow_html=True)
-        preview_class = " preview"
 
+    # --- 今月の判断（納税リザーブ／安心の余白） ---------------------------
+    st.markdown('<div class="section-title">今月の判断</div>', unsafe_allow_html=True)
     st.markdown(
         f"""
-        <div class="decision-grid{preview_class}">
-          <div class="decision-card">
-            <div class="decision-kicker">01 / THIS MONTH</div>
-            <div class="decision-label">今月使っていいお金（目安）</div>
-            <div class="decision-value">¥{spendable:,}</div>
-            <div class="decision-note">手元資金 ¥{current_cash:,} から、納税リザーブと毎月の支出（固定費 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）を引いた余白</div>
-          </div>
-          <div class="decision-card">
-            <div class="decision-kicker">02 / TAX RESERVE</div>
-            <div class="decision-label">納税リザーブ目安（{dash_tax_label}）</div>
+        <div class="decision-grid two{preview_class}">
+          <div class="decision-card">{preview_pill}<div class="decision-kicker">01 / TAX RESERVE</div>
+            <div class="decision-label">納税リザーブ目安</div>
             <div class="decision-value">¥{dash_tax_reserve:,}</div>
-            <div class="decision-note">黒字 ¥{max(0, dash_tax_base):,} の {dash_tax_rate}% を、生活費と混ぜずに確保</div>
+            <div class="decision-note">{dash_tax_label}の黒字の {dash_tax_rate}% を、生活費と混ぜずに確保</div>
           </div>
           <div class="decision-card">
-            <div class="decision-kicker">03 / RUNWAY</div>
+            <div class="decision-kicker">02 / RUNWAY</div>
             <div class="decision-label">安心の余白（Runway）</div>
             <div class="decision-value">{runway_str}</div>
             <div class="cushion-track"><div class="cushion-fill" style="width:{runway_pct:.0f}%"></div></div>
-            <div class="decision-note">毎月の支出 ¥{monthly_buffer:,}/月（固定費 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）で計算（12ヶ月で満タン）。下の「2つのRunway」で今のまま・退職後を比較できます</div>
+            <div class="decision-note">毎月の支出 ¥{monthly_buffer:,}/月で計算（12ヶ月で満タン）</div>
           </div>
-        </div>
-        <div class="balance-strip">
-          現在の手元資金 <strong>¥{current_cash:,}</strong>　スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,} ／ 毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,}
         </div>
         """,
         unsafe_allow_html=True,
     )
+    if not is_member:
+        st.markdown(
+            '<div class="decision-grid preview"><div class="decision-card">'
+            '<div class="preview-pill">メンバーシップで全機能が開きます</div>'
+            '<div class="decision-note">貯蓄できるお金・納税リザーブ・UN SCORE・2つの余白・レシート撮影まで、1つの契約で使えます。</div>'
+            "</div></div>",
+            unsafe_allow_html=True,
+        )
 
+    # --- UN SCORE ---------------------------------------------------------
     st.markdown(
         f"""
         <div class="un-score-card{preview_class}">
-          <div class="un-score-kicker">UN SCORE — 支出効率と資産ステージ</div>
+          <div class="un-score-kicker">UN SCORE</div>
           <div class="un-score-head">
             <span class="un-score-value">{un_score['score']}</span>
             <span class="un-score-max">/ 100</span>
@@ -2032,36 +2323,120 @@ with tab_dash:
         """,
         unsafe_allow_html=True,
     )
+    st.markdown(
+        '<div class="capture-note">レシートを撮ると、この数字が育ちます。</div>',
+        unsafe_allow_html=True,
+    )
 
-    st.markdown('<div class="section-title">2つのRunway（余白の見方）</div>', unsafe_allow_html=True)
+    # --- 2つの余白（今のまま／離れたら） ----------------------------------
+    st.markdown('<div class="section-title">2つの余白（2つのRunway）</div>', unsafe_allow_html=True)
     st.markdown(
         f"""
         <div class="decision-grid two{preview_class}">
           <div class="decision-card">
             <div class="decision-kicker">01 / KEEP GOING</div>
-            <div class="decision-label">今のペースなら（固定収入あり）</div>
+            <div class="decision-label">このまま ・ 今のペースなら</div>
             <div class="decision-value compact">{html.escape(runway_dual['now_label'])}</div>
-            <div class="decision-note">毎月の収入：固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,} ／ 毎月の支出：固定費 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}</div>
+            <div class="decision-note">毎月の収入 固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,} ／ 支出 ¥{monthly_buffer:,}/月</div>
           </div>
           <div class="decision-card">
             <div class="decision-kicker">02 / IF YOU QUIT</div>
-            <div class="decision-label">会社を辞めたら（固定収入ゼロ）</div>
+            <div class="decision-label">離れたら ・ 会社を辞めたら（固定収入ゼロ）</div>
             <div class="decision-value compact">{html.escape(runway_dual['quit_label'])}</div>
-            <div class="decision-note">納税リザーブを除いた手元資金 ¥{runway_dual['net_cash']:,} ÷ 毎月の支出 ¥{monthly_buffer:,}/月（固定費 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）</div>
+            <div class="decision-note">納税リザーブを除いた手元資金 ¥{runway_dual['net_cash']:,} ÷ 毎月の支出 ¥{monthly_buffer:,}/月</div>
+          </div>
+        </div>
+        <div class="balance-strip">
+          毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,}　／　現在の手元資金 <strong>¥{current_cash:,}</strong>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # --- 写真バンド（守る・増やす・使う） --------------------------------
+    st.markdown(
+        """
+        <div class="photo-band">
+          <div class="photo-band-copy">
+            <div class="photo-band-title">守る・増やす・使う</div>
+            <div class="photo-band-sub">余白を3つの器に分けて、混ぜずに育てる</div>
           </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
+    # --- 最近の流れ ------------------------------------------------------
+    st.markdown('<div class="section-title">最近の流れ</div>', unsafe_allow_html=True)
+    if df_all.empty:
+        st.markdown(
+            '<div class="flow-list"><div class="flow-empty">'
+            "まだ流れがありません。「レシートを撮る」から始めると、ここに育っていきます。"
+            "</div></div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        _recent = df_all.sort_values(["日付", "ID"], ascending=False).head(3)
+        _rows_html = []
+        for _, _row in _recent.iterrows():
+            _date = str(_row["日付"])[:10]
+            _short = f"{_date[5:7]}/{_date[8:10]}" if len(_date) >= 10 else _date
+            _is_in = str(_row["区分"]) == "入金"
+            _sign = "+" if _is_in else "−"
+            _cls = "in" if _is_in else "out"
+            _rows_html.append(
+                f'<div class="flow-row">'
+                f'<div><div class="flow-name">{html.escape(str(_row["取引先・内容"]))}</div>'
+                f'<div class="flow-meta">{_short} ・ {html.escape(str(_row["勘定科目"]))}</div></div>'
+                f'<div class="flow-amt {_cls}">{_sign}¥{int(_row["金額"]):,}</div>'
+                f"</div>"
+            )
+        st.markdown(
+            '<div class="flow-list">' + "".join(_rows_html) + "</div>",
+            unsafe_allow_html=True,
+        )
+
     if not is_member:
         render_upgrade_gate(current_email, "全機能の解放（確定申告 Pro 無制限 ＋ UN フル機能）")
 
-    with st.expander("くわしい指標を見る"):
-        st.caption(f"累計のプラス（純CF）：¥{net_cf:+,} ／ 未来へ残る比率：{ret_str}")
+    # --- ゴールドの主ボタン（撮影へ） ------------------------------------
+    if st.button("レシートを撮る", type="primary", width="stretch", key="un_home_capture"):
+        st.session_state["un_view"] = VIEW_CAPTURE
+        st.rerun()
+    st.markdown(
+        '<div class="capture-note">撮るだけで、明細とこの数字がいっしょに整います。</div>',
+        unsafe_allow_html=True,
+    )
 
+    # --- くわしい指標（従来の「今月使っていいお金」もここに残す） ---------
+    with st.expander("くわしい指標を見る"):
+        st.markdown(
+            f"""
+            <div class="decision-grid two">
+              <div class="decision-card">
+                <div class="decision-kicker">03 / THIS MONTH</div>
+                <div class="decision-label">今月使っていいお金（目安）</div>
+                <div class="decision-value">¥{spendable:,}</div>
+                <div class="decision-note">手元資金 ¥{current_cash:,} から、納税リザーブと毎月の支出（固定費 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）を引いた余白</div>
+              </div>
+              <div class="decision-card">
+                <div class="decision-kicker">04 / SAVING</div>
+                <div class="decision-label">貯蓄できるお金の内訳</div>
+                <div class="decision-value">¥{savings_available:,}</div>
+                <div class="decision-note">今月の見込み収入 ¥{monthly_income_est:,}（固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,}）− 前月の固定費 ¥{monthly_fixed_expense:,}</div>
+              </div>
+            </div>
+            <div class="balance-strip">
+              スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,} ／ 累計のプラス（純CF）¥{net_cf:+,} ／ 未来へ残る比率：{ret_str}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # --- 月ごとの流れ（グラフは折りたたみ） ------------------------------
     if df_all.empty:
-        st.info("「撮影」タブでレシートを撮るか、「記録・取込」から登録すると、ここに美しい推移が描かれます。")
+        with st.expander("月ごとの流れ・支出の質を見る"):
+            st.info("「撮影」タブでレシートを撮るか、「記録・取込」から登録すると、ここに推移が描かれます。")
     else:
         monthly_in = df_all[df_all["区分"] == "入金"].groupby("年月")["金額"].sum()
         monthly_out = df_all[df_all["区分"] == "出金"].groupby("年月")["金額"].sum()
@@ -2076,25 +2451,119 @@ with tab_dash:
             m_rows.append({"年月": m, "入金": inc, "出金": out, "純CF": diff, "月末残高": running_bal})
         monthly_df = pd.DataFrame(m_rows)
 
-        st.markdown('<div class="section-title">月ごとの流れ</div>', unsafe_allow_html=True)
-        if monthly_fixed_income > 0 or monthly_fixed_expense > 0:
-            st.caption(
-                f"グラフは入出金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,} は、"
-                "上のスコアとRunwayに自動で反映しています（毎月の入金・支払い記録は不要）。"
+        with st.expander("月ごとの流れ・支出の質を見る"):
+            st.markdown('<div class="section-kicker">MONTHLY FLOW</div>', unsafe_allow_html=True)
+            if monthly_fixed_income > 0 or monthly_fixed_expense > 0:
+                st.caption(
+                    f"グラフは入出金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,} は、"
+                    "上のスコアとRunwayに自動で反映しています（毎月の入金・支払い記録は不要）。"
+                )
+            st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#C8A96B", "#6E7F8F"])
+            with st.expander("月別の詳細データを見る"):
+                st.dataframe(monthly_df, width="stretch", hide_index=True)
+
+            st.markdown('<div class="section-kicker">WHERE IT GOES</div>', unsafe_allow_html=True)
+            out_df = df_all[df_all["区分"] == "出金"]
+            if not out_df.empty:
+                attr_df = out_df.groupby("CF属性", as_index=False)["金額"].sum()
+                st.bar_chart(attr_df.set_index("CF属性")["金額"], color="#C8A96B")
+                with st.expander("支出属性の内訳を見る"):
+                    st.dataframe(attr_df, width="stretch", hide_index=True)
+
+    # --- 3つの器（写真バンドから開く配分シミュレーション） -----------------
+    with st.expander("3つの器（守る・増やす・使う）"):
+        if not is_member:
+            render_upgrade_gate(current_email, "3つの器（納税リザーブ・資産配分シミュレーション）")
+        else:
+            st.markdown('<div class="section-kicker">THREE VESSELS</div>', unsafe_allow_html=True)
+
+            # 納税リザーブは「全期間累計」ではなく、選んだ年の純CFから計算する
+            years = available_years(df_all)
+            year_options = ["全期間"] + years
+            default_year = default_tax_year(years)
+            default_index = year_options.index(default_year) if default_year in year_options else 0
+            selected_year = st.selectbox(
+                "対象期間（納税リザーブの計算元）",
+                year_options,
+                index=default_index,
+                key="tax_reserve_year",
+                help="その年の純キャッシュフロー（入金−出金）の黒字分から納税リザーブを計算します。",
             )
-        st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#b08d57", "#9c8f84"])
-        with st.expander("月別の詳細データを見る"):
-            st.dataframe(monthly_df, width="stretch", hide_index=True)
+            period_cf = period_net_cf(df_all, selected_year)
+            period_label = "全期間累計" if selected_year == "全期間" else f"{selected_year} 年"
+            st.caption(f"{period_label}の純キャッシュフロー：¥{period_cf:+,}（この黒字分から計算）")
 
-        st.markdown('<div class="section-title">お金の行き先（支出の質）</div>', unsafe_allow_html=True)
-        out_df = df_all[df_all["区分"] == "出金"]
-        if not out_df.empty:
-            attr_df = out_df.groupby("CF属性", as_index=False)["金額"].sum()
-            st.bar_chart(attr_df.set_index("CF属性")["金額"], color="#b08d57")
-            with st.expander("支出属性の内訳を見る"):
-                st.dataframe(attr_df, width="stretch", hide_index=True)
+            base_profit = max(0, period_cf)
+            saved_tax_rate = int(st.session_state["tax_reserve_rate"])
+            tax_rate = st.slider(
+                "納税リザーブ率（%）",
+                0,
+                40,
+                saved_tax_rate,
+                key="tax_reserve_slider",
+                help="変更すると自動で保存され、次回ログイン時も同じ率で開きます。",
+            )
+            if tax_rate != saved_tax_rate:
+                # 画面を戻さないよう即時反映し、DB へも保存する（失敗時はその場で知らせる）
+                st.session_state["tax_reserve_rate"] = tax_rate
+                if persist_tax_reserve_rate(current_email, tax_rate):
+                    st.caption(f"納税リザーブ率 {tax_rate}% で保存しました。")
+                else:
+                    st.warning(
+                        "納税リザーブ率をクラウドに保存できませんでした。"
+                        "この画面では反映されていますが、次回ログイン時に元に戻る可能性があります。"
+                    )
+            tax_reserve = int(base_profit * (tax_rate / 100.0))
+            free_cash = max(0, base_profit - tax_reserve)
 
-# ==========================================
+            st.markdown(
+                f"""
+                <div class="balance-card">
+                  <div class="balance-label">最優先：納税リザーブ（手をつけないお金）</div>
+                  <div class="balance-value">¥{tax_reserve:,}</div>
+                  <div class="balance-note">{period_label}の黒字 ¥{base_profit:,} のうち {tax_rate}% ／ 残りの自由配分キャッシュ：¥{free_cash:,}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            v1, v2, v3 = st.columns(3)
+            w_guard = v1.number_input("守り %", 0, 100, 34)
+            w_grow = v2.number_input("攻め %", 0, 100, 33)
+            w_asset = v3.number_input("育てる %", 0, 100, 33)
+            w_sum = max(1, w_guard + w_grow + w_asset)
+
+            v_guard = int(free_cash * (w_guard / w_sum))
+            v_grow = int(free_cash * (w_grow / w_sum))
+            v_asset = free_cash - v_guard - v_grow
+
+            st.markdown(
+                f"""
+                <div class="vessel-card">
+                  <div>
+                    <div class="vessel-name">器 A｜守り（手元現金・好機待機）</div>
+                    <div class="vessel-sub">配分比率 {w_guard/w_sum*100:.1f}%</div>
+                  </div>
+                  <div class="vessel-amt">¥{v_guard:,}</div>
+                </div>
+                <div class="vessel-card">
+                  <div>
+                    <div class="vessel-name">器 B｜攻め（事業・自己投資）</div>
+                    <div class="vessel-sub">配分比率 {w_grow/w_sum*100:.1f}%</div>
+                  </div>
+                  <div class="vessel-amt">¥{v_grow:,}</div>
+                </div>
+                <div class="vessel-card">
+                  <div>
+                    <div class="vessel-name">器 C｜育てる（長期資産・積立）</div>
+                    <div class="vessel-sub">配分比率 {w_asset/w_sum*100:.1f}%</div>
+                  </div>
+                  <div class="vessel-amt">¥{v_asset:,}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
 # タブ2：撮影（撮るだけ確定申告 Pro 一体型）
 # ==========================================
 with tab_capture:
@@ -2595,102 +3064,6 @@ with tab_import:
                     st.info("取り込める明細が見つかりませんでした。")
 
 # ==========================================
-# タブ4：3つの器
-# ==========================================
-with tab_vessels:
-    if not is_member:
-        render_upgrade_gate(current_email, "3つの器（納税リザーブ・資産配分シミュレーション）")
-    else:
-        st.markdown('<div class="section-title">混ぜないための配分（3つの器）</div>', unsafe_allow_html=True)
-
-        # 納税リザーブは「全期間累計」ではなく、選んだ年の純CFから計算する
-        years = available_years(df_all)
-        year_options = ["全期間"] + years
-        default_year = default_tax_year(years)
-        default_index = year_options.index(default_year) if default_year in year_options else 0
-        selected_year = st.selectbox(
-            "対象期間（納税リザーブの計算元）",
-            year_options,
-            index=default_index,
-            key="tax_reserve_year",
-            help="その年の純キャッシュフロー（入金−出金）の黒字分から納税リザーブを計算します。",
-        )
-        period_cf = period_net_cf(df_all, selected_year)
-        period_label = "全期間累計" if selected_year == "全期間" else f"{selected_year} 年"
-        st.caption(f"{period_label}の純キャッシュフロー：¥{period_cf:+,}（この黒字分から計算）")
-
-        base_profit = max(0, period_cf)
-        saved_tax_rate = int(st.session_state["tax_reserve_rate"])
-        tax_rate = st.slider(
-            "納税リザーブ率（%）",
-            0,
-            40,
-            saved_tax_rate,
-            key="tax_reserve_slider",
-            help="変更すると自動で保存され、次回ログイン時も同じ率で開きます。",
-        )
-        if tax_rate != saved_tax_rate:
-            # 画面を戻さないよう即時反映し、DB へも保存する（失敗時はその場で知らせる）
-            st.session_state["tax_reserve_rate"] = tax_rate
-            if persist_tax_reserve_rate(current_email, tax_rate):
-                st.caption(f"納税リザーブ率 {tax_rate}% で保存しました。")
-            else:
-                st.warning(
-                    "納税リザーブ率をクラウドに保存できませんでした。"
-                    "この画面では反映されていますが、次回ログイン時に元に戻る可能性があります。"
-                )
-        tax_reserve = int(base_profit * (tax_rate / 100.0))
-        free_cash = max(0, base_profit - tax_reserve)
-
-        st.markdown(
-            f"""
-            <div class="balance-card">
-              <div class="balance-label">最優先：納税リザーブ（手をつけないお金）</div>
-              <div class="balance-value">¥{tax_reserve:,}</div>
-              <div class="balance-note">{period_label}の黒字 ¥{base_profit:,} のうち {tax_rate}% ／ 残りの自由配分キャッシュ：¥{free_cash:,}</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        v1, v2, v3 = st.columns(3)
-        w_guard = v1.number_input("守り %", 0, 100, 34)
-        w_grow = v2.number_input("攻め %", 0, 100, 33)
-        w_asset = v3.number_input("育てる %", 0, 100, 33)
-        w_sum = max(1, w_guard + w_grow + w_asset)
-
-        v_guard = int(free_cash * (w_guard / w_sum))
-        v_grow = int(free_cash * (w_grow / w_sum))
-        v_asset = free_cash - v_guard - v_grow
-
-        st.markdown(
-            f"""
-            <div class="vessel-card">
-              <div>
-                <div class="vessel-name">器 A｜守り（手元現金・好機待機）</div>
-                <div class="vessel-sub">配分比率 {w_guard/w_sum*100:.1f}%</div>
-              </div>
-              <div class="vessel-amt">¥{v_guard:,}</div>
-            </div>
-            <div class="vessel-card">
-              <div>
-                <div class="vessel-name">器 B｜攻め（事業・自己投資）</div>
-                <div class="vessel-sub">配分比率 {w_grow/w_sum*100:.1f}%</div>
-              </div>
-              <div class="vessel-amt">¥{v_grow:,}</div>
-            </div>
-            <div class="vessel-card">
-              <div>
-                <div class="vessel-name">器 C｜育てる（長期資産・積立）</div>
-                <div class="vessel-sub">配分比率 {w_asset/w_sum*100:.1f}%</div>
-              </div>
-              <div class="vessel-amt">¥{v_asset:,}</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-# ==========================================
 # タブ5：明細・編集・出力・UN履歴
 # ==========================================
 with tab_data:
@@ -2838,10 +3211,49 @@ with tab_data:
         st.caption("データを取り込むとUN紙幣が貯まります。")
 
 # ==========================================
-# タブ6：UN 運営モニター（管理者専用・匿名統計）
 # ==========================================
-if is_admin:
-    with tab_admin:
+# タブ5：設定（アカウント・契約・運営モニター）
+# ==========================================
+with tab_settings:
+    st.markdown('<div class="section-title">設定</div>', unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="account-line"><span class="un-email">{safe_email_html(current_email)}</span> ・ {html.escape(member_label)}</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f'<div class="balance-strip">現在のステージ：<strong>{html.escape(stage_label)}</strong>'
+        f'　／　保有 UN <strong>{st.session_state["un_balance"]:,} UN</strong></div>',
+        unsafe_allow_html=True,
+    )
+    if st.button("ログアウト", width="stretch", key="un_logout"):
+        clear_login_state()
+        st.rerun()
+    st.caption(
+        "レシート撮影は「撮影」タブから、この画面のまま行えます（別アプリへの移動・再ログインは不要）。"
+        "このブラウザは30日間ログインしたまま開けます。共用の端末では、使い終わりにログアウトしてください。"
+    )
+
+    if is_member:
+        st.markdown('<div class="footer-divider"></div>', unsafe_allow_html=True)
+        with st.expander("ご契約・お支払い情報の確認"):
+            if should_show_stripe_portal(membership_kind):
+                st.caption(
+                    "お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちらからお手続きいただけます。"
+                )
+                portal_url = get_secret("STRIPE_PORTAL_URL")
+                if portal_url:
+                    st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
+                else:
+                    st.caption("契約管理ページのリンクは現在準備中です。")
+            else:
+                # モニター特別枠など、Stripe で決済していない枠では請求管理リンクを出さない
+                st.caption(
+                    membership_portal_note(membership_kind)
+                    or "現在の枠では Stripe 決済は不要です。"
+                )
+
+    # --- UN 運営モニター（管理者専用・匿名統計） -------------------------
+    if is_admin:
         st.markdown('<div class="section-title">UN 運営・匿名データモニター</div>', unsafe_allow_html=True)
         admin_pw = get_secret("ADMIN_PASSWORD")
         if not admin_pw:
@@ -2903,30 +3315,5 @@ if is_admin:
                     cat_sum = pd.DataFrame(categories)
                     if "amount" in cat_sum.columns:
                         cat_sum["amount"] = pd.to_numeric(cat_sum["amount"], errors="coerce").fillna(0).astype(int)
-                    st.bar_chart(cat_sum.set_index("category")["amount"], color="#b08d57")
+                    st.bar_chart(cat_sum.set_index("category")["amount"], color="#C8A96B")
                     st.dataframe(cat_sum, width="stretch", hide_index=True)
-
-
-# ==========================================
-# フッター：ご契約・お支払い情報（控えめなアカウント欄）
-# ==========================================
-# 契約管理はページ下部に静かに置く（画面の主役は「今月の判断」であり、
-# 解約・停止に見える大きなボタンをメイン導線にしない）。
-if is_member:
-    st.markdown('<div class="footer-divider"></div>', unsafe_allow_html=True)
-    with st.expander("ご契約・お支払い情報の確認"):
-        if should_show_stripe_portal(membership_kind):
-            st.caption(
-                "お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちらからお手続きいただけます。"
-            )
-            portal_url = get_secret("STRIPE_PORTAL_URL")
-            if portal_url:
-                st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
-            else:
-                st.caption("契約管理ページのリンクは現在準備中です。")
-        else:
-            # モニター特別枠など、Stripe で決済していない枠では請求管理リンクを出さない
-            st.caption(
-                membership_portal_note(membership_kind)
-                or "現在の枠では Stripe 決済は不要です。"
-            )

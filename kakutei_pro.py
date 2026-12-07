@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import html
 import io
@@ -9,6 +10,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -64,13 +66,34 @@ st.set_page_config(
 # 文字サイズの基準（本文 16px / 補足 13〜14px / 見出し 20px / タップ 44px）は
 # un_common.base_css() に一本化。ここでは色・余白・カードの形だけを足す。
 st.markdown(base_css(), unsafe_allow_html=True)
-st.markdown(
-    """
+
+
+@st.cache_data(show_spinner=False)
+def _pro_hero_data_uri(max_width: int = 1000, quality: int = 82) -> str:
+    """入口の写真を CSS に埋め込む data URI（Pro は昼の入口 1 枚だけ）。"""
+    path = Path(__file__).resolve().parent / "assets" / "hero" / "hero-pro.png"
+    legacy = Path(__file__).resolve().parent / "assets" / "hero" / "hero-pro-receipt.jpg"
+    image_path = path if path.exists() else legacy
+    if not image_path.exists():
+        return ""
+    try:
+        image = Image.open(image_path).convert("RGB")
+        if image.width > max_width:
+            height = int(round(image.height * max_width / image.width))
+            image = image.resize((max_width, height), Image.LANCZOS)
+        buffer = io.BytesIO()
+        image.save(buffer, "JPEG", quality=quality, optimize=True)
+        return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    except Exception:
+        return ""
+
+
+_PRO_THEME_CSS = """
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap');
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
-        background-color: #F4F2EC !important;
-        color: #241F1A;
+        background-color: #F7F4EE !important;
+        color: #221E19;
         font-family: "Noto Sans JP", -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif !important;
     }
     [data-testid="stHeader"],
@@ -161,7 +184,7 @@ st.markdown(
     /* --- ヒーロー（オフホワイト＋細い線の落ち着いた導入） --- */
     .pro-hero {
         background: #FFFFFF;
-        color: #241F1A;
+        color: #221E19;
         padding: 24px 22px 20px;
         border-radius: 26px;
         margin-bottom: 16px;
@@ -181,7 +204,7 @@ st.markdown(
         font-weight: 700;
         letter-spacing: 0.02em;
         margin: 0;
-        color: #1F1B17;
+        color: #1A1512;
     }
     .pro-sub {
         font-size: var(--un-fs-body);
@@ -317,29 +340,22 @@ st.markdown(
         min-height: 46px;
     }
     /* タブも丸い選択バーにする */
-    [data-testid="stTabs"] [data-baseweb="tab-list"] {
+    [data-testid="stTabs"] [role="tablist"] {
         gap: 6px;
         background: transparent;
     }
-    [data-testid="stTabs"] button[data-baseweb="tab"],
-    [data-testid="stTabs"] button[role="tab"],
     [data-testid="stTabs"] [data-testid="stTab"] {
         background: #EFECE5;
         border-radius: 999px !important;
         padding: 8px 18px;
         border: none !important;
         cursor: pointer;
+        color: #4B443B !important;
+        min-height: 44px;
     }
-    [data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"],
-    [data-testid="stTabs"] button[role="tab"][aria-selected="true"],
     [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] {
         background: #E2DDD3 !important;
-    }
-    [data-testid="stTabs"] [data-baseweb="tab-highlight"],
-    [data-testid="stTabs"] [data-baseweb="tab-border"],
-    [data-testid="stTabs"] [data-testid="stTab"]::after {
-        display: none !important;
-        background: transparent !important;
+        color: #221E19 !important;
     }
 
     /* --- 画面下のスポットライト（金持ちのキャッシュフロー） --- */
@@ -371,8 +387,178 @@ st.markdown(
         line-height: 1.9;
         margin-top: 8px;
     }
+    /* ==========================================
+       新しい入口（写真ヒーロー＋3ステップ）
+       ========================================== */
+    .pro-photo-hero {
+        position: relative;
+        min-height: 356px;
+        border-radius: 26px;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        margin: 0 0 14px;
+        background-color: #221E19;
+        background-image:
+            linear-gradient(180deg,
+                rgba(20, 16, 12, 0.18) 0%,
+                rgba(20, 16, 12, 0.02) 34%,
+                rgba(20, 16, 12, 0.55) 66%,
+                rgba(20, 16, 12, 0.90) 100%),
+            url("__HERO_PRO__");
+        background-size: cover;
+        background-position: center 30%;
+        border: 1px solid #E6DFD2;
+        box-shadow: 0 18px 40px rgba(36, 31, 26, 0.10);
+    }
+    .pro-photo-badge {
+        position: absolute;
+        top: 16px;
+        left: 16px;
+        display: inline-block;
+        padding: 7px 14px;
+        border-radius: 999px;
+        background: rgba(247, 244, 238, 0.94);
+        color: #221E19;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        backdrop-filter: blur(8px);
+    }
+    .pro-photo-body { padding: 0 22px 20px; }
+    .pro-photo-brand {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.30em;
+        color: #EADCC2;
+        text-transform: uppercase;
+    }
+    .pro-photo-title {
+        font-size: 32px;
+        font-weight: 700;
+        line-height: 1.32;
+        letter-spacing: 0.02em;
+        color: #FFFFFF;
+        margin-top: 8px;
+        text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
+    }
+    .pro-photo-sub {
+        font-size: 14px;
+        color: #EAE0D1;
+        line-height: 1.75;
+        margin-top: 10px;
+    }
+
+    .step-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 9px;
+        margin: 0 0 14px;
+    }
+    .step-card {
+        background: #FFFFFF;
+        border: 1px solid #EAE5DC;
+        border-radius: 18px;
+        padding: 10px 8px 10px;
+        text-align: center;
+        box-shadow: 0 6px 18px rgba(36, 31, 26, 0.04);
+    }
+    .step-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        border: 1px solid #C8A96B;
+        color: #8C6B3B;
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 15px;
+        font-weight: 600;
+        margin-bottom: 8px;
+    }
+    .step-title { font-size: 15px; font-weight: 700; color: #221E19; }
+    .step-sub {
+        font-size: 13px;
+        color: #6F6659;
+        line-height: 1.55;
+        margin-top: 4px;
+    }
+    .free-note {
+        font-size: 13px;
+        color: #6F6659;
+        line-height: 1.7;
+        margin: 2px 2px 10px;
+    }
+    .login-line {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 18px 2px 8px;
+        color: #8C8275;
+        font-size: 13px;
+        letter-spacing: 0.04em;
+    }
+    .login-line::before,
+    .login-line::after {
+        content: "";
+        height: 1px;
+        background: #E4DFD6;
+        flex: 1;
+    }
+
+    /* --- ベーステーマが夜でも、Pro は昼の面を保つ --- */
+    [data-testid="stAppViewContainer"] [data-baseweb="input"],
+    [data-testid="stAppViewContainer"] [data-baseweb="base-input"],
+    [data-testid="stTextInputRootElement"],
+    [data-testid="stNumberInputContainer"],
+    [data-testid="stAppViewContainer"] textarea,
+    [data-testid="stAppViewContainer"] [data-baseweb="select"] > div {
+        background-color: #FFFFFF !important;
+        border-color: #DCD4C6 !important;
+    }
+    [data-testid="stAppViewContainer"] input,
+    [data-testid="stAppViewContainer"] textarea {
+        color: #221E19 !important;
+        -webkit-text-fill-color: #221E19 !important;
+    }
+    [data-testid="stAppViewContainer"] input::placeholder,
+    [data-testid="stAppViewContainer"] textarea::placeholder {
+        color: #A79C8C !important;
+        -webkit-text-fill-color: #A79C8C !important;
+    }
+    [data-testid="stWidgetLabel"] p,
+    [data-testid="stWidgetLabel"] label,
+    [data-testid="stAppViewContainer"] .stMarkdown p {
+        color: #2B2620;
+    }
+    [data-testid="stCaptionContainer"],
+    [data-testid="stCaptionContainer"] p,
+    .stCaption p {
+        color: #6F6659 !important;
+    }
+    [data-testid="stExpander"] details {
+        background: #FFFFFF !important;
+        border: 1px solid #EAE5DC !important;
+        border-radius: 18px !important;
+    }
+    [data-testid="stExpander"] summary,
+    [data-testid="stExpander"] p,
+    [data-testid="stExpander"] label {
+        color: #221E19 !important;
+    }
+    [data-testid="stAlert"] {
+        background: #FFFFFF !important;
+        color: #221E19 !important;
+        border: 1px solid #EAE5DC !important;
+        border-radius: 16px !important;
+    }
     </style>
-    """,
+"""
+st.markdown(
+    _PRO_THEME_CSS.replace("__HERO_PRO__", _pro_hero_data_uri()),
     unsafe_allow_html=True,
 )
 
@@ -1136,17 +1322,32 @@ def render_free_entry() -> None:
     """無料お試しの入口。メールで登録してから 10 件の無料枠を始める。"""
     st.markdown(
         """
-        <div class="pro-hero">
-          <div class="pro-brand">確定申告 × UN</div>
-          <div class="pro-title">撮るだけ確定申告 Pro</div>
-          <div class="pro-sub">レシートを撮るだけで、経費の明細ができあがります。</div>
+        <div class="pro-photo-hero">
+          <div class="pro-photo-badge">無料お試し ・ 10件まで</div>
+          <div class="pro-photo-body">
+            <div class="pro-photo-brand">KAKUTEI PRO</div>
+            <div class="pro-photo-title">撮るだけ、<br>確定申告</div>
+            <div class="pro-photo-sub">レシートを撮ると、日付・店名・金額まで<br>その場で明細になります。</div>
+          </div>
         </div>
-        <div class="free-card">
-          <div class="free-label">無料お試し ・ 10件まで</div>
-          <div class="free-row on"><span class="free-dot"></span>日付・店名・金額まで、撮るだけで読み取ります</div>
-          <div class="free-row"><span class="free-dot"></span>Excel と画像ZIPで、そのまま保存できます</div>
-          <div class="free-row"><span class="free-dot"></span>メールで登録すると、次回からも続けられます</div>
+        <div class="step-grid">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <div class="step-title">撮る</div>
+            <div class="step-sub">カメラを向けるだけ</div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <div class="step-title">読み取る</div>
+            <div class="step-sub">日付・店名・金額を</div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <div class="step-title">書き出す</div>
+            <div class="step-sub">Excel・画像ZIP</div>
+          </div>
         </div>
+        <div class="free-note">メールで登録すると、次回からも続けられます。クレジットカードは不要です。</div>
         """,
         unsafe_allow_html=True,
     )
@@ -1174,7 +1375,7 @@ def render_free_entry() -> None:
     )
 
     st.markdown(
-        '<div class="free-sep"><span>すでにアカウントをお持ちの方</span></div>',
+        '<div class="login-line"><span>すでにアカウントをお持ちの方はログイン</span></div>',
         unsafe_allow_html=True,
     )
     with st.expander("ログイン（メールアドレスとパスワード）"):
@@ -1182,7 +1383,8 @@ def render_free_entry() -> None:
 
     un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
     st.markdown(
-        '<div class="free-foot">UN メンバーシップは月額 880円／年額 8,800円（税込）。'
+        '<div class="free-foot"><strong>UN メンバーシップなら枚数無制限</strong>'
+        "（月額 880円／年額 8,800円・税込）。"
         "1つの契約で、この「撮るだけ確定申告 Pro」の枚数無制限と"
         f'「<a href="{html.escape(un_url)}" target="_blank" rel="noopener">金持ちのキャッシュフロー（UN）</a>」'
         "の全機能が使えます。</div>",

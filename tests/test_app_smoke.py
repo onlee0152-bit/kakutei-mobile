@@ -310,9 +310,18 @@ class UnCashflowSmokeTest(_AppSmokeBase):
 
         # 会員バッジと3つの判断カード
         self.assertIn("UN Private Member", text)
+        # 新デザイン：主役の数字は「貯蓄できるお金」（前月の固定費を除いた見込み）
+        self.assertIn("貯蓄できるお金", text)
+        self.assertIn("前月の固定費を除いた見込み（使わなければ残る額）", text)
         self.assertIn("今月使っていいお金（目安）", text)
         self.assertIn("納税リザーブ目安", text)
         self.assertIn("安心の余白（Runway）", text)
+        self.assertIn("レシートを撮る", [b.label for b in at.button])
+        # 画面下のナビ（記録・取込／明細／設定も残す）
+        self.assertEqual(
+            ["流れ", "撮影", "記録・取込", "明細", "設定"],
+            [t.label for t in at.tabs if t.label in ("流れ", "撮影", "記録・取込", "明細", "設定")],
+        )
 
         # UN Score と 2つのRunway（今のまま / 会社を辞めたら）
         self.assertIn("UN SCORE", text)
@@ -427,7 +436,9 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         text = _ui_text(at)
 
         self.assertIn("税金と生活費を混ぜない", text)
-        self.assertIn("今月「使っていいお金」が一目でわかる", text)
+        # 新デザインで主役の数字は「今月つかっていいお金」から「貯蓄できるお金」に変わった
+        self.assertIn("今月「貯蓄できるお金」が一目でわかる", text)
+        self.assertIn("貯蓄できるお金", text)
         self.assertNotIn("UN Private Member", text)
         self.assertIn("無料プレビュー", text)
         # 無料ユーザーには契約管理欄を出さない
