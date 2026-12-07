@@ -543,7 +543,8 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         # メール登録ずみの無料ユーザーのステータス（残り件数は「本日」の登録数で数える）
         self.assertIn("無料お試し 本日残り 10/10 件", text)
         self.assertIn("メール登録済み", text)
-        self.assertIn("撮るだけ確定申告 Pro", text)
+        self.assertIn("レシー撮る", text)
+        self.assertNotIn("撮るだけ確定申告 Pro", text)
         # 画面下のスポットライトとログイン導線
         self.assertIn("「金持ちのキャッシュフロー（UN）」を使うと、撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わり", text)
         self.assertIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
@@ -602,7 +603,7 @@ SLOGAN = "友達の間と新しい出会いで「あなたの金銭フロー(金
 
 
 class UnIntegratedProTest(_AppSmokeBase):
-    """UN の中に一体型で入った「撮影（確定申告 Pro）」タブ。"""
+    """UN の中に一体型で入った「撮影（レシー撮る）」タブ。"""
 
     def _run(self, email=MEMBER_EMAIL, user_row=None, extra=None):
         state = {"user_email": email, "access_token": "test-access-token"}
@@ -615,7 +616,7 @@ class UnIntegratedProTest(_AppSmokeBase):
         text = _ui_text(at)
 
         # 別アプリへ移動しないことが伝わる
-        self.assertIn("レシートを撮る（撮るだけ確定申告 Pro）", text)
+        self.assertIn("レシートを撮る（レシー撮る）", text)
         self.assertIn("別のアプリへ移動する必要はありません", text)
         # Pro と同じ「撮影（背面カメラ）＋画像・PDFを選ぶ」で、st.camera_input は使わない
         self.assertFalse(at.camera_input)
@@ -840,6 +841,11 @@ class KakuteiProLoginTest(_AppSmokeBase):
         text = _ui_text(at)
         # 最初の画面は「メールで登録して無料10件」の入口
         self.assertIn("無料お試し ・ 1日10件まで", text)
+        # 入口のヒーローも新しいサービス名「レシー撮る」で出す
+        self.assertIn("レシー撮る", text)
+        self.assertIn("レシートを撮るだけ、確定申告。", text)
+        self.assertNotIn("撮るだけ確定申告 Pro", text)
+        self.assertNotIn("KAKUTEI PRO", text)
         self.assertIn("無料ではじめる", [b.label for b in at.button])
         # 接続診断（Supabase プロジェクトID・テーブル名）は画面に出さない
         self.assertNotIn("接続診断（アカウント・接続先の確認）", [e.label for e in at.expander])

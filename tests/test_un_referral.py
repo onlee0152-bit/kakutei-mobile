@@ -127,6 +127,8 @@ class ReferralCodeTest(unittest.TestCase):
         self.assertIn("twitter.com/intent/tweet", targets["x"])
         self.assertTrue(targets["mail"].startswith("mailto:?"))
         self.assertIn("K7QM2345", share_text(link))
+        self.assertIn("レシー撮る", share_text(link))
+        self.assertNotIn("撮るだけ確定申告", share_text(link))
         self.assertEqual(share_targets(""), {})
 
     def test_self_referral_is_detected(self):

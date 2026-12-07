@@ -1,6 +1,6 @@
 """友達紹介（招待）と「1日10件まで無料」の計算をまとめた純粋モジュール。
 
-Pro（撮るだけ確定申告）と UN（金持ちのキャッシュフロー）の両方から使う。
+Pro（レシー撮る）と UN（金持ちのキャッシュフロー）の両方から使う。
 
 - 1日の無料枠: 日本時間（JST）の「今日」に登録した件数で数える。日付が変われば 0 に戻る。
 - 友達紹介: 招待リンク（?ref=CODE）から登録した人と、招待した人の両方に
@@ -182,7 +182,7 @@ def referral_link(base_url: str, code) -> str:
 
 def share_text(link: str) -> str:
     text = (
-        "撮るだけ確定申告 Pro と UN（金持ちのキャッシュフロー）。"
+        "レシー撮ると UN（金持ちのキャッシュフロー）。"
         "このリンクから登録すると、お互いに1ヶ月無料になります。"
     )
     return f"{text} {link}".strip()
@@ -198,7 +198,7 @@ def share_targets(link: str) -> dict:
         "x": "https://twitter.com/intent/tweet?" + urllib.parse.urlencode({"text": text}),
         "mail": "mailto:?"
         + urllib.parse.urlencode(
-            {"subject": "撮るだけ確定申告 Pro（友達紹介）", "body": text}
+            {"subject": "レシー撮る（友達紹介）", "body": text}
         ),
     }
 

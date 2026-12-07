@@ -1,4 +1,4 @@
-"""レシート・PDF の読み取り（撮るだけ確定申告 Pro）を両アプリで共有する。
+"""レシート・PDF の読み取り（レシー撮る）を両アプリで共有する。
 
 - `kakutei_pro.py`（単体の無料版・10件まで）
 - `un_cashflow.py`（UN メンバー向けの一体型タブ）
@@ -200,7 +200,7 @@ def receipt_to_transaction(
 ) -> dict:
     """un_transactions の1行にする（Pro / UN 一体型の共通保存形）。
 
-    source は 'kakutei_pro' にして、UN の明細でも「確定申告 Pro 由来」と分かるようにする。
+    source は 'kakutei_pro' にして、UN の明細でも「レシー撮る由来」と分かるようにする。
     amount が 0 の行は作らない（呼び出し側で弾く）。
     """
     item = normalize_receipt(parsed)

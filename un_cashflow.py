@@ -911,11 +911,11 @@ st.markdown(
 )
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
-# 単体版の撮るだけ確定申告 Pro（無料 10 件）。Secrets の PRO_APP_URL で差し替え可。
+# 単体版のレシー撮る（無料 10 件）。Secrets の PRO_APP_URL で差し替え可。
 DEFAULT_PRO_APP_URL = "https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app/"
 # 明細の「出所」表示。どこから入ったお金・経費かを一目で分かるようにする。
 SOURCE_LABELS = {
-    "kakutei_pro": "確定申告Pro",
+    "kakutei_pro": "レシー撮る",
     "screenshot": "スクショ",
     "excel_import": "CSV取込",
     "un_edit": "明細で追加",
@@ -1282,7 +1282,7 @@ def render_upgrade_gate(email: str, feature_name: str):
         <div class="upgrade-box">
           <div class="upgrade-title">UN メンバーシップ限定機能：{feature_name}</div>
           <div class="upgrade-desc">
-            1つのアカウントで<strong>「撮るだけ確定申告 Pro（枚数無制限）」</strong>と
+            1つのアカウントで<strong>「レシー撮る（枚数無制限）」</strong>と
             <strong>「UN｜金持ちのキャッシュフロー（全機能）」</strong>の両方がすべて解放されます。<br>
             年間プランは更新日の<strong>1ヶ月前まで</strong>いつでもマイページから自動更新を停止できます。
           </div>
@@ -1977,7 +1977,7 @@ def persist_tax_reserve_rate(email: str, rate: int) -> bool:
 
 
 # ==========================================
-# 一体型：撮るだけ確定申告 Pro（レシート撮影・経費入力）
+# 一体型：レシー撮る（レシート撮影・経費入力）
 # ==========================================
 # UN の中からそのまま使えるようにした Pro の機能。
 # 保存先は UN と同じ un_transactions（source='kakutei_pro'）なので、
@@ -2046,7 +2046,7 @@ def analyze_and_store_receipt(
     added = save_transactions_to_db(email, [row])
     done.add(digest)
     if added:
-        award_un_db(email, RECEIPT_UN_REWARD, f"確定申告Pro連携（{row['partner'] or 'レシート'}）")
+        award_un_db(email, RECEIPT_UN_REWARD, f"レシー撮る連携（{row['partner'] or 'レシート'}）")
         if keep_image:
             # 変換できなかった HEIC などは元のまま残す（拡張子も元に合わせる）
             if receipt_pdf:
@@ -2270,7 +2270,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                         st.caption(f"サーバーの応答: {exc}")
 
     with tab_signup:
-        st.caption("確定申告 Pro と共通のアカウントです。登録すると専用のデータ領域が作成されます。")
+        st.caption("レシー撮ると共通のアカウントです。登録すると専用のデータ領域が作成されます。")
         with st.form("signup_form"):
             new_email = st.text_input("メールアドレス", placeholder="example@gmail.com", key="su_email")
             new_pw = st.text_input("パスワード（6文字以上）", type="password", key="su_pw")
@@ -2655,7 +2655,7 @@ with tab_dash:
         )
 
     if not is_member:
-        render_upgrade_gate(current_email, "全機能の解放（確定申告 Pro 無制限 ＋ UN フル機能）")
+        render_upgrade_gate(current_email, "全機能の解放（レシー撮る無制限 ＋ UN フル機能）")
 
     # --- ゴールドの主ボタン（撮影へ） ------------------------------------
     def _open_capture_view() -> None:
@@ -2830,11 +2830,11 @@ with tab_dash:
                 unsafe_allow_html=True,
             )
 
-# タブ2：撮影（撮るだけ確定申告 Pro 一体型）
+# タブ2：撮影（レシー撮る一体型）
 # ==========================================
 with tab_capture:
     st.markdown(
-        '<div class="section-title">レシートを撮る（撮るだけ確定申告 Pro）</div>',
+        '<div class="section-title">レシートを撮る（レシー撮る）</div>',
         unsafe_allow_html=True,
     )
     if not is_member:
@@ -2842,10 +2842,10 @@ with tab_capture:
             "レシート撮影と経費入力は UN メンバーシップの機能です。"
             "撮った経費は、そのまま 流れ・明細・確定申告 の数字に反映されます。"
         )
-        render_upgrade_gate(current_email, "レシート撮影・経費入力（撮るだけ確定申告 Pro 一体型）")
+        render_upgrade_gate(current_email, "レシート撮影・経費入力（レシー撮る一体型）")
         pro_app_url = get_secret("PRO_APP_URL") or DEFAULT_PRO_APP_URL
         st.caption(
-            f"無料で試す場合は、単体版の [撮るだけ確定申告 Pro]({pro_app_url}) が"
+            f"無料で試す場合は、単体版の [レシー撮る]({pro_app_url}) が"
             f"1日 {RECEIPT_FREE_LIMIT} 件まで無料で使えます。"
         )
     else:
@@ -3271,7 +3271,7 @@ with tab_import:
 
         st.markdown("")
         with st.expander("過去のExcel / CSVデータを一括取り込み（移行・バックアップ用）"):
-            st.caption("確定申告 Pro で作成した過去の Excel / CSV がある場合は、ここからまとめて合体できます（重複は自動でスキップ）。")
+            st.caption("レシー撮るで作成した過去の Excel / CSV がある場合は、ここからまとめて合体できます（重複は自動でスキップ）。")
             excel_files = st.file_uploader(
                 "Excel・CSVを選択",
                 type=["xlsx", "csv"],

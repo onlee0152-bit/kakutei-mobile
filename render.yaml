@@ -2,7 +2,7 @@
 #
 # ねらい:
 #   - 有料メンバーが使う UN だけを Render（$7/月）に置き、12時間・15分の自動スリープをなくす。
-#   - 無料お試しの入口「撮るだけ確定申告 Pro」は Streamlit Community Cloud（$0）のまま。
+#   - 無料お試しの入口「レシー撮る」は Streamlit Community Cloud（$0）のまま。
 #     Pro は 12 時間アクセスがないと眠るので、必要なら外部から起こす（README 参照）。
 #
 # 使い方: Render の「New +」→「Blueprint」→ このリポジトリを選ぶ。

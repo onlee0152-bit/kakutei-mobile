@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>撮るだけ確定申告 Pro</title>
+  <title>レシー撮る</title>
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="確定申告 Pro" />
+  <meta name="apple-mobile-web-app-title" content="レシー撮る" />
   <style>
     body {
       margin: 0;
@@ -54,7 +54,7 @@
 </head>
 <body>
   <div class="box">
-    <div class="title">撮るだけ確定申告 Pro</div>
+    <div class="title">レシー撮る</div>
     <div class="desc">アプリへ移動しています。自動で開かない場合は下のボタンを押してください。</div>
     <a id="launch-link" class="btn" href="https://あなたのアプリURL.streamlit.app">アプリを開く</a>
   </div>

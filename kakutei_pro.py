@@ -80,7 +80,7 @@ except ImportError:
     stripe = None
 
 st.set_page_config(
-    page_title="撮るだけ確定申告 Pro",
+    page_title="レシー撮る",
     page_icon="UN",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -1426,7 +1426,7 @@ def sync_records_to_un(items: list[dict]) -> int:
     added = len(res) if isinstance(res, list) else 0
     if added > 0:
         bonus_un = added * 20
-        reason = f"確定申告Pro自動連携（{added}件）"
+        reason = f"レシー撮る自動連携（{added}件）"
         users = un_rest_request("GET", "un_users", {"user_email": f"eq.{email}", "select": "user_email"})
         if not users:
             un_rest_request(
@@ -1696,9 +1696,9 @@ def render_free_entry() -> None:
         <div class="pro-photo-hero">
           <div class="pro-photo-badge">{html.escape(free_badge_text(FREE_DAILY_LIMIT))}</div>
           <div class="pro-photo-body">
-            <div class="pro-photo-brand">KAKUTEI PRO</div>
-            <div class="pro-photo-title">撮るだけ、<br>確定申告</div>
-            <div class="pro-photo-sub">レシートを撮ると、日付・店名・金額まで<br>その場で明細になります。</div>
+            <div class="pro-photo-brand">確定申告 × UN</div>
+            <div class="pro-photo-title">レシー撮る</div>
+            <div class="pro-photo-sub">レシートを撮るだけ、確定申告。<br>日付・店名・金額まで、その場で明細になります。</div>
           </div>
         </div>
         <div class="step-grid">
@@ -1762,7 +1762,7 @@ def render_free_entry() -> None:
     st.markdown(
         '<div class="free-foot"><strong>UN メンバーシップなら枚数無制限</strong>'
         "（月額 880円／年額 8,800円・税込）。"
-        "1つの契約で、この「撮るだけ確定申告 Pro」の枚数無制限と"
+        "1つの契約で、この「レシー撮る」の枚数無制限と"
         f'「<a href="{html.escape(un_url)}" target="_blank" rel="noopener">金持ちのキャッシュフロー（UN）</a>」'
         "の全機能が使えます。</div>",
         unsafe_allow_html=True,
@@ -2153,7 +2153,7 @@ st.markdown(
     f"""
     <div class="pro-hero">
       <div class="pro-brand">確定申告 × UN</div>
-      <div class="pro-title">撮るだけ確定申告 Pro</div>
+      <div class="pro-title">レシー撮る</div>
       <div class="pro-sub">レシートを撮るだけ。確定申告の「あとでやる」をゼロに。</div>
       <div class="pro-status">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
     </div>
@@ -2449,7 +2449,7 @@ if logged_in:
         if not st.session_state["is_pro"]:
             st.caption("UN メンバーシップ（年額 8,800円・2ヶ月分お得 ／ 月額 880円・税込）")
             st.caption(
-                "1つの契約で「確定申告 Pro（枚数無制限）」と「UN｜金持ちのキャッシュフロー」の両方が使えます。"
+                "1つの契約で「レシー撮る（枚数無制限）」と「UN｜金持ちのキャッシュフロー」の両方が使えます。"
             )
             yearly_url = build_checkout_url(
                 get_secret("STRIPE_URL_YEARLY", get_secret("STRIPE_URL")), logged_email
@@ -2538,7 +2538,7 @@ else:
                         except Exception as exc:
                             st.error(f"登録できませんでした：{auth_error_hint(exc)}")
 
-        st.caption("メンバーシップのお申し込み（1つの契約で、確定申告 Pro の枚数無制限と UN の全機能が使えます）")
+        st.caption("メンバーシップのお申し込み（1つの契約で、レシー撮るの枚数無制限と UN の全機能が使えます）")
         yearly_url = build_checkout_url(get_secret("STRIPE_URL_YEARLY", get_secret("STRIPE_URL")))
         monthly_url = build_checkout_url(get_secret("STRIPE_URL_MONTHLY"))
         c1, c2 = st.columns(2)
