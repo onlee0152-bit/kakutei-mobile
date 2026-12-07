@@ -1,0 +1,85 @@
+# Render Blueprint（常時起動ホスト）
+# リポジトリ直下に置き、Render の「New +」→「Blueprint」でこのリポジトリを選ぶと
+# 下の 2 サービス（UN / Pro）がまとめて作られる。
+# 料金: plan 0.5c-512mb = 1 サービスあたり月 $7（0.5 CPU / 512MB）。
+#       このファイルは 2 サービスを作るので合計 月 $14。
+#       Free プランは 15 分無通信でスリープするため、常時起動には使わない。
+services:
+  # --- 金持ちのキャッシュフロー（UN） ---
+  - type: web
+    name: un-cashflow
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: 0.5c-512mb
+    region: singapore
+    healthCheckPath: /_stcore/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: APP_FILE
+        value: un_cashflow.py
+      - key: THEME_FILE
+        value: deploy/themes/un.toml
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - fromGroup: kakutei-common
+      # 自分の公開 URL（ログイン確認メールの戻り先など）。デプロイ後に確定させる
+      - key: UN_APP_URL
+        sync: false
+      - key: PRO_APP_URL
+        sync: false
+
+  # --- 撮るだけ確定申告 Pro ---
+  - type: web
+    name: kakutei-pro
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: 0.5c-512mb
+    region: singapore
+    healthCheckPath: /_stcore/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: APP_FILE
+        value: kakutei_pro.py
+      - key: THEME_FILE
+        value: deploy/themes/pro.toml
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - fromGroup: kakutei-common
+      - key: PRO_APP_URL
+        sync: false
+      - key: UN_APP_URL
+        sync: false
+
+envVarGroups:
+  # 2 サービス共通の秘密情報。sync: false のキーは Render ダッシュボードで
+  # 1 回だけ入力する（Blueprint 適用後に「Environment」画面から）。
+  - name: kakutei-common
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_URL
+        sync: false
+      - key: STRIPE_URL_MONTHLY
+        sync: false
+      - key: STRIPE_URL_YEARLY
+        sync: false
+      - key: STRIPE_PORTAL_URL
+        sync: false
+      - key: STRIPE_PRICE_IDS
+        sync: false
+      - key: STRIPE_PRODUCT_IDS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: MONITOR_EMAILS
+        sync: false
