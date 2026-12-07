@@ -373,6 +373,13 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertNotIn(MEMBER_EMAIL, text)
         self.assertNotIn("mailto", text)
 
+    def test_capture_cta_opens_the_capture_view(self):
+        """ホームの「レシートを撮る」から、そのまま撮影タブへ移る（新デザインの主導線）。"""
+        at = self._run(MEMBER_EMAIL)
+        next(b for b in at.button if b.label == "レシートを撮る").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual("撮影", at.session_state["un_view"])
+
     def test_add_fixed_expense_item_saves_and_lists(self):
         at = self._run(MEMBER_EMAIL)
         next(s for s in at.selectbox if s.label == "種別").set_value("固定費（家賃・通信費等）")

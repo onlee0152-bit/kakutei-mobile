@@ -2400,9 +2400,17 @@ with tab_dash:
         render_upgrade_gate(current_email, "全機能の解放（確定申告 Pro 無制限 ＋ UN フル機能）")
 
     # --- ゴールドの主ボタン（撮影へ） ------------------------------------
-    if st.button("レシートを撮る", type="primary", width="stretch", key="un_home_capture"):
+    def _open_capture_view() -> None:
+        # コールバックで先にタブの値を変える（rerun 後に「流れ」へ戻らないように）
         st.session_state["un_view"] = VIEW_CAPTURE
-        st.rerun()
+
+    st.button(
+        "レシートを撮る",
+        type="primary",
+        width="stretch",
+        key="un_home_capture",
+        on_click=_open_capture_view,
+    )
     st.markdown(
         '<div class="capture-note">撮るだけで、明細とこの数字がいっしょに整います。</div>',
         unsafe_allow_html=True,
