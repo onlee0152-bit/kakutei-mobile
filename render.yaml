@@ -1,0 +1,69 @@
+# Render Blueprint — UN（金持ちのキャッシュフロー）だけを常時起動で置く
+#
+# ねらい:
+#   - 有料メンバーが使う UN だけを Render（$7/月）に置き、12時間・15分の自動スリープをなくす。
+#   - 無料お試しの入口「撮るだけ確定申告 Pro」は Streamlit Community Cloud（$0）のまま。
+#     Pro は 12 時間アクセスがないと眠るので、必要なら外部から起こす（README 参照）。
+#
+# 使い方: Render の「New +」→「Blueprint」→ このリポジトリを選ぶ。
+#         `un-cashflow` 1 サービスだけが作られる。
+services:
+  - type: web
+    name: un-cashflow
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Starter = 0.5 CPU / 512MB、月 $7（固定）。画像処理で OOM になる場合だけ standard へ。
+    plan: starter
+    region: singapore
+    healthCheckPath: /_stcore/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: APP_FILE
+        value: un_cashflow.py
+      - key: THEME_FILE
+        value: deploy/themes/un.toml
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - fromGroup: kakutei-common
+      # 自分の公開 URL（ログイン確認メールの戻り先など）。デプロイ後に確定させる。
+      # 例: https://un-cashflow.onrender.com
+      - key: UN_APP_URL
+        sync: false
+      # Pro は Streamlit Community Cloud のまま。UN から Pro へ案内するときの URL。
+      - key: PRO_APP_URL
+        value: https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app/
+
+# 2 サービス共通だった秘密情報。UN だけでも同じキーを使う（Pro と同じ Supabase /
+# Stripe を見るため、値は Streamlit Cloud の Secrets と同じものを入れる）。
+# `sync: false` のキーは、Blueprint 適用後に Render ダッシュボードの
+# 「Environment」画面で 1 回だけ入力する。
+envVarGroups:
+  - name: kakutei-common
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_URL
+        sync: false
+      - key: STRIPE_URL_MONTHLY
+        sync: false
+      - key: STRIPE_URL_YEARLY
+        sync: false
+      - key: STRIPE_PORTAL_URL
+        sync: false
+      - key: STRIPE_PRICE_IDS
+        sync: false
+      - key: STRIPE_PRODUCT_IDS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: MONITOR_EMAILS
+        sync: false

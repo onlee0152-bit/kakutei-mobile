@@ -1,0 +1,13 @@
+# 秘密情報はイメージに入れない（起動時に環境変数から作る）
+.streamlit/secrets.toml
+.streamlit/secrets.toml.*
+
+.git
+.gitignore
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+tool-results/
+*.log
+.DS_Store

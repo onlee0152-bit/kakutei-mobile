@@ -589,24 +589,32 @@ def lookup_membership(
 MEMBERSHIP_STRIPE = "stripe"      # 実際に Stripe で契約している顧客
 MEMBERSHIP_MONITOR = "monitor"    # モニター特別枠（Stripe 契約なし）
 MEMBERSHIP_PASSCODE = "passcode"  # パスコードで解放した枠（Stripe 契約なし）
+MEMBERSHIP_TRIAL = "trial"        # 友達紹介の無料体験（trial_ends_at が未来）
 MEMBERSHIP_FREE = "free"          # 無料プレビュー
 
 MONITOR_PORTAL_NOTE = "モニター特別枠としてご利用中です（Stripe決済不要）"
 PASSCODE_PORTAL_NOTE = "パスコード枠としてご利用中です（Stripe決済不要）"
+TRIAL_PORTAL_NOTE = "友達紹介の無料体験中です（お支払いの手続きは不要です）"
 
 
-def classify_membership(email, monitor_emails=(), stripe_member: bool = False) -> str:
-    """会員の種類を返す（stripe / monitor / free）。
+def classify_membership(
+    email, monitor_emails=(), stripe_member: bool = False, trial_active: bool = False
+) -> str:
+    """会員の種類を返す（stripe / monitor / trial / free）。
 
     Stripe で有効な契約が確認できた人を最優先で MEMBERSHIP_STRIPE とする。
     モニター枠の人でも実際に Stripe で契約していれば、解約やカード変更の
     導線を消さないよう Stripe 顧客として扱う。
+    友達紹介の無料体験中（trial_active）の人は、Stripe 契約がなくても
+    MEMBERSHIP_TRIAL として会員と同じ機能を使える。
     """
     if stripe_member:
         return MEMBERSHIP_STRIPE
     em = clean_text(email).lower()
     if em and em in {clean_text(m).lower() for m in (monitor_emails or ())}:
         return MEMBERSHIP_MONITOR
+    if trial_active:
+        return MEMBERSHIP_TRIAL
     return MEMBERSHIP_FREE
 
 
@@ -622,6 +630,8 @@ def membership_portal_note(kind: str) -> str:
         return MONITOR_PORTAL_NOTE
     if normalized == MEMBERSHIP_PASSCODE:
         return PASSCODE_PORTAL_NOTE
+    if normalized == MEMBERSHIP_TRIAL:
+        return TRIAL_PORTAL_NOTE
     return ""
 
 

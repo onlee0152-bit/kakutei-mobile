@@ -1,0 +1,9 @@
+# UN（夜）テーマ — 深いネイビー × シャンパンゴールド
+# 使い方: streamlit run un_cashflow.py --theme.base deploy/themes/un.toml
+[theme]
+base = "dark"
+primaryColor = "#C8A96B"
+backgroundColor = "#0A131C"
+secondaryBackgroundColor = "#101E2A"
+textColor = "#F4EFE6"
+baseFontSize = 17

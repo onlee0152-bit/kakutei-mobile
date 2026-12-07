@@ -141,6 +141,28 @@ class _FakeSupabaseHandler(BaseHTTPRequestHandler):
             _STATE.setdefault("leads", []).append(payload)
             self._send_json({})
             return
+        if "rpc/un_referral_status" in self.path:
+            _STATE.setdefault("referral_status_calls", []).append(self.path)
+            payload = _STATE.get("referral_status_payload")
+            if payload is None:
+                self._send_json([], status=404)
+            else:
+                self._send_json(payload)
+            return
+        if "rpc/un_referral_claim" in self.path:
+            try:
+                payload = json.loads(body or b"{}")
+            except ValueError:
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            _STATE.setdefault("claims", []).append(payload)
+            response = _STATE.get("referral_claim_payload")
+            if response is None:
+                self._send_json([], status=404)
+            else:
+                self._send_json(response)
+            return
         if "/auth/v1/" in self.path:
             try:
                 payload = json.loads(body or b"{}")
@@ -239,13 +261,28 @@ def _main_order(at):
 
 @unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
 class _AppSmokeBase(unittest.TestCase):
-    def run_app(self, filename: str, session_state: dict, user_row: dict | None = None):
+    def run_app(
+        self,
+        filename: str,
+        session_state: dict,
+        user_row: dict | None = None,
+        referral_status: dict | None = None,
+        referral_claim: dict | None = None,
+        query_params: dict | None = None,
+    ):
         # 各アプリ実行のたびに DB のユーザー行を初期値に戻す（テスト間の独立性）
         _STATE["user_row"] = copy.deepcopy(user_row or USER_ROW)
         _STATE["writes"] = []
         _STATE["leads"] = []
         _STATE["signups"] = []
+        _STATE["claims"] = []
+        _STATE["referral_status_calls"] = []
+        # 友達紹介の RPC: 既定は「準備中」（404）。テストごとに応答を差し替える。
+        _STATE["referral_status_payload"] = copy.deepcopy(referral_status)
+        _STATE["referral_claim_payload"] = copy.deepcopy(referral_claim)
         at = AppTest.from_file(str(REPO / filename), default_timeout=90)
+        for key, value in (query_params or {}).items():
+            at.query_params[key] = value
         for key, value in session_state.items():
             at.session_state[key] = value
         at.run()
@@ -310,9 +347,18 @@ class UnCashflowSmokeTest(_AppSmokeBase):
 
         # 会員バッジと3つの判断カード
         self.assertIn("UN Private Member", text)
+        # 新デザイン：主役の数字は「貯蓄できるお金」（前月の固定費を除いた見込み）
+        self.assertIn("貯蓄できるお金", text)
+        self.assertIn("前月の固定費を除いた見込み（使わなければ残る額）", text)
         self.assertIn("今月使っていいお金（目安）", text)
         self.assertIn("納税リザーブ目安", text)
         self.assertIn("安心の余白（Runway）", text)
+        self.assertIn("レシートを撮る", [b.label for b in at.button])
+        # 画面下のナビ（記録・取込／明細／設定も残す）
+        self.assertEqual(
+            ["流れ", "撮影", "記録・取込", "明細", "設定"],
+            [t.label for t in at.tabs if t.label in ("流れ", "撮影", "記録・取込", "明細", "設定")],
+        )
 
         # UN Score と 2つのRunway（今のまま / 会社を辞めたら）
         self.assertIn("UN SCORE", text)
@@ -363,6 +409,13 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         # メールアドレスは生のまま描画しない（mailto 自動リンク防止）
         self.assertNotIn(MEMBER_EMAIL, text)
         self.assertNotIn("mailto", text)
+
+    def test_capture_cta_opens_the_capture_view(self):
+        """ホームの「レシートを撮る」から、そのまま撮影タブへ移る（新デザインの主導線）。"""
+        at = self._run(MEMBER_EMAIL)
+        next(b for b in at.button if b.label == "レシートを撮る").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual("撮影", at.session_state["un_view"])
 
     def test_add_fixed_expense_item_saves_and_lists(self):
         at = self._run(MEMBER_EMAIL)
@@ -427,7 +480,9 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         text = _ui_text(at)
 
         self.assertIn("税金と生活費を混ぜない", text)
-        self.assertIn("今月「使っていいお金」が一目でわかる", text)
+        # 新デザインで主役の数字は「今月つかっていいお金」から「貯蓄できるお金」に変わった
+        self.assertIn("今月「貯蓄できるお金」が一目でわかる", text)
+        self.assertIn("貯蓄できるお金", text)
         self.assertNotIn("UN Private Member", text)
         self.assertIn("無料プレビュー", text)
         # 無料ユーザーには契約管理欄を出さない
@@ -485,8 +540,8 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
 
-        # メール登録ずみの無料ユーザーのステータス（残り件数）
-        self.assertIn("無料お試し 残り 9/10 件", text)
+        # メール登録ずみの無料ユーザーのステータス（残り件数は「本日」の登録数で数える）
+        self.assertIn("無料お試し 本日残り 10/10 件", text)
         self.assertIn("メール登録済み", text)
         self.assertIn("撮るだけ確定申告 Pro", text)
         # 画面下のスポットライトとログイン導線
@@ -784,7 +839,7 @@ class KakuteiProLoginTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         # 最初の画面は「メールで登録して無料10件」の入口
-        self.assertIn("無料お試し ・ 10件まで", text)
+        self.assertIn("無料お試し ・ 1日10件まで", text)
         self.assertIn("無料ではじめる", [b.label for b in at.button])
         # 接続診断（Supabase プロジェクトID・テーブル名）は画面に出さない
         self.assertNotIn("接続診断（アカウント・接続先の確認）", [e.label for e in at.expander])
@@ -817,7 +872,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し ・ 10件まで", text)
+        self.assertIn("無料お試し ・ 1日10件まで", text)
         self.assertIn("メールで登録すると、次回からも続けられます", text)
         self.assertIn("ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります", text)
         self.assertEqual(["無料ではじめる", "メンバーログイン"], [b.label for b in at.button])
@@ -847,14 +902,14 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         )
         text = _ui_text(at)
         # メール確認待ちでも、今すぐ 10 件の無料枠で始められる
-        self.assertIn("今すぐ10件まで無料でお使いいただけます", text)
+        self.assertIn("今すぐ1日10件まで無料でお使いいただけます", text)
         # 確認メールのリンクは Pro に戻る（?verified=1）
         self.assertEqual(1, len(_STATE["signups"]))
         self.assertIn(
             "redirect_to=https%3A%2F%2Fkakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app%2F%3Fverified%3D1",
             _STATE["signups"][0],
         )
-        self.assertIn("無料お試し 残り 10/10 件 ・ メール登録済み", text)
+        self.assertIn("無料お試し 本日残り 10/10 件 ・ メール登録済み", text)
         self.assertIn("登録", [t.label for t in at.tabs])
         self.assertIn("ブラウザを更新・終了すると消えます", text)
 
@@ -867,7 +922,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("は登録済みでした。無料お試しをそのまま使えます", text)
-        self.assertIn("無料お試し 残り 10/10 件", text)
+        self.assertIn("無料お試し 本日残り 10/10 件", text)
 
     def test_short_password_is_rejected_and_nothing_is_stored(self):
         at = self.run_app("kakutei_pro.py", {})
@@ -889,7 +944,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         )
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し 残り 10/10 件", text)
+        self.assertIn("無料お試し 本日残り 10/10 件", text)
         self.assertNotIn("無料ではじめる", [b.label for b in at.button])
 
     def test_member_and_logged_in_users_skip_the_entry(self):
@@ -1041,6 +1096,206 @@ class LoginPersistenceTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {"pro_free_email": FREE_EMAIL})
         self.assertEqual([], list(at.exception))
         self.assertIn("ブラウザを更新・終了すると消えます", _ui_text(at))
+
+
+def _jst_day(offset_days: int = 0) -> str:
+    """日本時間の今日（offset 日ずらす）を YYYY-MM-DD で。"""
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone(timedelta(hours=9))) + timedelta(days=offset_days)).strftime(
+        "%Y-%m-%d"
+    )
+
+
+def _iso_in_days(days: float) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+
+
+PRO_URL = "https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app"
+
+
+@unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
+class ProDailyFreeLimitTest(_AppSmokeBase):
+    """無料お試しは「1日（日本時間）10件」まで。日付が変わればまた10件使える。"""
+
+    def _free_state(self, count: int, date: str) -> dict:
+        return {
+            "pro_free_email": FREE_EMAIL,
+            "pro_daily_usage": {FREE_EMAIL: {"date": date, "count": count}},
+        }
+
+    def test_ten_records_today_stops_upload(self):
+        at = self.run_app("kakutei_pro.py", self._free_state(10, _jst_day()))
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("無料お試し 本日残り 0/10 件", text)
+        self.assertIn("本日の無料お試し（1日10件）に達しました", text)
+        # 上限に達した日は、撮影・選択の口を出さない
+        self.assertEqual([], list(at.file_uploader))
+
+    def test_previous_day_usage_resets_to_ten(self):
+        at = self.run_app("kakutei_pro.py", self._free_state(10, _jst_day(-1)))
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("無料お試し 本日残り 10/10 件", text)
+        self.assertNotIn("本日の無料お試し（1日10件）に達しました", text)
+        self.assertTrue(len(at.file_uploader) > 0)
+
+    def test_members_are_not_limited(self):
+        state = self._free_state(10, _jst_day())
+        state.update(
+            {
+                "un_sync_email": FREE_EMAIL,
+                "un_access_token": "test-access-token",
+                "is_pro": True,
+                "pro_membership_kind": "stripe",
+                "pro_plan_label": "UN メンバーシップ有効中（月額プラン）",
+            }
+        )
+        at = self.run_app("kakutei_pro.py", state)
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("UN メンバーシップ有効中", text)
+        self.assertNotIn("本日の無料お試し（1日10件）に達しました", text)
+        self.assertTrue(len(at.file_uploader) > 0)
+
+
+@unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
+class ProReferralTest(_AppSmokeBase):
+    """友達紹介：招待リンクの共有と、?ref= からの1ヶ月無料体験（最大3ヶ月）。"""
+
+    LOGGED_IN = {
+        "pro_free_email": FREE_EMAIL,
+        "un_sync_email": FREE_EMAIL,
+        "un_access_token": "test-access-token",
+    }
+
+    def test_invite_link_and_share_buttons_are_shown(self):
+        at = self.run_app(
+            "kakutei_pro.py",
+            dict(self.LOGGED_IN),
+            referral_status={
+                "code": "K7QM2345",
+                "trial_ends_at": None,
+                "invite_count": 0,
+            },
+        )
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander])
+        self.assertIn(f"{PRO_URL}/?ref=K7QM2345", text)
+        self.assertIn("LINE", [b.label for b in at.link_button])
+        self.assertIn("メール", [b.label for b in at.link_button])
+        self.assertIn("招待1人ごとに1ヶ月、最大3ヶ月まで", text)
+        self.assertIn("まだ無料体験は始まっていません", text)
+
+    def test_ref_link_claims_month_trial_for_both_sides(self):
+        trial_end = _iso_in_days(30)
+        at = self.run_app(
+            "kakutei_pro.py",
+            dict(self.LOGGED_IN),
+            referral_status={
+                "code": "K7QM2345",
+                "trial_ends_at": trial_end,
+                "invite_count": 0,
+            },
+            referral_claim={
+                "ok": True,
+                "reason": "ok",
+                "trial_ends_at": trial_end,
+                "inviter_trial_ends_at": trial_end,
+                "invite_count": 1,
+            },
+            query_params={"ref": "K7QM2345"},
+        )
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        # 招待コードは1回だけ使う
+        self.assertEqual([{"p_code": "K7QM2345"}], _STATE["claims"])
+        self.assertIn("友達紹介の特典を受け取りました", text)
+        # 体験中は UN メンバーと同じく枚数無制限
+        self.assertTrue(at.session_state["is_pro"])
+        self.assertIn("UN Member", text)
+        self.assertIn("友達紹介トライアル 残り", text)
+        self.assertNotIn("本日の無料お試し（1日10件）に達しました", text)
+
+    def test_self_referral_is_rejected(self):
+        at = self.run_app(
+            "kakutei_pro.py",
+            dict(self.LOGGED_IN),
+            referral_status={"code": "K7QM2345", "trial_ends_at": None, "invite_count": 0},
+            referral_claim={"ok": False, "reason": "self_referral"},
+            query_params={"ref": "K7QM2345"},
+        )
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("自分の招待リンクは使えません", text)
+        self.assertFalse(at.session_state["is_pro"])
+
+    def test_invite_is_remembered_across_email_confirmation(self):
+        """確認メールをはさんで翌日にログインしても、Cookie に残した招待コードで受け取れる。"""
+        from un_session import encode_session, encode_text
+
+        trial_end = _iso_in_days(30)
+        at = self.run_app(
+            "kakutei_pro.py",
+            {
+                "_un_test_cookies": {
+                    "pro_login": encode_session(FREE_EMAIL, VALID_REFRESH_TOKEN),
+                    "pro_ref": encode_text("K7QM2345"),
+                }
+            },
+            referral_status={
+                "code": "K7QM2345",
+                "trial_ends_at": trial_end,
+                "invite_count": 0,
+            },
+            referral_claim={
+                "ok": True,
+                "reason": "ok",
+                "trial_ends_at": trial_end,
+                "inviter_trial_ends_at": trial_end,
+                "invite_count": 1,
+            },
+        )
+        self.assertEqual([], list(at.exception))
+        self.assertEqual([{"p_code": "K7QM2345"}], _STATE["claims"])
+        self.assertTrue(at.session_state["is_pro"])
+        self.assertIn("友達紹介の特典を受け取りました", _ui_text(at))
+
+    def test_missing_sql_falls_back_to_preparing_note(self):
+        at = self.run_app("kakutei_pro.py", dict(self.LOGGED_IN))
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander])
+        self.assertIn("友達紹介の特典は、ただいま準備中です", text)
+        self.assertFalse(at.session_state["is_pro"])
+
+
+@unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
+class UnReferralTrialTest(_AppSmokeBase):
+    """友達紹介の無料体験中は、UN も会員と同じ機能が使える。"""
+
+    def test_trial_member_gets_full_access_and_invite_card(self):
+        at = self.run_app(
+            "un_cashflow.py",
+            {"user_email": FREE_EMAIL, "access_token": "test-access-token"},
+            referral_status={
+                "code": "K7QM2345",
+                "trial_ends_at": _iso_in_days(30),
+                "invite_count": 1,
+            },
+        )
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("UN Private Member", text)
+        self.assertIn("友達紹介・残り", text)
+        self.assertIn("友達紹介で 互いに1ヶ月無料", text)
+        self.assertIn(f"{PRO_URL}/?ref=K7QM2345", text)
+        # 無料プレビューの案内は出さない（会員と同じ画面）
+        self.assertNotIn("UN メンバーシップ限定機能", text)
 
 
 if __name__ == "__main__":
