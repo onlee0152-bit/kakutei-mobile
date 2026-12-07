@@ -9,7 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -23,6 +23,7 @@ from un_common import (
     MEMBERSHIP_MONITOR,
     MEMBERSHIP_PASSCODE,
     MEMBERSHIP_STRIPE,
+    MEMBERSHIP_TRIAL,
     auth_error_hint,
     base_css,
     classify_cf_attribute,
@@ -40,6 +41,28 @@ from un_common import (
     transaction_patch_payload,
 )
 from un_receipt import analyze_receipt_bytes, next_record_hash, normalize_receipt, receipt_to_record
+from un_referral import (
+    CARD_BODY,
+    CARD_TITLE,
+    FREE_DAILY_LIMIT,
+    ReferralUnavailable,
+    bump_usage,
+    claim as claim_referral,
+    count_registered_today,
+    daily_status_text,
+    fetch_status as fetch_referral_status,
+    free_badge_text,
+    is_daily_limit_reached,
+    is_valid_code,
+    limit_reached_text,
+    normalize_code,
+    normalize_usage,
+    referral_link,
+    share_targets,
+    trial_active,
+    trial_label,
+    trial_summary,
+)
 from un_session import (
     forget_pending_deletes,
     keep_session_cookie,
@@ -387,6 +410,42 @@ _PRO_THEME_CSS = """
         line-height: 1.9;
         margin-top: 8px;
     }
+    /* --- 友達紹介（招待リンク） --- */
+    .referral-copy {
+        font-size: var(--un-fs-body);
+        color: #4B443B;
+        line-height: 1.8;
+        margin: 2px 0 10px;
+    }
+    .referral-state {
+        display: block;
+        background: #F2EFE9;
+        border: 1px solid #E7E2D9;
+        border-radius: 14px;
+        padding: 10px 14px;
+        margin-bottom: 12px;
+        font-size: var(--un-fs-label);
+        color: #4B443B;
+        line-height: 1.6;
+    }
+    .referral-label {
+        font-size: var(--un-fs-note);
+        letter-spacing: 0.08em;
+        color: #8C8275;
+        margin: 2px 2px 6px;
+    }
+    .referral-link {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 14px;
+        line-height: 1.6;
+        color: #2B2620;
+        background: #F4F1EB;
+        border: 1px solid #E4DFD6;
+        border-radius: 12px;
+        padding: 10px 12px;
+        margin: 0 0 10px;
+        word-break: break-all;
+    }
     /* ==========================================
        新しい入口（写真ヒーロー＋3ステップ）
        ========================================== */
@@ -563,7 +622,9 @@ st.markdown(
 )
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
-FREE_TRIAL_LIMIT = 10
+# 無料お試しは「1日（JST）10件」まで（un_referral.FREE_DAILY_LIMIT）。
+# 以前の「通算10件」ではなく、日本時間で日付が変わればまた10件使える。
+FREE_TRIAL_LIMIT = FREE_DAILY_LIMIT  # 旧名（通算ではなく「本日」の上限）
 WARN_LIMIT_TEXT_ONLY = 300
 WARN_LIMIT_WITH_IMAGES = 150
 # UN（金持ちのキャッシュフロー）。メンバーは UN の中で撮影できるので、このアプリへの
@@ -574,6 +635,9 @@ DEFAULT_PRO_APP_URL = "https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.a
 # 無料お試しで登録したメールアドレスを覚えておく Cookie（30日）。
 # これがないと、画面を更新するたびに登録をやり直すことになる。
 FREE_COOKIE = "pro_free"
+# 招待リンク（?ref=）のコードを覚えておく Cookie（30日）。
+# 確認メールをはさんで翌日にログインしても、紹介の特典を受け取れるように。
+REF_COOKIE = "pro_ref"
 
 
 def get_secret(key: str, fallback: str = "") -> str:
@@ -588,6 +652,203 @@ def get_secret(key: str, fallback: str = "") -> str:
 
 def normalize_email(email: str) -> str:
     return str(email or "").strip().lower()
+
+
+# ==========================================
+# 1日の無料枠（日本時間の今日 10 件）
+# ==========================================
+def supabase_creds() -> tuple[str, str]:
+    return get_secret("SUPABASE_URL").rstrip("/"), get_secret("SUPABASE_KEY")
+
+
+def daily_usage_key() -> str:
+    """無料枠を数える単位。ログイン中はアカウントごと、未ログインはこの画面ごと。"""
+    email = normalize_email(st.session_state.get("un_sync_email", "")) or normalize_email(
+        st.session_state.get("pro_free_email", "")
+    )
+    return email or "guest"
+
+
+def daily_used() -> int:
+    """日本時間の今日、登録した件数。
+
+    未ログインはこの画面の中だけで数える（更新すると消える）。ログイン中の無料会員は、
+    クラウドの登録日時（created_at）が今日の分とも比べて、大きい方を採る
+    （別の端末で登録しても、同じ日の枠を超えないように）。
+    """
+    key = daily_usage_key()
+    store = st.session_state.get("pro_daily_usage")
+    if not isinstance(store, dict):
+        store = {}
+    usage = normalize_usage(store.get(key))
+    if key != "guest" and st.session_state.get("un_access_token"):
+        cloud = count_registered_today(
+            [
+                rec.get("_created_at")
+                for rec in st.session_state.get("records") or []
+                if isinstance(rec, dict)
+            ]
+        )
+        if cloud > usage["count"]:
+            usage["count"] = cloud
+    store[key] = usage
+    st.session_state["pro_daily_usage"] = store
+    return int(usage["count"])
+
+
+def remember_daily_use(add: int = 1) -> None:
+    """登録できた1件を、今日の無料枠に数える。"""
+    key = daily_usage_key()
+    store = st.session_state.get("pro_daily_usage")
+    if not isinstance(store, dict):
+        store = {}
+    store[key] = bump_usage(store.get(key), add)
+    st.session_state["pro_daily_usage"] = store
+
+
+# ==========================================
+# 友達紹介（招待コード・無料体験）
+# ==========================================
+def referral_status() -> dict:
+    status = st.session_state.get("referral_status")
+    return status if isinstance(status, dict) else {}
+
+
+def refresh_referral_status(force: bool = False) -> dict:
+    """ログイン中の人だけ、招待コードと無料体験の残りを取っておく。"""
+    email = normalize_email(st.session_state.get("un_sync_email", ""))
+    token = st.session_state.get("un_access_token", "")
+    if not email or not token:
+        st.session_state["referral_status"] = {}
+        return {}
+    current = referral_status()
+    if not force and current.get("email") == email and current.get("loaded"):
+        return current
+    base_url, api_key = supabase_creds()
+    status = fetch_referral_status(base_url, api_key, token)
+    if status is None:
+        # deploy/referral.sql がまだの環境：画面は「準備中」に落とす（止めない）
+        stored = {"email": email, "loaded": True, "available": False}
+    else:
+        stored = {"email": email, "loaded": True, "available": True, **status}
+    st.session_state["referral_status"] = stored
+    return stored
+
+
+def trial_end_for(email: str) -> str:
+    """そのアカウントの無料体験の終了日時（未取得・未参加なら空文字）。"""
+    status = referral_status()
+    if normalize_email(status.get("email", "")) == normalize_email(email):
+        return str(status.get("trial_ends_at") or "")
+    return ""
+
+
+def apply_membership_state(email: str) -> None:
+    """会員判定（Stripe・特別枠・無料体験）をまとめて session に入れる。"""
+    ok, plan_label, _, kind = verify_email_subscription(email)
+    st.session_state["is_pro"] = ok
+    st.session_state["pro_email"] = email if ok else ""
+    st.session_state["pro_plan_label"] = plan_label if ok else ""
+    st.session_state["pro_membership_kind"] = kind if ok else ""
+
+
+def query_referral_code() -> str:
+    """URL の ?ref= から招待コードを取る（壊れた値は無視）。"""
+    raw = st.query_params.get("ref", "")
+    if isinstance(raw, (list, tuple)):
+        raw = raw[0] if raw else ""
+    return normalize_code(raw) if is_valid_code(raw) else ""
+
+
+def pending_referral_code() -> str:
+    """使う予定の招待コード（URL → Cookie で覚えた値の順）。"""
+    code = query_referral_code()
+    if code:
+        return code
+    saved = normalize_code(st.session_state.get("referral_code", ""))
+    return saved if is_valid_code(saved) else ""
+
+
+def remember_referral_code() -> str:
+    """?ref= の招待コードを Cookie にも残す（確認メールをはさんでも消えないように）。"""
+    code = pending_referral_code()
+    if not code:
+        return ""
+    st.session_state["referral_code"] = code
+    if not st.session_state.get("_referral_code_saved"):
+        st.session_state["_referral_code_saved"] = True
+        write_text_cookie(REF_COOKIE, code)
+    return code
+
+
+def clear_referral_query_param() -> None:
+    """招待を使ったあと、アドレスバーの ?ref= を消す（再読み込みで二重に使わない）。
+
+    st.query_params を触ると Streamlit が描画をやり直して、受け取りの案内が
+    一瞬で消えてしまうため、ブラウザ側の history だけを書き換える。
+    """
+    components.html(
+        """
+        <script>
+        (function () {
+          try {
+            var url = new URL(window.parent.location.href);
+            if (url.searchParams.has("ref")) {
+              url.searchParams.delete("ref");
+              window.parent.history.replaceState(
+                {}, "", url.pathname + (url.search || "") + (url.hash || "")
+              );
+            }
+          } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
+def maybe_claim_referral() -> None:
+    """?ref= の招待コードを、ログイン済みの本人のアカウントで1回だけ使う。
+
+    被招待者の無料体験（1ヶ月）は Supabase の RPC が付け、招待した人の分も
+    同時に延ばす。SQL 未適用の環境では何も付けず「準備中」とだけ伝える。
+    """
+    email = normalize_email(st.session_state.get("un_sync_email", ""))
+    token = st.session_state.get("un_access_token", "")
+    code = pending_referral_code()
+    if not email or not token or not code:
+        return
+    done_key = f"referral_claim_done::{email}"
+    if st.session_state.get(done_key):
+        return
+    st.session_state[done_key] = True
+    base_url, api_key = supabase_creds()
+    try:
+        result = claim_referral(base_url, api_key, token, code)
+    except ReferralUnavailable:
+        st.session_state["referral_claim_note"] = (
+            "info",
+            "友達紹介の特典は、ただいま準備中です。準備ができ次第、同じリンクから受け取れます。",
+        )
+        return
+    except Exception:
+        st.session_state["referral_claim_note"] = (
+            "warning",
+            "友達紹介の特典を確認できませんでした。時間をおいて、もう一度リンクを開いてください。",
+        )
+        return
+
+    st.session_state["referral_claim_note"] = (
+        "success" if result.get("ok") else "warning",
+        result.get("message") or "",
+    )
+    if result.get("ok"):
+        refresh_referral_status(force=True)
+        apply_membership_state(email)
+        clear_referral_query_param()
+        # 使った招待コードは残さない（次回のログインで二重に使わない）
+        st.session_state["referral_code"] = ""
+        mark_session_cookie_deleted(REF_COOKIE)
 
 
 def build_checkout_url(base_url: str, email: str = "") -> str:
@@ -706,10 +967,10 @@ def start_free_trial_after_signup(email: str, res: dict) -> None:
     remember_free_email(email)
     if not token:
         # メール確認が有効なプロジェクトでは、確認前はセッションが返らない。
-        # それでも無料の10件は今すぐ使えるようにする（メール認証で締め出さない）。
+        # それでも1日10件は今すぐ使えるようにする（メール認証で締め出さない）。
         st.session_state["last_status"] = (
             "success",
-            "確認メールをお送りしました。今すぐ10件まで無料でお使いいただけます。"
+            "確認メールをお送りしました。今すぐ1日10件まで無料でお使いいただけます。"
             "メールのボタンを押すと、次回からログインして続きを使えるようになります。",
         )
         return
@@ -721,7 +982,7 @@ def start_free_trial_after_signup(email: str, res: dict) -> None:
     st.session_state["pro_membership_kind"] = kind if ok else ""
     st.session_state["last_status"] = (
         "success",
-        "ようこそ。10件まで無料でお使いいただけます。",
+        "ようこそ。1日10件まで無料でお使いいただけます。",
     )
 
 
@@ -845,6 +1106,9 @@ def clear_un_login_state(clear_cookie: bool = True):
     st.session_state["pro_email"] = ""
     st.session_state["pro_plan_label"] = ""
     st.session_state["pro_membership_kind"] = ""
+    # 紹介の受け取り案内は、ログアウトしたら消す（別の人が同じ画面を使うため）
+    st.session_state.pop("referral_claim_note", None)
+    st.session_state.pop("referral_status", None)
     if clear_cookie:
         mark_session_cookie_deleted(SESSION_COOKIE)
 
@@ -927,11 +1191,13 @@ def un_rest_get_all(path: str, params: dict = None, page_size: int = 1000, max_p
     return rows
 
 
-def verify_email_subscription(email: str) -> tuple[bool, str, str, str]:
+def verify_email_subscription(email: str, trial_ends_at: str = "") -> tuple[bool, str, str, str]:
     """Pro 側の会員判定。戻り値は (会員か, プラン表示, メッセージ, 会員の種類)。
 
     判定規則は un_common.lookup_membership（UN と完全共通）。Stripe の契約者が
     MEMBERSHIP_STRIPE、Stripe 契約のないモニター枠が MEMBERSHIP_MONITOR。
+    友達紹介の無料体験中（trial_ends_at が未来）は MEMBERSHIP_TRIAL として、
+    Stripe 契約と同じく枚数無制限・UN の全機能を使える。
     """
     em = normalize_email(email)
     if not em or "@" not in em:
@@ -958,7 +1224,12 @@ def verify_email_subscription(email: str) -> tuple[bool, str, str, str]:
     else:
         api_error = ""
 
-    kind = classify_membership(em, get_monitor_emails(), stripe_member=stripe_member)
+    kind = classify_membership(
+        em,
+        get_monitor_emails(),
+        stripe_member=stripe_member,
+        trial_active=trial_active(trial_ends_at or trial_end_for(em)),
+    )
     if kind == MEMBERSHIP_STRIPE:
         return (
             True,
@@ -968,6 +1239,13 @@ def verify_email_subscription(email: str) -> tuple[bool, str, str, str]:
         )
     if kind == MEMBERSHIP_MONITOR:
         return True, "UN メンバーシップ有効中（特別枠）", "特別メンバー枠で確認しました。", kind
+    if kind == MEMBERSHIP_TRIAL:
+        return (
+            True,
+            trial_label(trial_ends_at or trial_end_for(em)),
+            "友達紹介の無料体験を確認しました。",
+            kind,
+        )
     if api_error:
         return False, "", api_error, kind
     return False, "", "このアカウントは現在「無料お試し枠」です。", kind
@@ -1217,6 +1495,7 @@ def load_records_from_un(email: str) -> list[dict]:
                 "摘要・品目": str(r.get("memo") or ""),
                 "画像ファイル名": "",
                 "_row_hash": str(r.get("row_hash") or ""),
+                "_created_at": str(r.get("created_at") or ""),
             }
         )
     return records
@@ -1318,12 +1597,104 @@ def verified_note() -> str:
     )
 
 
-def render_free_entry() -> None:
-    """無料お試しの入口。メールで登録してから 10 件の無料枠を始める。"""
-    st.markdown(
+def render_referral_copy_button(link: str) -> None:
+    """招待リンクをワンタップでコピーするボタン（クリップボード）。"""
+    if not link:
+        return
+    components.html(
         """
+        <style>
+          html, body { margin: 0; padding: 0; background: transparent; }
+          #pro-copy-link {
+            width: 100%; height: 46px; margin: 0;
+            border-radius: 999px; border: 1px solid #211D19; background: #211D19;
+            color: #FBF9F5; cursor: pointer;
+            font: 600 16px "Noto Sans JP", -apple-system, BlinkMacSystemFont, sans-serif;
+            letter-spacing: 0.02em;
+          }
+          #pro-copy-link.done { background: #8C6B3B; border-color: #8C6B3B; }
+        </style>
+        <button id="pro-copy-link" type="button">招待リンクをコピー</button>
+        <script>
+        (function () {
+          var text = __LINK__;
+          var btn = document.getElementById("pro-copy-link");
+          if (!btn) return;
+          function done() {
+            btn.textContent = "コピーしました";
+            btn.classList.add("done");
+          }
+          function fallback() {
+            var area = document.createElement("textarea");
+            area.value = text;
+            document.body.appendChild(area);
+            area.select();
+            try { document.execCommand("copy"); } catch (e) {}
+            area.remove();
+            done();
+          }
+          btn.addEventListener("click", function () {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(text).then(done, fallback);
+            } else {
+              fallback();
+            }
+          });
+        })();
+        </script>
+        """.replace("__LINK__", json.dumps(link, ensure_ascii=False)),
+        height=52,
+    )
+
+
+def render_referral_section() -> None:
+    """友達紹介（招待リンクのコピー・共有と、無料体験の残り）。ログイン中の人だけ。"""
+    email = normalize_email(st.session_state.get("un_sync_email", ""))
+    if not email:
+        return
+    status = refresh_referral_status()
+    with st.expander(CARD_TITLE, expanded=False):
+        st.markdown(
+            f'<div class="referral-copy">{html.escape(CARD_BODY)}</div>'
+            f'<div class="referral-state">'
+            f'{html.escape(trial_summary(status.get("trial_ends_at"), status.get("invite_count")))}'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+        if not status.get("available"):
+            st.info(
+                "友達紹介の特典は、ただいま準備中です。準備ができ次第、この画面に招待リンクが出ます。"
+            )
+            return
+        code = normalize_code(status.get("code"))
+        link = referral_link(pro_app_url(), code)
+        if not link:
+            st.info("招待リンクを準備しています。少し待ってから画面を再読み込みしてください。")
+            return
+        st.markdown('<div class="referral-label">あなたの招待リンク</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="referral-link">{html.escape(link)}</div>', unsafe_allow_html=True
+        )
+        render_referral_copy_button(link)
+        targets = share_targets(link)
+        columns = st.columns(3)
+        for column, label, key in zip(
+            columns, ("LINE", "X", "メール"), ("line", "x", "mail")
+        ):
+            if targets.get(key):
+                column.link_button(label, targets[key], width="stretch")
+        st.caption(
+            "友達がこのリンクから登録すると、お互いに1ヶ月無料になります"
+            "（招待1人ごとに1ヶ月、最大3ヶ月まで）。"
+        )
+
+
+def render_free_entry() -> None:
+    """無料お試しの入口。メールで登録してから「本日10件」の無料枠を始める。"""
+    st.markdown(
+        f"""
         <div class="pro-photo-hero">
-          <div class="pro-photo-badge">無料お試し ・ 10件まで</div>
+          <div class="pro-photo-badge">{html.escape(free_badge_text(FREE_DAILY_LIMIT))}</div>
           <div class="pro-photo-body">
             <div class="pro-photo-brand">KAKUTEI PRO</div>
             <div class="pro-photo-title">撮るだけ、<br>確定申告</div>
@@ -1347,10 +1718,16 @@ def render_free_entry() -> None:
             <div class="step-sub">Excel・画像ZIP</div>
           </div>
         </div>
-        <div class="free-note">メールで登録すると、次回からも続けられます。クレジットカードは不要です。</div>
+        <div class="free-note">メールで登録すると、次回からも続けられます。クレジットカードは不要です。無料お試しは1日{FREE_DAILY_LIMIT}件まで、日本時間の0時にリセットされます。</div>
         """,
         unsafe_allow_html=True,
     )
+
+    if pending_referral_code():
+        st.info(
+            "友達からの招待で来ました。登録すると、お互いに UN が1ヶ月無料になります"
+            "（最大3ヶ月まで）。"
+        )
 
     if verified_note():
         st.success(verified_note())
@@ -1442,6 +1819,11 @@ if (
             _saved_free = normalize_email(read_text_cookie(_cookie_snapshot, FREE_COOKIE))
             if _saved_free:
                 st.session_state["pro_free_email"] = _saved_free
+        if not st.session_state.get("referral_code"):
+            # 招待リンクから来たことを覚えている（確認メールのあとのログインでも使う）
+            _saved_ref = read_text_cookie(_cookie_snapshot, REF_COOKIE)
+            if is_valid_code(_saved_ref):
+                st.session_state["referral_code"] = normalize_code(_saved_ref)
         if _restore_status == "ok":
             st.session_state["un_sync_email"] = _restored["email"]
             st.session_state["un_access_token"] = _restored["access_token"]
@@ -1483,6 +1865,12 @@ if st.session_state.pop("_pro_booting", False):
         ensure_records_loaded()
 else:
     ensure_records_loaded()
+
+# --- 友達紹介（?ref= の招待コード／無料体験の残り） ------------------------------ #
+# 会員判定（is_pro）より先に、招待コードの使用と体験の残りを確かめる。
+refresh_referral_status()
+remember_referral_code()
+maybe_claim_referral()
 
 # --- 無料お試しの入口 ------------------------------------------------------------
 # 未ログインで、まだメール登録をしていない人は、まずメールで登録してもらう。
@@ -1716,6 +2104,8 @@ def register_file(uploaded_file):
     row["_row_hash"] = next_record_hash(
         st.session_state["records"], row["日付"], row["取引先・店名"], row["税込金額"]
     )
+    # 登録した日時（UTC）。1日の無料枠を「いつ登録したか」で数えるために持つ。
+    row["_created_at"] = datetime.now(timezone.utc).isoformat()
 
     st.session_state["records"].append(row)
     st.session_state["processed_hashes"].add(digest)
@@ -1723,6 +2113,8 @@ def register_file(uploaded_file):
         st.session_state["saved_images"][img_filename] = payload_bytes
 
     st.session_state["export_dirty"] = True
+    # 1日の無料枠（日本時間の今日）に1件数える
+    remember_daily_use(1)
 
     un_note = ""
     if st.session_state.get("un_sync_email") and st.session_state.get("un_access_token"):
@@ -1745,17 +2137,16 @@ def register_file(uploaded_file):
 logged_email = st.session_state.get("un_sync_email", "")
 logged_in = bool(logged_email and st.session_state.get("un_access_token"))
 total_records = len(st.session_state["records"])
+used_today = daily_used()
 
 if st.session_state["is_pro"]:
     status_text = st.session_state.get("pro_plan_label") or "Pro版有効中"
     status_badge = '<span class="un-member-badge">◆ UN Member</span>' if logged_in else ""
 elif logged_in:
-    rem_count = max(0, FREE_TRIAL_LIMIT - total_records)
-    status_text = f"無料お試し 残り {rem_count}/{FREE_TRIAL_LIMIT} 件 ・ UN自動同期中"
+    status_text = daily_status_text(used_today, FREE_DAILY_LIMIT, " ・ UN自動同期中")
     status_badge = ""
 else:
-    rem_count = max(0, FREE_TRIAL_LIMIT - total_records)
-    status_text = f"無料お試し 残り {rem_count}/{FREE_TRIAL_LIMIT} 件 ・ メール登録済み"
+    status_text = daily_status_text(used_today, FREE_DAILY_LIMIT, " ・ メール登録済み")
     status_badge = ""
 
 st.markdown(
@@ -1770,6 +2161,16 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+_claim_note = st.session_state.get("referral_claim_note")
+if _claim_note:
+    _level, _text = _claim_note
+    if _level == "success":
+        st.success(_text)
+    elif _level == "warning":
+        st.warning(_text)
+    else:
+        st.info(_text)
+
 try:
     tab_input, tab_export = st.tabs(
         ["登録", "出力"], key="pro_view", default="登録", on_change="rerun"
@@ -1778,10 +2179,14 @@ except TypeError:  # 古い Streamlit では選択の記憶なしで動かす
     tab_input, tab_export = st.tabs([f"登録 ({total_records})", "出力"])
 
 with tab_input:
-    allowed = st.session_state["is_pro"] or (total_records < FREE_TRIAL_LIMIT)
+    allowed = st.session_state["is_pro"] or not is_daily_limit_reached(used_today, FREE_DAILY_LIMIT)
     st.caption(
-        f"登録済み {total_records} 件"
-        + ("（有料プランは枚数無制限）" if st.session_state["is_pro"] else f"（無料は {FREE_TRIAL_LIMIT} 件まで）")
+        f"本日登録 {used_today} 件 ・ 登録済み {total_records} 件"
+        + (
+            "（UN メンバーは枚数無制限）"
+            if st.session_state["is_pro"]
+            else f"（無料は1日 {FREE_DAILY_LIMIT} 件まで・日本時間0時にリセット）"
+        )
     )
     if not logged_in:
         st.caption(
@@ -1793,10 +2198,7 @@ with tab_input:
     if total_records >= warn_threshold:
         st.warning(f"現在 {total_records} 件登録されています。出力タブから保存してください。")
     if not allowed:
-        st.warning(
-            f"無料お試し枠（{FREE_TRIAL_LIMIT}件）に達しました。"
-            "続けて使うには、画面下の「金持ちのキャッシュフロー（UN）」からメンバーシップをご登録ください。"
-        )
+        st.warning(limit_reached_text(FREE_DAILY_LIMIT))
 
     else:
         apply_camera_capture_preference()
@@ -1837,8 +2239,10 @@ with tab_input:
                 f_digest = hashlib.sha256(raw_check).hexdigest()
                 if f_digest in st.session_state["processed_hashes"]:
                     continue
-                if not st.session_state["is_pro"] and len(st.session_state["records"]) >= FREE_TRIAL_LIMIT:
-                    st.session_state["last_status"] = ("warning", f"無料お試し枠（{FREE_TRIAL_LIMIT}件）に達しました。")
+                if not st.session_state["is_pro"] and is_daily_limit_reached(
+                    daily_used(), FREE_DAILY_LIMIT
+                ):
+                    st.session_state["last_status"] = ("warning", limit_reached_text(FREE_DAILY_LIMIT))
                     attempted = True
                     break
                 attempted = True
@@ -1899,6 +2303,8 @@ with tab_export:
                 if index < len(previous) and isinstance(previous[index], dict):
                     if previous[index].get("_row_hash"):
                         rec["_row_hash"] = previous[index]["_row_hash"]
+                    if previous[index].get("_created_at"):
+                        rec["_created_at"] = previous[index]["_created_at"]
                     if not rec.get("画像ファイル名") and previous[index].get("画像ファイル名"):
                         rec["画像ファイル名"] = previous[index]["画像ファイル名"]
 
@@ -1991,6 +2397,12 @@ with tab_export:
             st.rerun()
 
 # ==========================================
+# 友達紹介（招待リンク）— ログイン中の人にだけ見せる
+# ==========================================
+if logged_in:
+    render_referral_section()
+
+# ==========================================
 # 画面下：金持ちのキャッシュフロー（UN）のご案内
 # ==========================================
 un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
@@ -2010,17 +2422,15 @@ if logged_in:
     if st.session_state["is_pro"]:
         status_line = status_text
     else:
-        rem_count = max(0, FREE_TRIAL_LIMIT - len(st.session_state["records"]))
-        status_line = f"無料お試し 残り {rem_count}/{FREE_TRIAL_LIMIT} 件"
+        status_line = daily_status_text(used_today, FREE_DAILY_LIMIT)
     st.markdown(
         f'<div class="account-line">{html.escape(status_line)} ・ '
         f'<span class="un-email">{safe_email_html(logged_email)}</span> ・ UN自動同期中</div>',
         unsafe_allow_html=True,
     )
 elif st.session_state.get("pro_free_email"):
-    rem_count = max(0, FREE_TRIAL_LIMIT - len(st.session_state["records"]))
     st.markdown(
-        f'<div class="account-line">無料お試し 残り {rem_count}/{FREE_TRIAL_LIMIT} 件 ・ '
+        f'<div class="account-line">{html.escape(daily_status_text(used_today, FREE_DAILY_LIMIT))} ・ '
         f'<span class="un-email">{safe_email_html(st.session_state["pro_free_email"])}</span>'
         ' ・ メール登録済み（ログインするとクラウドに保存）</div>',
         unsafe_allow_html=True,
@@ -2031,7 +2441,10 @@ st.link_button("金持ちのキャッシュフロー（UN）を開く", un_url, 
 if logged_in:
     with st.expander(
         "アカウント管理・プラン変更 / ログアウト",
-        expanded=(not st.session_state["is_pro"] and total_records >= FREE_TRIAL_LIMIT),
+        expanded=(
+            not st.session_state["is_pro"]
+            and is_daily_limit_reached(used_today, FREE_DAILY_LIMIT)
+        ),
     ):
         if not st.session_state["is_pro"]:
             st.caption("UN メンバーシップ（年額 8,800円・2ヶ月分お得 ／ 月額 880円・税込）")
@@ -2078,7 +2491,7 @@ else:
         st.info(_restore_note)
     with st.expander(
         "すでにメンバーの方はこちら（ログインして枚数無制限に）",
-        expanded=(total_records >= FREE_TRIAL_LIMIT),
+        expanded=is_daily_limit_reached(used_today, FREE_DAILY_LIMIT),
     ):
         st.caption(
             "金持ちのキャッシュフロー（UN）と同じメールアドレス・パスワードでログインすると、"

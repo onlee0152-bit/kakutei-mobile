@@ -22,6 +22,33 @@
 | `deploy/themes/un.toml` / `pro.toml` | アプリごとの配色（UN=夜／Pro=昼）。`THEME_FILE` で使う |
 | `render.yaml` | **Render Blueprint（UN 1 サービスだけ）** + 共通 env グループ |
 | `railway.json` / `Procfile` | Railway に切り替えたくなったとき用（Dockerfile ビルド + healthcheck） |
+| `deploy/referral.sql` | **友達紹介**（招待コード・無料体験）のテーブルと RPC。Supabase の SQL Editor で 1 回実行 |
+
+## 友達紹介（招待リンク）の設定
+
+招待リンク（`?ref=コード`）から登録した人と、招待した人の両方に UN を1ヶ月無料
+（招待1人ごとに30日、合計は最大90日）を付ける機能。保存先は Supabase の
+`un_referral_*` テーブルと RPC で、**1 回だけ SQL を実行すれば有効**になる。
+
+1. Supabase Dashboard → **SQL Editor** → `deploy/referral.sql` を貼り付けて実行。
+2. アプリを再読み込み（コードの再デプロイは不要）。`un_referral_status` が
+   呼べるようになり、Pro・UN の設定画面に招待リンクが出る。
+
+SQL を実行しない場合でもアプリは止まらない。招待の欄は「ただいま準備中です」
+と表示され、無料体験の付与だけが行われない（1日10件の無料枠はそのまま動く）。
+
+招待リンクは `PRO_APP_URL`（＝撮るだけ確定申告 Pro）を指す。UN の URL から
+直接 `?ref=` で来た場合も、ログイン時に同じように受け取れる。
+
+## 無料お試しの範囲（2026-12-07 から）
+
+- **撮るだけ確定申告 Pro（無料）**: 1日（日本時間）**10件**まで。日付が変わると
+  リセット。明細はその日かぎり（未ログインは再読み込みで消える）なので、
+  区切りごとに Excel / ZIP で保存する。
+- **UN メンバー（有料・モニター枠・友達紹介の無料体験中）**: 枚数無制限、
+  クラウド保存、UN の全機能。
+- 無料会員の判定は `un_referral.py` の `daily_remaining()`、会員判定は
+  `un_common.classify_membership()`（Stripe → 特別枠 → 無料体験 → 無料）に集約。
 
 ## Render に UN を置く（$7/月）
 

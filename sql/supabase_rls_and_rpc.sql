@@ -277,3 +277,9 @@ end $$;
 revoke all on function public.un_register_lead(text, text) from public;
 grant execute on function public.un_register_lead(text, text) to anon, authenticated;
 notify pgrst, 'reload schema';
+
+-- ------------------------------------------------------------
+-- 10) 友達紹介（招待コード・1ヶ月の無料体験）
+--     `deploy/referral.sql` を別途実行する（このファイルには含めない）。
+--     未実行でもアプリは動き、招待の欄だけ「準備中」になる。
+-- ------------------------------------------------------------

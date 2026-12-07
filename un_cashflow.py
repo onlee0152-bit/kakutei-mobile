@@ -27,6 +27,7 @@ from un_common import (
     MEMBERSHIP_FREE,
     MEMBERSHIP_MONITOR,
     MEMBERSHIP_STRIPE,
+    MEMBERSHIP_TRIAL,
     auth_error_hint,
     base_css,
     calculate_dual_runway,
@@ -72,6 +73,20 @@ from un_session import (
     mark_session_cookie_deleted,
     refresh_from_cookie,
     render_pending_deletes,
+)
+from un_referral import (
+    CARD_BODY,
+    CARD_TITLE,
+    ReferralUnavailable,
+    claim as claim_referral,
+    fetch_status as fetch_referral_status,
+    is_valid_code,
+    normalize_code,
+    referral_link,
+    share_targets,
+    trial_active,
+    trial_days_left,
+    trial_summary,
 )
 
 try:
@@ -609,6 +624,18 @@ _UN_THEME_CSS = """
     }
     .upgrade-title { font-size: 18px; font-weight: 600; color: var(--gold-bright); margin-bottom: 6px; }
     .upgrade-desc { font-size: 14px; color: var(--text-muted); line-height: 1.8; margin-bottom: 10px; }
+    .referral-link {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 14px;
+        line-height: 1.6;
+        color: var(--text-main);
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(200, 169, 107, 0.28);
+        border-radius: 12px;
+        padding: 10px 12px;
+        margin: 0 0 10px;
+        word-break: break-all;
+    }
     .preview-headline {
         font-size: 21px;
         font-weight: 700;
@@ -971,12 +998,14 @@ def build_checkout_url(base_url: str, email: str) -> str:
 
 
 @st.cache_data(ttl=120, show_spinner=False)
-def check_un_membership(email: str) -> tuple[bool, str, str]:
+def check_un_membership(email: str, trial_ends_at: str = "") -> tuple[bool, str, str]:
     """UN 会員判定。戻り値は (会員か, 表示ラベル, 会員の種類)。
 
     判定規則は un_common.lookup_membership（Pro と完全共通）。Stripe の契約が
     確認できた人を MEMBERSHIP_STRIPE、契約なしで MONITOR_EMAILS に載っている人を
     MEMBERSHIP_MONITOR として区別する（モニターに請求管理リンクを出さないため）。
+    友達紹介の無料体験中（trial_ends_at が未来）は MEMBERSHIP_TRIAL として、
+    Stripe 契約と同じく全機能を使える。
     """
     em = email.strip().lower()
     if not em:
@@ -998,12 +1027,233 @@ def check_un_membership(email: str) -> tuple[bool, str, str]:
             # 照合できなくてもモニター枠の判定は続ける（決済障害で締め出さない）
             stripe_member, plan_label = False, ""
 
-    kind = classify_membership(em, get_monitor_emails(), stripe_member=stripe_member)
+    kind = classify_membership(
+        em,
+        get_monitor_emails(),
+        stripe_member=stripe_member,
+        trial_active=trial_active(trial_ends_at),
+    )
     if kind == MEMBERSHIP_STRIPE:
         return True, f"UN メンバーシップ有効中（{plan_label}）", kind
     if kind == MEMBERSHIP_MONITOR:
         return True, "UN メンバーシップ（特別枠）", kind
+    if kind == MEMBERSHIP_TRIAL:
+        return (
+            True,
+            f"UN メンバーシップ有効中（友達紹介・残り{trial_days_left(trial_ends_at)}日）",
+            kind,
+        )
     return False, "無料プレビュー", kind
+
+
+# ==========================================
+# 友達紹介（招待コード・無料体験）
+# ==========================================
+def referral_status() -> dict:
+    status = st.session_state.get("un_referral_status")
+    return status if isinstance(status, dict) else {}
+
+
+def refresh_referral_status(force: bool = False) -> dict:
+    """ログイン中の人だけ、招待コードと無料体験の残りを取っておく。"""
+    email = str(st.session_state.get("user_email", "")).strip().lower()
+    token = st.session_state.get("access_token", "")
+    if not email or not token:
+        st.session_state["un_referral_status"] = {}
+        return {}
+    current = referral_status()
+    if not force and current.get("email") == email and current.get("loaded"):
+        return current
+    status = fetch_referral_status(
+        get_secret("SUPABASE_URL"), get_secret("SUPABASE_KEY"), token
+    )
+    if status is None:
+        # deploy/referral.sql がまだの環境：画面は「準備中」に落とす（止めない）
+        stored = {"email": email, "loaded": True, "available": False}
+    else:
+        stored = {"email": email, "loaded": True, "available": True, **status}
+    st.session_state["un_referral_status"] = stored
+    return stored
+
+
+def referral_trial_end() -> str:
+    status = referral_status()
+    return str(status.get("trial_ends_at") or "")
+
+
+def pending_referral_code() -> str:
+    raw = st.query_params.get("ref", "")
+    if isinstance(raw, (list, tuple)):
+        raw = raw[0] if raw else ""
+    return normalize_code(raw) if is_valid_code(raw) else ""
+
+
+def clear_referral_query_param() -> None:
+    """招待を使ったあと、アドレスバーの ?ref= を消す（再読み込みで二重に使わない）。"""
+    components.html(
+        """
+        <script>
+        (function () {
+          try {
+            var url = new URL(window.parent.location.href);
+            if (url.searchParams.has("ref")) {
+              url.searchParams.delete("ref");
+              window.parent.history.replaceState(
+                {}, "", url.pathname + (url.search || "") + (url.hash || "")
+              );
+            }
+          } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
+def maybe_claim_referral() -> None:
+    """?ref= の招待コードを、ログイン済みの本人のアカウントで1回だけ使う。"""
+    email = str(st.session_state.get("user_email", "")).strip().lower()
+    token = st.session_state.get("access_token", "")
+    code = pending_referral_code()
+    if not email or not token or not code:
+        return
+    done_key = f"un_referral_claim_done::{email}"
+    if st.session_state.get(done_key):
+        return
+    st.session_state[done_key] = True
+    try:
+        result = claim_referral(
+            get_secret("SUPABASE_URL"), get_secret("SUPABASE_KEY"), token, code
+        )
+    except ReferralUnavailable:
+        st.session_state["un_referral_claim_note"] = (
+            "info",
+            "友達紹介の特典は、ただいま準備中です。準備ができ次第、同じリンクから受け取れます。",
+        )
+        return
+    except Exception:
+        st.session_state["un_referral_claim_note"] = (
+            "warning",
+            "友達紹介の特典を確認できませんでした。時間をおいて、もう一度リンクを開いてください。",
+        )
+        return
+    st.session_state["un_referral_claim_note"] = (
+        "success" if result.get("ok") else "warning",
+        result.get("message") or "",
+    )
+    if result.get("ok"):
+        refresh_referral_status(force=True)
+        check_un_membership.clear()
+        clear_referral_query_param()
+
+
+def show_referral_claim_note() -> None:
+    """紹介を受け取った／受け取れなかった案内（描き直しでも消えないよう session に持つ）。"""
+    note = st.session_state.get("un_referral_claim_note")
+    if not isinstance(note, (list, tuple)) or len(note) != 2:
+        return
+    level, text = note
+    if not text:
+        return
+    if level == "success":
+        st.success(text)
+    elif level == "warning":
+        st.warning(text)
+    else:
+        st.info(text)
+
+
+def render_referral_copy_button(link: str) -> None:
+    """招待リンクをワンタップでコピーするボタン（UN の濃い面に合わせる）。"""
+    if not link:
+        return
+    components.html(
+        """
+        <style>
+          html, body { margin: 0; padding: 0; background: transparent; }
+          #un-copy-link {
+            width: 100%; height: 46px; margin: 0;
+            border-radius: 999px; border: 1px solid rgba(200, 169, 107, 0.55);
+            background: rgba(200, 169, 107, 0.14); color: #EADCC2; cursor: pointer;
+            font: 600 16px "Noto Sans JP", -apple-system, BlinkMacSystemFont, sans-serif;
+            letter-spacing: 0.02em;
+          }
+          #un-copy-link.done { background: rgba(200, 169, 107, 0.30); }
+        </style>
+        <button id="un-copy-link" type="button">招待リンクをコピー</button>
+        <script>
+        (function () {
+          var text = __LINK__;
+          var btn = document.getElementById("un-copy-link");
+          if (!btn) return;
+          function done() {
+            btn.textContent = "コピーしました";
+            btn.classList.add("done");
+          }
+          function fallback() {
+            var area = document.createElement("textarea");
+            area.value = text;
+            document.body.appendChild(area);
+            area.select();
+            try { document.execCommand("copy"); } catch (e) {}
+            area.remove();
+            done();
+          }
+          btn.addEventListener("click", function () {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(text).then(done, fallback);
+            } else {
+              fallback();
+            }
+          });
+        })();
+        </script>
+        """.replace("__LINK__", json.dumps(link, ensure_ascii=False)),
+        height=52,
+    )
+
+
+def render_referral_card() -> None:
+    """設定タブの友達紹介（招待リンクのコピー・共有と、無料体験の残り）。"""
+    email = str(st.session_state.get("user_email", "")).strip().lower()
+    if not email:
+        return
+    status = refresh_referral_status()
+    summary = trial_summary(status.get("trial_ends_at"), status.get("invite_count"))
+    st.markdown(
+        f"""
+        <div class="upgrade-box">
+          <div class="upgrade-title">{html.escape(CARD_TITLE)}</div>
+          <div class="upgrade-desc">{html.escape(CARD_BODY)}<br>
+            <strong>{html.escape(summary)}</strong>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if not status.get("available"):
+        st.caption(
+            "友達紹介の特典は、ただいま準備中です。準備ができ次第、この画面に招待リンクが出ます。"
+        )
+        return
+    code = normalize_code(status.get("code"))
+    link = referral_link(get_secret("PRO_APP_URL") or DEFAULT_PRO_APP_URL, code)
+    if not link:
+        st.caption("招待リンクを準備しています。少し待ってから画面を再読み込みしてください。")
+        return
+    st.markdown(
+        f'<div class="referral-link">{html.escape(link)}</div>', unsafe_allow_html=True
+    )
+    render_referral_copy_button(link)
+    targets = share_targets(link)
+    columns = st.columns(3)
+    for column, label, key in zip(columns, ("LINE", "X", "メール"), ("line", "x", "mail")):
+        if targets.get(key):
+            column.link_button(label, targets[key], width="stretch")
+    st.caption(
+        "友達がこのリンクから登録すると、お互いに1ヶ月無料になります"
+        "（招待1人ごとに1ヶ月、最大3ヶ月まで）。"
+    )
 
 
 def checkout_returned() -> bool:
@@ -1054,7 +1304,7 @@ def render_upgrade_gate(email: str, feature_name: str):
     if st.button("決済完了後にステータスを更新する", key=f"recheck_{feature_name}", width="stretch"):
         # 2分キャッシュを捨ててその場で再判定し、結果を次の描画で知らせる
         check_un_membership.clear()
-        ok, label, _kind = check_un_membership(email)
+        ok, label, _kind = check_un_membership(email, referral_trial_end())
         if ok:
             set_flash("success", f"{label} を確認しました。全機能が解放されています。")
         else:
@@ -1125,6 +1375,9 @@ def clear_login_state(clear_cookie: bool = True):
     st.session_state["user_email"] = ""
     st.session_state["access_token"] = ""
     st.session_state["refresh_token"] = ""
+    # 紹介の案内は、ログアウトしたら消す（別の人が同じ画面を使うため）
+    st.session_state.pop("un_referral_claim_note", None)
+    st.session_state.pop("un_referral_status", None)
     if clear_cookie:
         mark_session_cookie_deleted(SESSION_COOKIE)
 
@@ -1730,7 +1983,7 @@ def persist_tax_reserve_rate(email: str, rate: int) -> bool:
 # 保存先は UN と同じ un_transactions（source='kakutei_pro'）なので、
 # 撮った瞬間に 流れ・明細・確定申告 の数字へ反映される。
 RECEIPT_UN_REWARD = 20      # 1件保存ごとの UN（Pro と同じ）
-RECEIPT_FREE_LIMIT = 10     # 無料版（単体の Pro）の 10 件
+RECEIPT_FREE_LIMIT = 10     # 無料版（単体の Pro）は1日10件まで
 
 
 def _existing_receipt_records(df) -> list[dict]:
@@ -2063,13 +2316,17 @@ keep_session_cookie(
     SESSION_COOKIE, current_email, st.session_state.get("refresh_token", "")
 )
 
+# 友達紹介（?ref= の招待コード／無料体験の残り）は、会員判定より先に確かめる。
+refresh_referral_status()
+maybe_claim_referral()
+
 # Stripe 決済から戻ってきたら 2分キャッシュを捨てて即時に再判定する
 from_checkout = checkout_returned()
 if from_checkout:
     check_un_membership.clear()
 def _boot_membership_and_data(email: str):
     """会員判定と初期データ読込（ログイン直後・復元直後はスピナーで包む）。"""
-    return check_un_membership(email), load_user_data(email)
+    return check_un_membership(email, referral_trial_end()), load_user_data(email)
 
 
 booting = bool(st.session_state.pop("_un_booting", False))
@@ -2102,6 +2359,7 @@ if from_checkout:
             "しばらく待って「決済完了後にステータスを更新する」を押してください。",
         )
 show_flash_messages()
+show_referral_claim_note()
 
 st.session_state["opening_balance"] = int(user_row.get("opening_balance", 500000))
 st.session_state["tax_reserve_rate"] = int(user_row.get("tax_reserve_rate", 20))
@@ -2588,7 +2846,7 @@ with tab_capture:
         pro_app_url = get_secret("PRO_APP_URL") or DEFAULT_PRO_APP_URL
         st.caption(
             f"無料で試す場合は、単体版の [撮るだけ確定申告 Pro]({pro_app_url}) が"
-            f"{RECEIPT_FREE_LIMIT} 件まで無料で使えます。"
+            f"1日 {RECEIPT_FREE_LIMIT} 件まで無料で使えます。"
         )
     else:
         show_import_failures()
@@ -3240,6 +3498,10 @@ with tab_settings:
         "レシート撮影は「撮影」タブから、この画面のまま行えます（別アプリへの移動・再ログインは不要）。"
         "このブラウザは30日間ログインしたまま開けます。共用の端末では、使い終わりにログアウトしてください。"
     )
+
+    # 友達紹介：無料の人にも会員にも出す（招待1人でお互いに1ヶ月、最大3ヶ月）。
+    st.markdown('<div class="footer-divider"></div>', unsafe_allow_html=True)
+    render_referral_card()
 
     if is_member:
         st.markdown('<div class="footer-divider"></div>', unsafe_allow_html=True)
