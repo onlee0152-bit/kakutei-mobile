@@ -772,6 +772,29 @@ _UN_THEME_CSS = """
     [data-testid="stExpander"] summary {
         font-size: 14px !important;
         color: var(--text-main) !important;
+        /* 見出しバー自体の面色も濃くする。Streamlit 標準の summary はテーマ色の
+           面（展開時 bgMix／ホバー時 darkenedBgMix）を持ち、共通 config.toml は
+           生成りのライトテーマなので、付けないと「クリーム色のバーに白系の
+           文字」になって見出しが読めなくなる（ログイン画面の
+           「パスワードを忘れた方」「利用規約・プライバシー・解約条件」で発生）。 */
+        background-color: var(--bg-card) !important;
+    }
+    [data-testid="stExpander"] summary:hover,
+    [data-testid="stExpander"] summary:focus-visible {
+        background-color: var(--bg-soft) !important;
+    }
+    [data-testid="stExpander"] summary p {
+        color: var(--text-main) !important;
+    }
+    /* チェックボックス／トグルのラベルにも、夜の面で読める色を明示する。
+       base_css は文字サイズだけで色は未指定で、テーマ（ライト）の文字色に
+       引っ張られると濃い面の上で読めなくなる。 */
+    [data-testid="stCheckbox"] label,
+    [data-testid="stCheckbox"] label p,
+    [data-testid="stToggle"] label,
+    [data-testid="stToggle"] label p {
+        color: var(--text-main) !important;
+        -webkit-text-fill-color: var(--text-main) !important;
     }
     [data-testid="stAlert"] {
         border-radius: 14px !important;
