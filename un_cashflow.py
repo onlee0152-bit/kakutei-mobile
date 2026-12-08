@@ -157,6 +157,11 @@ _UN_THEME_CSS = """
         --gold-bright: #E7CE9A;
         --gold-dim: rgba(200, 169, 107, 0.22);
         --border: rgba(200, 169, 107, 0.16);
+        /* Streamlit Cloud が画面右下に重ねる浮動バッジ（アバターと赤いボタン）
+           の高さ。下タブはこの分だけ持ち上げて、バッジと重ならないようにする。
+           バッジはホスト側の要素でアプリの DOM の外にあるため、CSS では
+           消せず、避けるしかない（2026-12-08 実画面で「設定」が隠れた）。 */
+        --cloud-badge-clearance: 56px;
     }
 
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
@@ -166,14 +171,17 @@ _UN_THEME_CSS = """
     }
     [data-testid="stHeader"],
     [data-testid="stToolbar"],
+    [data-testid="stAppDeployButton"],
     #MainMenu,
     footer {
         display: none !important;
     }
-    /* 下の固定ナビにコンテンツが隠れないよう、下に余白を残す */
+    /* 下の固定ナビにコンテンツが隠れないよう、下に余白を残す。
+       ナビは Cloud バッジ回避のため --cloud-badge-clearance 分浮いているので、
+       余白にもその分を足す（そうしないと最下部のコンテンツが隠れる）。 */
     .block-container {
         padding-top: 1.1rem !important;
-        padding-bottom: 6.4rem !important;
+        padding-bottom: calc(6.4rem + var(--cloud-badge-clearance)) !important;
         max-width: 720px !important;
     }
 
@@ -884,12 +892,16 @@ _UN_THEME_CSS = """
 
     /* --- 下タブ（画面下に固定するナビ） ---
        Streamlit のタブそのものを使い、st.container(key="un_nav") の内側だけを
-       固定バーにする（ログイン画面のタブは普通のまま）。 */
+       固定バーにする（ログイン画面のタブは普通のまま）。
+       バーは最下部ではなく --cloud-badge-clearance 分上に置く。Streamlit
+       Cloud が右下に重ねる浮動バッジと「設定」タブが重なって押せなくなる
+       ため（2026-12-08 実画面）。バーの下に空く帯は画面背景（--bg-main）と
+       ほぼ同色で、バッジはその帯の中に収まる。 */
     .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] {
         position: fixed;
         left: 0;
         right: 0;
-        bottom: 0;
+        bottom: var(--cloud-badge-clearance);
         z-index: 100000;
         max-width: 720px;
         margin: 0 auto;
@@ -899,6 +911,7 @@ _UN_THEME_CSS = """
         background: rgba(8, 15, 22, 0.96);
         border: none !important;
         border-top: 1px solid rgba(200, 169, 107, 0.22) !important;
+        border-bottom: 1px solid rgba(200, 169, 107, 0.22) !important;
         border-radius: 0 !important;
         padding: 0 6px calc(5px + env(safe-area-inset-bottom)) !important;
         backdrop-filter: blur(16px);
