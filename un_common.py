@@ -14,7 +14,7 @@ import html
 import json
 import math
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 
 _MISSING_TEXTS = {"", "nan", "none", "null", "nat", "n/a", "na", "-", "—", "ー"}
 
@@ -144,6 +144,31 @@ def normalize_date(value, default=None) -> str:
     return fallback
 
 
+JST = timezone(timedelta(hours=9))
+
+
+def format_jst_datetime(value) -> str:
+    """DB の created_at（UTC の ISO 文字列）を日本時間の "YYYY-MM-DD HH:MM" で返す。
+
+    Supabase の timestamptz は UTC で返るため、そのまま切り出すと 06:07 のように
+    9 時間ずれた時刻が画面に出る（C5 の不具合）。表示は必ずここを通す。
+    解釈できない値は、落とさずに元の文字列の先頭 16 文字を返す。
+    """
+    if is_missing(value):
+        return ""
+    if isinstance(value, datetime):
+        moment = value
+    else:
+        text = str(value).strip()
+        try:
+            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return text[:16].replace("T", " ")
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(JST).strftime("%Y-%m-%d %H:%M")
+
+
 def make_row_hash(date_str: str, flow_type: str, store, amount, seq: int = 0) -> str:
     """重複判定キー。
 
@@ -198,6 +223,35 @@ def dedupe_row_hashes(rows: list[dict]) -> list[dict]:
         if count:
             row["row_hash"] = make_row_hash(key[0], key[1], key[2], key[3], seq=count)
     return rows
+
+
+def find_similar_transactions(rows, date_str: str, flow_type: str, amount, partner=None) -> list:
+    """「同じ日付・区分・金額だが取引先が違う」既存行を探す（C6 のニア重複検出）。
+
+    row_hash は取引先を含むため、取引先の表記が少しでも違うと完全重複チェックを
+    すり抜けて二重登録される（例: 同じ −170 円が科目・メモ違いで 2 行）。
+    手入力の保存前にこれで警告し、登録するかはユーザーに選ばせる。
+    取引先まで一致する行は row_hash 側で自動スキップされるので、ここでは除外する。
+    rows は DB 形（tx_date / flow_type / partner / amount）の dict の列。
+    """
+    target_amount = parse_yen(amount)
+    target_partner = str(partner or "").strip().lower()
+    target_date = str(date_str or "").strip()
+    target_flow = str(flow_type or "").strip()
+    matches = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("tx_date", "")).strip() != target_date:
+            continue
+        if str(row.get("flow_type", "")).strip() != target_flow:
+            continue
+        if parse_yen(row.get("amount")) != target_amount:
+            continue
+        if str(row.get("partner") or "").strip().lower() == target_partner:
+            continue
+        matches.append(row)
+    return matches
 
 
 # ==========================================
@@ -1181,3 +1235,115 @@ def auth_error_hint(message) -> str:
         if any(needle in low for needle in needles):
             return hint
     return raw
+
+
+# ==========================================
+# B段階: 日次の目安・初期設定の判定・パスワード再設定・法的表示
+# ==========================================
+
+def daily_allowance(spendable, today=None) -> dict:
+    """「今月使っていいお金」を「今日使っていいお金」に日割りする（FlowUp の日次 HUD 対応）。
+
+    土台の spendable は「手元資金 − 納税リザーブ − 毎月の支出 1 ヶ月分」という
+    すでに実支出を反映した余白なので、今日の支出を二重に引かず、単純に
+    月末までの残り日数（今日を含む）で割るのが整合的。
+
+    戻り値: {"daily": 1日あたり円, "days_left": 今日を含む残り日数,
+             "spendable": 土台の金額, "month_end": 月末日 (date)}
+    """
+    base = max(0, parse_yen(spendable))
+    if today is None:
+        today = date.today()
+    if isinstance(today, datetime):
+        today = today.date()
+    if today.month == 12:
+        next_month = date(today.year + 1, 1, 1)
+    else:
+        next_month = date(today.year, today.month + 1, 1)
+    month_end = next_month - timedelta(days=1)
+    days_left = max(1, (month_end - today).days + 1)
+    return {
+        "daily": base // days_left,
+        "days_left": days_left,
+        "spendable": base,
+        "month_end": month_end,
+    }
+
+
+def needs_onboarding(tx_count, fixed_items, completed=False) -> bool:
+    """数字の初期設定（オンボーディング）を出すべきかを判定する。
+
+    条件: まだ取引が 1 件もなく、固定収入・固定費もどちらも未登録で、
+    本人が「完了／あとで」を選んだ記録がないこと。
+    既存ユーザーでも取引・固定収支が空の人には出るが、その場合は
+    「あとで設定する」で 1 タップで閉じられる前提（呼び出し側で担保する）。
+    """
+    if completed:
+        return False
+    if int(tx_count or 0) > 0:
+        return False
+    income_total, expense_total = summarize_fixed_items(fixed_items)
+    return income_total <= 0 and expense_total <= 0
+
+
+def build_recover_endpoint(redirect_to: str) -> str:
+    """Supabase Auth のパスワード再設定メール送信用エンドポイントを組み立てる。
+
+    再設定リンクの戻り先（redirect_to）をアプリの URL に向ける。
+    戻り先で新しいパスワードを確定する操作は、ログイン後の設定画面の
+    パスワード変更で行う（GoTrue の recovery セッションは URL ハッシュで
+    返るため、Streamlit 側では受け取れない。verified フローと同じ割り切り）。
+    """
+    import urllib.parse
+
+    return "recover?redirect_to=" + urllib.parse.quote(str(redirect_to or ""), safe="")
+
+
+# --- 法的表示（利用規約・プライバシー・特商法） -------------------------------
+# 単一ファイル構成の Streamlit アプリには独立ページが作れないため、両アプリとも
+# フッターの折りたたみでこの文面を表示する（C4）。
+# ※ 所在地・電話番号は公開前に正式表記へ差し替えること（プレースホルダのまま
+#    公開しない）。料金・解約条件はアプリ内の表示（月額 880円／年額 8,800円・
+#    税込、Stripe 決済）と一致させてある。
+LEGAL_SECTIONS = (
+    (
+        "利用規約",
+        """本サービス（「レシー撮る」および「UN｜金持ちのキャッシュフロー」、以下「本サービス」）は、オンリー株式会社（以下「当社」）が提供します。
+
+1. 本サービスは、レシート等の読み取り、収支の記録、キャッシュフローの可視化を支援するツールです。税務申告の正確性を保証するものではなく、最終的な申告内容はご自身（または税理士）でご確認ください。
+2. 無料お試しは1日10件までです。UN メンバーシップ（有料）に登録すると、両サービスを制限なく利用できます。
+3. アカウント（メールアドレス・パスワード）の管理はご自身の責任で行ってください。第三者への貸与・譲渡はできません。
+4. 法令または公序良俗に反する利用、他者の権利を侵害する利用、当社の運営を妨げる行為を禁止します。
+5. 本サービスの内容は、予告なく変更・中断・終了することがあります。これにより生じた損害について、当社は故意または重過失がある場合を除き責任を負いません。
+6. 本規約は日本法に準拠します。""",
+    ),
+    (
+        "プライバシーポリシー",
+        """当社は、本サービスの提供にあたり次の情報を取り扱います。
+
+- アカウント情報（メールアドレス）と、ご本人が入力・撮影したレシート画像および収支データ：アカウントに紐づけて当社のデータベース（Supabase）に保存します。ログインすると端末を変えても復元できます。
+- お支払い情報：決済は Stripe が処理し、カード番号そのものを当社が保持することはありません。
+- レシート画像の読み取りには AI 解析サービスを利用します。解析に必要な範囲でのみ画像を送信します。
+- 取得した情報は、本サービスの提供・改善・ご案内のためにのみ利用し、法令に基づく場合を除き第三者に提供しません。
+- データの削除をご希望の場合は、設定画面の案内先までご連絡ください。退会時にアカウントと紐づくデータを削除します。""",
+    ),
+    (
+        "特定商取引法に基づく表記・解約条件",
+        """- 販売事業者：オンリー株式会社
+- 所在地・電話番号：【公開前に正式表記へ差し替えてください】
+- 販売価格：UN メンバーシップ 月額 880円／年額 8,800円（いずれも税込）
+- 商品代金以外の必要料金：インターネット接続料金等はお客様のご負担です。
+- 支払方法・時期：クレジットカード（Stripe）。申込時に課金され、以後は毎月／毎年自動で更新・課金されます。
+- 提供時期：決済完了後、直ちにご利用いただけます。
+- 解約：アプリ内の「ご契約・お支払い情報の確認」（Stripe ご契約管理ページ）からいつでも解約できます。解約しても、すでに支払い済みの期間の末日まではご利用いただけます。次回更新分からは課金されません。
+- 返金：デジタルサービスの性質上、支払い済み料金の返金は原則として行いません（法令上必要な場合を除きます）。""",
+    ),
+)
+
+
+def legal_markdown() -> str:
+    """法的表示の全文を Markdown 文字列で返す（両アプリのフッター表示用）。"""
+    parts = []
+    for title, body in LEGAL_SECTIONS:
+        parts.append(f"### {title}\n\n{body}")
+    return "\n\n".join(parts)

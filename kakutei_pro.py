@@ -26,10 +26,12 @@ from un_common import (
     MEMBERSHIP_TRIAL,
     auth_error_hint,
     base_css,
+    build_recover_endpoint,
     classify_cf_attribute,
     clean_text,
     classify_membership,
     dedupe_row_hashes,
+    legal_markdown,
     lookup_membership,
     make_row_hash,
     membership_portal_note,
@@ -1089,6 +1091,59 @@ def un_refresh_session() -> bool:
     return True
 
 
+def un_send_password_reset(email: str) -> dict:
+    """パスワード再設定メールを送る（C3）。戻り先はこのアプリ自身。
+
+    新しいパスワードの確定は、ログイン後の「アカウント管理」の
+    パスワード変更で行う（recovery セッションは URL ハッシュで返るため
+    Streamlit では受け取れない。メール確認の verified フローと同じ割り切り）。
+    """
+    return un_auth_request(
+        build_recover_endpoint(pro_app_url()),
+        {"email": normalize_email(email)},
+    )
+
+
+def un_change_password(access_token: str, new_password: str) -> dict:
+    """ログイン中のユーザーのパスワードを変更する（PUT /auth/v1/user）。"""
+    base_url = get_secret("SUPABASE_URL").rstrip("/")
+    api_key = get_secret("SUPABASE_KEY")
+    if not base_url or not api_key or not access_token:
+        raise RuntimeError("ログイン状態を確認できませんでした。")
+    req = urllib.request.Request(
+        f"{base_url}/auth/v1/user",
+        data=json.dumps({"password": new_password}).encode("utf-8"),
+        headers={
+            "apikey": api_key,
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        },
+        method="PUT",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8")
+            return json.loads(body) if body else {}
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")
+        try:
+            err_json = json.loads(err_body)
+            msg = err_json.get("msg") or err_json.get("error_description") or err_json.get("message") or err_body
+        except Exception:
+            msg = err_body
+        raise RuntimeError(msg)
+
+
+def render_legal_toggle(key: str) -> None:
+    """利用規約・プライバシー・解約条件の表示（C4）。
+
+    expander の中からも呼ばれるため、入れ子にできない expander ではなく
+    チェックボックスで開閉する。
+    """
+    if st.checkbox("利用規約・プライバシー・解約条件を表示", key=key):
+        st.markdown(legal_markdown())
+
+
 def start_un_login(email: str, token: str, refresh_token: str) -> None:
     """ログイン成功時に、画面の状態へ保存する（Cookie は次の描画で書き込む）。"""
     st.session_state["un_sync_email"] = normalize_email(email)
@@ -1586,6 +1641,28 @@ def render_member_login_form(form_key: str = "pro_un_login_form", submit_label: 
                 except Exception as exc:
                     st.error(f"再送できませんでした：{auth_error_hint(exc)}")
 
+    # パスワード再設定（C3）。expander の中からも呼ばれるためチェックボックスで開閉する
+    if st.checkbox("パスワードを忘れた方", key=f"{form_key}_reset_toggle"):
+        st.caption(
+            "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
+            "メールを開いたあとは、この画面でログインし直し、「アカウント管理」の"
+            "「パスワード変更」から新しいパスワードに変えてください。"
+        )
+        reset_mail = st.text_input(
+            "メールアドレス", placeholder="example@gmail.com", key=f"{form_key}_reset_mail"
+        )
+        if st.button("再設定メールを送る", key=f"{form_key}_reset_send", width="stretch"):
+            if "@" not in str(reset_mail or ""):
+                st.warning("正しいメールアドレスを入力してください。")
+            else:
+                try:
+                    un_send_password_reset(reset_mail)
+                    st.success(
+                        "再設定のご案内メールを送りました。届かない場合は、迷惑メールフォルダもご確認ください。"
+                    )
+                except Exception as exc:
+                    st.error(f"送信できませんでした：{auth_error_hint(exc)}")
+
 
 def verified_note() -> str:
     """確認メールのリンクから戻ってきたときの案内。"""
@@ -1767,6 +1844,7 @@ def render_free_entry() -> None:
         "の全機能が使えます。</div>",
         unsafe_allow_html=True,
     )
+    render_legal_toggle("pro_legal_entry")
 
 
 def init_session():
@@ -2189,10 +2267,13 @@ with tab_input:
         )
     )
     if not logged_in:
+        # C2: 確認前は「仮登録」であることと、ログインした時点で同期されることを明示する
         st.caption(
-            "無料お試しの明細は、この画面の中だけに保存されます（ブラウザを更新・終了すると消えます）。"
-            "区切りごとに「出力」タブから Excel か ZIP で保存しておくと安心です。"
-            "確認メールのリンクを開いてメンバーログインすると、明細は UN のクラウドに保存され、更新しても残ります。"
+            "いまは仮登録（メール確認前）の状態です。明細はこの画面の中だけに保存され、"
+            "ブラウザを更新・終了すると消えます。"
+            "確認メールのリンクを開いてメンバーログインすると、その時点の明細が UN のクラウドへ"
+            "同期され、更新しても残るようになります。"
+            "それまでは区切りごとに「出力」タブから Excel か ZIP で保存しておくと安心です。"
         )
     warn_threshold = WARN_LIMIT_WITH_IMAGES if st.session_state["keep_images"] else WARN_LIMIT_TEXT_ONLY
     if total_records >= warn_threshold:
@@ -2432,7 +2513,7 @@ elif st.session_state.get("pro_free_email"):
     st.markdown(
         f'<div class="account-line">{html.escape(daily_status_text(used_today, FREE_DAILY_LIMIT))} ・ '
         f'<span class="un-email">{safe_email_html(st.session_state["pro_free_email"])}</span>'
-        ' ・ メール登録済み（ログインするとクラウドに保存）</div>',
+        ' ・ 仮登録中（ログインするとクラウドに保存）</div>',
         unsafe_allow_html=True,
     )
 
@@ -2481,6 +2562,25 @@ if logged_in:
                 if portal_url:
                     st.caption("お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちら")
                     st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
+
+        st.markdown("**パスワード変更**")
+        with st.form("pro_pw_change_form"):
+            _pro_new_pw = st.text_input("新しいパスワード（6文字以上）", type="password", key="pro_new_pw")
+            _pro_new_pw2 = st.text_input("新しいパスワード（確認用）", type="password", key="pro_new_pw2")
+            _pro_pw_submit = st.form_submit_button("パスワードを変更する", width="stretch")
+        if _pro_pw_submit:
+            if len(str(_pro_new_pw or "")) < 6:
+                st.warning("パスワードは6文字以上で設定してください。")
+            elif _pro_new_pw != _pro_new_pw2:
+                st.warning("確認用パスワードが一致していません。")
+            else:
+                try:
+                    un_change_password(st.session_state.get("un_access_token", ""), _pro_new_pw)
+                    st.success("パスワードを変更しました。次回からは新しいパスワードでログインしてください。")
+                except Exception as exc:
+                    st.error(f"変更できませんでした：{auth_error_hint(exc)}")
+
+        render_legal_toggle("pro_legal_account")
 
         if st.button("ログアウトする", width="stretch"):
             clear_un_login_state()
@@ -2546,6 +2646,8 @@ else:
             c1.link_button("年額 8,800円（2ヶ月分お得）", yearly_url, width="stretch")
         if monthly_url:
             c2.link_button("月額 880円", monthly_url, width="stretch")
+
+        render_legal_toggle("pro_legal_checkout")
 
         valid_codes = get_valid_passcodes()
         if valid_codes:

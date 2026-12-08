@@ -30,15 +30,21 @@ from un_common import (
     MEMBERSHIP_TRIAL,
     auth_error_hint,
     base_css,
+    build_recover_endpoint,
     calculate_dual_runway,
     calculate_un_score,
     classify_cf_attribute,
     classify_membership,
+    daily_allowance,
     dedupe_row_hashes,
+    find_similar_transactions,
+    format_jst_datetime,
     is_missing,
+    legal_markdown,
     lookup_membership,
     make_row_hash,
     membership_portal_note,
+    needs_onboarding,
     normalize_date,
     normalize_fixed_items,
     normalize_essential_items,
@@ -71,8 +77,11 @@ from un_session import (
     forget_pending_deletes,
     keep_session_cookie,
     mark_session_cookie_deleted,
+    read_cookies,
+    read_text_cookie,
     refresh_from_cookie,
     render_pending_deletes,
+    write_text_cookie,
 )
 from un_referral import (
     CARD_BODY,
@@ -787,6 +796,21 @@ _UN_THEME_CSS = """
         color: #F4EFE6 !important;
         -webkit-text-fill-color: #F4EFE6 !important;
     }
+    /* セレクトボックスの選択中テキストは input ではなく div で描かれるため、
+       上の input 向け指定が効かず、light ベーステーマの暗い文字色が残って
+       暗い面の上で読めなかった（U3）。選択中テキストとドロップダウンにも
+       明示的に色を付ける。ドロップダウンは body 直下に出るため面指定は外す。 */
+    [data-testid="stAppViewContainer"] [data-baseweb="select"] > div,
+    [data-testid="stAppViewContainer"] [data-baseweb="select"] div[role="button"],
+    [data-testid="stAppViewContainer"] [data-baseweb="select"] span {
+        color: #F4EFE6 !important;
+        -webkit-text-fill-color: #F4EFE6 !important;
+    }
+    [data-baseweb="popover"] [data-baseweb="menu"] li,
+    [data-baseweb="popover"] [role="option"] {
+        background-color: #101E2A !important;
+        color: #F4EFE6 !important;
+    }
     [data-testid="stAppViewContainer"] input::placeholder,
     [data-testid="stAppViewContainer"] textarea::placeholder {
         color: #7D8C9B !important;
@@ -1322,6 +1346,8 @@ def render_upgrade_gate(email: str, feature_name: str):
 # 再読み込み（更新）でもログインが続くように、refresh token をブラウザの Cookie に
 # 預ける（un_session）。Cookie が使えない環境でも、その画面の中では従来どおり動く。
 SESSION_COOKIE = "un_login"
+# 数字の初期設定（オンボーディング）を「完了／あとで」にした端末の記憶（30日）。
+ONBOARDING_COOKIE = "un_ob_done"
 
 
 def sb_auth_request(endpoint: str, payload: dict) -> dict:
@@ -1357,6 +1383,51 @@ def sb_signup(email: str, password: str) -> dict:
 
 def sb_signin(email: str, password: str) -> dict:
     return sb_auth_request("token?grant_type=password", {"email": email.strip().lower(), "password": password})
+
+
+def sb_send_password_reset(email: str) -> dict:
+    """パスワード再設定メールを送る（C3）。
+
+    再設定リンクの戻り先はこのアプリ自身。リンク先で開かれる recovery
+    セッションは URL ハッシュで返るため Streamlit では受け取れず、新しい
+    パスワードの確定はログイン後の「設定 > パスワード変更」で行う
+    （メール確認の verified フローと同じ割り切り）。
+    """
+    app_url = (get_secret("UN_APP_URL") or "https://un-cashflow.streamlit.app/").rstrip("/")
+    return sb_auth_request(
+        build_recover_endpoint(app_url),
+        {"email": str(email or "").strip().lower()},
+    )
+
+
+def sb_change_password(access_token: str, new_password: str) -> dict:
+    """ログイン中のユーザーのパスワードを変更する（PUT /auth/v1/user）。"""
+    base_url = get_secret("SUPABASE_URL").rstrip("/")
+    api_key = get_secret("SUPABASE_KEY")
+    if not base_url or not api_key or not access_token:
+        raise RuntimeError("ログイン状態を確認できませんでした。")
+    req = urllib.request.Request(
+        f"{base_url}/auth/v1/user",
+        data=json.dumps({"password": new_password}).encode("utf-8"),
+        headers={
+            "apikey": api_key,
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        },
+        method="PUT",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8")
+            return json.loads(body) if body else {}
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")
+        try:
+            err_json = json.loads(err_body)
+            msg = err_json.get("msg") or err_json.get("error_description") or err_json.get("message") or err_body
+        except Exception:
+            msg = err_body
+        raise RuntimeError(msg)
 
 
 # ==========================================
@@ -2211,10 +2282,15 @@ if (
     not st.session_state["user_email"] or not st.session_state["access_token"]
 ) and not st.session_state.get("_un_restore_done"):
     with st.spinner("ログイン状態を確認しています…"):
+        # Cookie は 1 回だけ読み、ログイン復元と初期設定の記憶の両方に使う
+        _cookie_snapshot = read_cookies()
         _restore_status, _restored = refresh_from_cookie(
             SESSION_COOKIE,
             lambda rt: sb_auth_request("token?grant_type=refresh_token", {"refresh_token": rt}),
+            cookies=_cookie_snapshot,
         )
+        if read_text_cookie(_cookie_snapshot, ONBOARDING_COOKIE):
+            st.session_state["_un_onboarding_done"] = True
     # ここまで来たら判定は確定（Cookie 待ちで st.rerun() になった場合は未確定のまま再試行）
     st.session_state["_un_restore_done"] = True
     if _restore_status == "ok":
@@ -2266,8 +2342,30 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                         else:
                             st.error("ログインに失敗しました。入力内容をご確認ください。")
                     except Exception as exc:
-                        st.error(f"ログインできませんでした：{auth_error_hint(exc)}")
-                        st.caption(f"サーバーの応答: {exc}")
+                        # 再送ボタンはフォームの外で描くため、エラーは残しておく
+                        st.session_state["_un_login_error"] = str(exc)
+                        st.session_state["_un_login_email"] = email_in
+        # フォームの中にボタンを置けないので、失敗の案内と再送ボタンは外に出す
+        _login_error = st.session_state.pop("_un_login_error", "")
+        if _login_error:
+            _hint = auth_error_hint(_login_error)
+            st.error(f"ログインできませんでした：{_hint}")
+            st.caption(f"サーバーの応答: {_login_error}")
+            if "確認" in _hint:
+                if st.button("確認メールを再送する", key="un_login_resend", width="stretch"):
+                    try:
+                        sb_auth_request(
+                            "resend",
+                            {
+                                "type": "signup",
+                                "email": str(st.session_state.get("_un_login_email", "")).strip().lower(),
+                            },
+                        )
+                        st.success(
+                            "確認メールを再送しました。メールのリンクを開いてから、もう一度ログインしてください。"
+                        )
+                    except Exception as exc:
+                        st.error(f"再送できませんでした：{auth_error_hint(exc)}")
 
     with tab_signup:
         st.caption("レシー撮ると共通のアカウントです。登録すると専用のデータ領域が作成されます。")
@@ -2300,6 +2398,28 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                             )
                     except Exception as exc:
                         st.error(f"登録できませんでした：{auth_error_hint(exc)}")
+    with st.expander("パスワードを忘れた方"):
+        st.caption(
+            "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
+            "メールを開いたあとは、この画面でログインし直し、「設定」の"
+            "「パスワード変更」から新しいパスワードに変えてください。"
+        )
+        _reset_email = st.text_input(
+            "メールアドレス", placeholder="example@gmail.com", key="un_pw_reset_email"
+        )
+        if st.button("再設定メールを送る", key="un_pw_reset_send", width="stretch"):
+            if "@" not in str(_reset_email or ""):
+                st.warning("正しいメールアドレスを入力してください。")
+            else:
+                try:
+                    sb_send_password_reset(_reset_email)
+                    st.success(
+                        "再設定のご案内メールを送りました。届かない場合は、迷惑メールフォルダもご確認ください。"
+                    )
+                except Exception as exc:
+                    st.error(f"送信できませんでした：{auth_error_hint(exc)}")
+    with st.expander("利用規約・プライバシー・解約条件"):
+        st.markdown(legal_markdown())
     st.caption(
         "このブラウザは30日間ログインしたまま開けます（別の端末では再ログインが必要です）。"
         "共用の端末では、使い終わりに「ログアウト」を押してください。"
@@ -2373,6 +2493,116 @@ st.session_state["fixed_items"] = normalize_fixed_items(
 st.session_state["monthly_fixed_income"] = summarize_fixed_items(st.session_state["fixed_items"])[0]
 # 変動必須費（essential_items）は画面から廃止した。DB に残っていても読まない。
 # 電気・ガス・食費のような毎月変わる生活費は、「撮影」または「記録」で実額を入れる。
+
+# --- 数字の初期設定（オンボーディング） -----------------------------------
+# 新規ユーザー（取引 0 件・固定収支 未登録）だけに、固定収入 → 固定費 →
+# スタート時の手元資金の 3 ステップを出す（FlowUp の数字オンボーディング対応）。
+# 完了／あとで、は Cookie（30日）に覚えて次回からは出さない。
+def _finish_onboarding(message: str) -> None:
+    st.session_state["_un_onboarding_done"] = True
+    st.session_state.pop("ob_step", None)
+    write_text_cookie(ONBOARDING_COOKIE, "done")
+    set_flash("success", message)
+    st.rerun()
+
+
+if needs_onboarding(
+    len(tx_rows),
+    st.session_state.get("fixed_items"),
+    completed=bool(st.session_state.get("_un_onboarding_done")),
+):
+    _ob_step = int(st.session_state.get("ob_step", 0) or 0)
+    st.markdown(
+        '<div class="section-title">はじめの設定（3つだけ）</div>',
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "毎月の固定収入・固定費と、記録を始めた時点の手元資金を入れると、"
+        "UN SCORE と Runway が動き出します。あとから「記録・取込」でも変えられます。"
+    )
+    if st.button("あとで設定する", key="ob_skip_all", width="stretch"):
+        _finish_onboarding(
+            "初期設定はあとで大丈夫です。「記録・取込」からいつでも登録できます。"
+        )
+    if _ob_step == 0:
+        with st.form("ob_income_form"):
+            st.markdown("**ステップ 1/3：毎月の固定収入**")
+            _ob_in_name = st.text_input("項目名", value="給与（手取り）", key="ob_in_name")
+            _ob_in_amount = st.number_input(
+                "月額・円", min_value=0, step=10000, value=0, key="ob_in_amount"
+            )
+            _ob_in_submit = st.form_submit_button("保存して次へ", width="stretch")
+        if _ob_in_submit:
+            if _ob_in_amount > 0:
+                _ob_items = list(st.session_state["fixed_items"]) + [
+                    {
+                        "flow_type": FIXED_FLOW_INCOME,
+                        "name": _ob_in_name.strip() or "固定収入",
+                        "amount": int(_ob_in_amount),
+                    }
+                ]
+                _ob_saved, _ob_err = persist_fixed_items(current_email, _ob_items)
+                if _ob_saved:
+                    st.session_state["fixed_items"] = normalize_fixed_items(_ob_items)
+                    st.session_state["monthly_fixed_income"] = summarize_fixed_items(
+                        st.session_state["fixed_items"]
+                    )[0]
+                else:
+                    st.warning(_ob_err)
+            st.session_state["ob_step"] = 1
+            st.rerun()
+    elif _ob_step == 1:
+        with st.form("ob_expense_form"):
+            st.markdown("**ステップ 2/3：毎月の固定費**")
+            _ob_ex_name = st.text_input("項目名", value="家賃", key="ob_ex_name")
+            _ob_ex_amount = st.number_input(
+                "月額・円", min_value=0, step=10000, value=0, key="ob_ex_amount"
+            )
+            _ob_ex_submit = st.form_submit_button("保存して次へ", width="stretch")
+        if _ob_ex_submit:
+            if _ob_ex_amount > 0:
+                _ob_items = list(st.session_state["fixed_items"]) + [
+                    {
+                        "flow_type": FIXED_FLOW_EXPENSE,
+                        "name": _ob_ex_name.strip() or "固定費",
+                        "amount": int(_ob_ex_amount),
+                    }
+                ]
+                _ob_saved, _ob_err = persist_fixed_items(current_email, _ob_items)
+                if _ob_saved:
+                    st.session_state["fixed_items"] = normalize_fixed_items(_ob_items)
+                    st.session_state["monthly_fixed_income"] = summarize_fixed_items(
+                        st.session_state["fixed_items"]
+                    )[0]
+                else:
+                    st.warning(_ob_err)
+            st.session_state["ob_step"] = 2
+            st.rerun()
+    else:
+        with st.form("ob_balance_form"):
+            st.markdown("**ステップ 3/3：スタート時の手元資金**")
+            st.caption("「記録を開始した時点」の口座＋現金の合計です。現在の残高ではありません。")
+            _ob_bal = st.number_input(
+                "記録開始時点の手元資金（円）",
+                min_value=0,
+                step=50000,
+                value=int(st.session_state.get("opening_balance", 500000)),
+                key="ob_bal",
+            )
+            _ob_bal_submit = st.form_submit_button("保存してはじめる", width="stretch")
+        if _ob_bal_submit:
+            try:
+                update_user_profile(
+                    current_email,
+                    int(_ob_bal),
+                    int(st.session_state.get("tax_reserve_rate", 20)),
+                    int(st.session_state.get("un_balance", 0)),
+                    st.session_state.get("current_stage", "Stage 1：整頓のはじまり"),
+                )
+                st.session_state["opening_balance"] = int(_ob_bal)
+            except Exception as exc:
+                st.warning(f"手元資金を保存できませんでした: {exc}")
+            _finish_onboarding("初期設定が終わりました。数字が動き出します。")
 
 # --- 集計・計算 ---
 if tx_rows:
@@ -2457,6 +2687,13 @@ runway_dual = calculate_dual_runway(
     fixed_monthly_expense=monthly_fixed_expense,
 )
 
+# 上部カード（02 / RUNWAY）の Runway は「会社を辞めたら」と同じ土台に統一する。
+# 以前は上部だけ納税リザーブを引く前の手元資金で計算していたため、
+# 上部 8.5 ヶ月 / 辞めたら 8.4 ヶ月 のように同じ画面で食い違って見えた（U5）。
+if runway_dual.get("quit_months") is not None:
+    runway_months = runway_dual["quit_months"]
+    runway_pct = max(0.0, min(100.0, runway_months / 12.0 * 100.0))
+
 # --- 貯蓄できるお金（ホームの主役の数字） -------------------------------
 # 「今月つかっていいお金」ではなく、前月の固定費を除いた「貯蓄できるお金」を見せる。
 # 今月の見込み収入（固定収入＋変動入金の月平均）− 前月の固定費（設定中の固定費で代用）。
@@ -2535,6 +2772,23 @@ with tab_dash:
             unsafe_allow_html=True,
         )
 
+    # --- 今日使っていいお金（日次の目安） ---------------------------------
+    # 土台は従来の「今月使っていいお金」(spendable)。実支出を反映した余白を
+    # 月末までの残り日数（今日を含む）で割るだけなので、二重控除にならない。
+    _daily_info = daily_allowance(spendable)
+    st.markdown(
+        f"""
+        <div class="decision-grid{preview_class}">
+          <div class="decision-card">{preview_pill}<div class="decision-kicker">TODAY / DAILY</div>
+            <div class="decision-label">今日使っていいお金</div>
+            <div class="decision-value">¥{_daily_info['daily']:,}</div>
+            <div class="decision-note">今月使っていいお金 ¥{spendable:,} を、月末までの残り {_daily_info['days_left']} 日（今日を含む）で割った1日あたりの目安</div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
     # --- 今月の判断（納税リザーブ／安心の余白） ---------------------------
     st.markdown('<div class="section-title">今月の判断</div>', unsafe_allow_html=True)
     st.markdown(
@@ -2550,7 +2804,7 @@ with tab_dash:
             <div class="decision-label">安心の余白（Runway）</div>
             <div class="decision-value">{runway_str}</div>
             <div class="cushion-track"><div class="cushion-fill" style="width:{runway_pct:.0f}%"></div></div>
-            <div class="decision-note">毎月の支出 ¥{monthly_buffer:,}/月で計算（12ヶ月で満タン）</div>
+            <div class="decision-note">納税リザーブを除いた手元資金 ÷ 毎月の支出 ¥{monthly_buffer:,}/月（12ヶ月で満タン）</div>
           </div>
         </div>
         """,
@@ -2656,6 +2910,8 @@ with tab_dash:
 
     if not is_member:
         render_upgrade_gate(current_email, "全機能の解放（レシー撮る無制限 ＋ UN フル機能）")
+        with st.expander("利用規約・プライバシー・解約条件"):
+            st.markdown(legal_markdown())
 
     # --- ゴールドの主ボタン（撮影へ） ------------------------------------
     def _open_capture_view() -> None:
@@ -2724,7 +2980,7 @@ with tab_dash:
                     f"グラフは入出金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,} は、"
                     "上のスコアとRunwayに自動で反映しています（毎月の入金・支払い記録は不要）。"
                 )
-            st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#C8A96B", "#6E7F8F"])
+            st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#C8A96B", "#6E7F8F"], height=280)
             with st.expander("月別の詳細データを見る"):
                 st.dataframe(monthly_df, width="stretch", hide_index=True)
 
@@ -2732,9 +2988,15 @@ with tab_dash:
             out_df = df_all[df_all["区分"] == "出金"]
             if not out_df.empty:
                 attr_df = out_df.groupby("CF属性", as_index=False)["金額"].sum()
-                st.bar_chart(attr_df.set_index("CF属性")["金額"], color="#C8A96B")
-                with st.expander("支出属性の内訳を見る"):
-                    st.dataframe(attr_df, width="stretch", hide_index=True)
+                if len(attr_df) <= 1:
+                    # 属性が1つだけのときは棒1本のグラフにせず、内訳表で見せる（U4）。
+                    st.caption("支出の属性がまだ1種類だけのため、グラフではなく内訳で表示しています。")
+                    with st.expander("支出属性の内訳を見る"):
+                        st.dataframe(attr_df, width="stretch", hide_index=True)
+                else:
+                    st.bar_chart(attr_df.set_index("CF属性")["金額"], color="#C8A96B", height=280)
+                    with st.expander("支出属性の内訳を見る"):
+                        st.dataframe(attr_df, width="stretch", hide_index=True)
 
     # --- 3つの器（写真バンドから開く配分シミュレーション） -----------------
     with st.expander("3つの器（守る・増やす・使う）"):
@@ -2999,25 +3261,80 @@ with tab_capture:
                                 "memo": expense_memo.strip(),
                                 "source": "kakutei_pro",
                             }
-                            try:
-                                added = save_transactions_to_db(current_email, [row])
-                            except Exception as exc:
-                                added = 0
-                                st.error(f"保存できませんでした：{exc}")
-                            if added:
-                                award_un_db(
-                                    current_email,
-                                    RECEIPT_UN_REWARD,
-                                    f"経費入力（{partner_text}）",
+                            similar = find_similar_transactions(
+                                tx_rows, date_str, "出金", int(expense_amount), partner_text
+                            )
+                            if similar:
+                                # 取引先の表記違いで row_hash の完全重複チェックを
+                                # すり抜ける二重登録を防ぐ（C6）。保存はせず、
+                                # フォーム下の確認でユーザーに選ばせる。
+                                st.session_state["pending_manual_expense"] = {
+                                    "row": row,
+                                    "similar_labels": [
+                                        f"{s.get('tx_date', '')} / {s.get('partner') or '（取引先なし）'} / ¥{parse_yen(s.get('amount')):,}"
+                                        for s in similar[:3]
+                                    ],
+                                }
+                                st.warning(
+                                    "同じ日付・金額の経費がすでにあります。"
+                                    "フォームの下の確認をご覧ください。"
                                 )
-                                set_flash(
-                                    "success",
-                                    f"経費 ¥{int(expense_amount):,} を保存しました"
-                                    f"（+{RECEIPT_UN_REWARD} UN）",
-                                )
-                                st.rerun()
-                            elif not added:
-                                st.warning("同じ内容の経費がすでに登録されています。")
+                            else:
+                                try:
+                                    added = save_transactions_to_db(current_email, [row])
+                                except Exception as exc:
+                                    added = 0
+                                    st.error(f"保存できませんでした：{exc}")
+                                if added:
+                                    award_un_db(
+                                        current_email,
+                                        RECEIPT_UN_REWARD,
+                                        f"経費入力（{partner_text}）",
+                                    )
+                                    set_flash(
+                                        "success",
+                                        f"経費 ¥{int(expense_amount):,} を保存しました"
+                                        f"（+{RECEIPT_UN_REWARD} UN）",
+                                    )
+                                    st.rerun()
+                                elif not added:
+                                    st.warning("同じ内容の経費がすでに登録されています。")
+
+            _pending_expense = st.session_state.get("pending_manual_expense")
+            if _pending_expense:
+                st.warning(
+                    "同じ日付・金額の経費がすでに登録されています："
+                    + "、".join(_pending_expense["similar_labels"])
+                    + "。別の支払いであれば、そのまま登録できます。"
+                )
+                _pe_col1, _pe_col2 = st.columns(2)
+                if _pe_col1.button(
+                    "それでも登録する", key="confirm_manual_expense", width="stretch"
+                ):
+                    _pe_row = _pending_expense["row"]
+                    try:
+                        _pe_added = save_transactions_to_db(current_email, [_pe_row])
+                    except Exception as exc:
+                        _pe_added = 0
+                        st.error(f"保存できませんでした：{exc}")
+                    st.session_state.pop("pending_manual_expense", None)
+                    if _pe_added:
+                        award_un_db(
+                            current_email,
+                            RECEIPT_UN_REWARD,
+                            f"経費入力（{_pe_row['partner']}）",
+                        )
+                        set_flash(
+                            "success",
+                            f"経費 ¥{parse_yen(_pe_row['amount']):,} を保存しました"
+                            f"（+{RECEIPT_UN_REWARD} UN）",
+                        )
+                    else:
+                        st.warning("同じ内容の経費がすでに登録されています。")
+                    st.rerun()
+                if _pe_col2.button("やめる", key="cancel_manual_expense", width="stretch"):
+                    st.session_state.pop("pending_manual_expense", None)
+                    st.rerun()
 
         with tab_output:
             saved_images = st.session_state.get("un_saved_images") or {}
@@ -3150,29 +3467,69 @@ with tab_import:
                 if in_amt > 0:
                     d_str = in_date.strftime("%Y-%m-%d")
                     pt = in_partner or in_cat
-                    added = save_transactions_to_db(
-                        current_email,
-                        [
-                            {
-                                "user_email": current_email,
-                                "row_hash": make_row_hash(d_str, "入金", pt, int(in_amt)),
-                                "tx_date": d_str,
-                                "flow_type": "入金",
-                                "partner": pt,
-                                "category": in_cat,
-                                "cf_attribute": "入金・売上",
-                                "amount": int(in_amt),
-                                "memo": in_memo,
-                                "source": "manual",
-                            }
-                        ],
+                    income_row = {
+                        "user_email": current_email,
+                        "row_hash": make_row_hash(d_str, "入金", pt, int(in_amt)),
+                        "tx_date": d_str,
+                        "flow_type": "入金",
+                        "partner": pt,
+                        "category": in_cat,
+                        "cf_attribute": "入金・売上",
+                        "amount": int(in_amt),
+                        "memo": in_memo,
+                        "source": "manual",
+                    }
+                    similar_in = find_similar_transactions(
+                        tx_rows, d_str, "入金", int(in_amt), pt
                     )
-                    if added > 0:
-                        award_un_db(current_email, 100, f"入金記録（¥{int(in_amt):,}）")
-                        set_flash("success", f"入金 ¥{int(in_amt):,} を保存しました（+100 UN）")
-                        st.rerun()
+                    if similar_in:
+                        # 経費側と同じく、表記違いの二重登録は保存前に確認する（C6）。
+                        st.session_state["pending_income"] = {
+                            "row": income_row,
+                            "similar_labels": [
+                                f"{s.get('tx_date', '')} / {s.get('partner') or '（入金元なし）'} / ¥{parse_yen(s.get('amount')):,}"
+                                for s in similar_in[:3]
+                            ],
+                        }
+                        st.warning(
+                            "同じ日付・金額の入金がすでにあります。"
+                            "フォームの下の確認をご覧ください。"
+                        )
                     else:
-                        st.warning("同じ内容の入金がすでに登録されています。")
+                        added = save_transactions_to_db(current_email, [income_row])
+                        if added > 0:
+                            award_un_db(current_email, 100, f"入金記録（¥{int(in_amt):,}）")
+                            set_flash("success", f"入金 ¥{int(in_amt):,} を保存しました（+100 UN）")
+                            st.rerun()
+                        else:
+                            st.warning("同じ内容の入金がすでに登録されています。")
+
+        _pending_income = st.session_state.get("pending_income")
+        if _pending_income:
+            st.warning(
+                "同じ日付・金額の入金がすでに登録されています："
+                + "、".join(_pending_income["similar_labels"])
+                + "。別の入金であれば、そのまま登録できます。"
+            )
+            _pi_col1, _pi_col2 = st.columns(2)
+            if _pi_col1.button("それでも登録する", key="confirm_income", width="stretch"):
+                _pi_row = _pending_income["row"]
+                _pi_added = save_transactions_to_db(current_email, [_pi_row])
+                st.session_state.pop("pending_income", None)
+                if _pi_added > 0:
+                    award_un_db(
+                        current_email, 100, f"入金記録（¥{parse_yen(_pi_row['amount']):,}）"
+                    )
+                    set_flash(
+                        "success",
+                        f"入金 ¥{parse_yen(_pi_row['amount']):,} を保存しました（+100 UN）",
+                    )
+                else:
+                    st.warning("同じ内容の入金がすでに登録されています。")
+                st.rerun()
+            if _pi_col2.button("やめる", key="cancel_income", width="stretch"):
+                st.session_state.pop("pending_income", None)
+                st.rerun()
 
         st.markdown(
             '<div class="section-title">3. 毎月決まっている収入と固定費</div>',
@@ -3470,7 +3827,7 @@ with tab_data:
     st.markdown('<div class="section-title">UN紙幣の獲得履歴</div>', unsafe_allow_html=True)
     if wallet_logs:
         log_df = pd.DataFrame(
-            [{"日時": str(r["created_at"])[:16].replace("T", " "), "内容": r["reason"], "獲得UN": f"+{int(r['delta_un']):,} UN"} for r in wallet_logs]
+            [{"日時": format_jst_datetime(r["created_at"]), "内容": r["reason"], "獲得UN": f"+{int(r['delta_un']):,} UN"} for r in wallet_logs]
         )
         st.dataframe(log_df, width="stretch", hide_index=True)
     else:
@@ -3499,6 +3856,26 @@ with tab_settings:
         "このブラウザは30日間ログインしたまま開けます。共用の端末では、使い終わりにログアウトしてください。"
     )
 
+    with st.expander("パスワード変更"):
+        with st.form("un_pw_change_form"):
+            _new_pw = st.text_input("新しいパスワード（6文字以上）", type="password", key="un_new_pw")
+            _new_pw2 = st.text_input("新しいパスワード（確認用）", type="password", key="un_new_pw2")
+            _pw_submit = st.form_submit_button("パスワードを変更する", width="stretch")
+        if _pw_submit:
+            if len(str(_new_pw or "")) < 6:
+                st.warning("パスワードは6文字以上で設定してください。")
+            elif _new_pw != _new_pw2:
+                st.warning("確認用パスワードが一致していません。")
+            else:
+                try:
+                    sb_change_password(st.session_state.get("access_token", ""), _new_pw)
+                    st.success("パスワードを変更しました。次回からは新しいパスワードでログインしてください。")
+                except Exception as exc:
+                    st.error(f"変更できませんでした：{auth_error_hint(exc)}")
+
+    with st.expander("利用規約・プライバシー・解約条件"):
+        st.markdown(legal_markdown())
+
     # 友達紹介：無料の人にも会員にも出す（招待1人でお互いに1ヶ月、最大3ヶ月）。
     st.markdown('<div class="footer-divider"></div>', unsafe_allow_html=True)
     render_referral_card()
@@ -3523,7 +3900,11 @@ with tab_settings:
                 )
 
     # --- UN 運営モニター（管理者専用・匿名統計） -------------------------
-    if is_admin:
+    # 一般の設定画面に管理者パスワード欄の入口を常設しない（U7）。
+    # 管理者メールに加えて、Secrets の ADMIN_MONITOR_ENABLED を明示的に
+    # 有効化したときだけ出す（既定は無効）。
+    _monitor_enabled = get_secret("ADMIN_MONITOR_ENABLED").lower() in ("1", "true", "yes", "on")
+    if is_admin and _monitor_enabled:
         st.markdown('<div class="section-title">UN 運営・匿名データモニター</div>', unsafe_allow_html=True)
         admin_pw = get_secret("ADMIN_PASSWORD")
         if not admin_pw:
