@@ -1,0 +1,104 @@
+"""B段階（保存・認証）＋ FlowUp ギャップ 2 件の単体テスト。
+
+- 日次 HUD: daily_allowance が spendable を月末までの残り日数で日割りする
+- オンボーディング判定: needs_onboarding が「取引0・固定収支なし・未完了」のときだけ True
+- C3: build_recover_endpoint が redirect_to をクォートして組み立てる
+- C4: legal_markdown に 3 つの法的セクションと料金・解約条件が入っている
+"""
+import sys
+import unittest
+from datetime import date, datetime
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+from un_common import (
+    build_recover_endpoint,
+    daily_allowance,
+    legal_markdown,
+    needs_onboarding,
+)
+
+
+class DailyAllowanceTest(unittest.TestCase):
+    def test_mid_month(self):
+        info = daily_allowance(31000, date(2026, 12, 16))
+        # 12/16〜12/31 は今日を含めて16日
+        self.assertEqual(info["days_left"], 16)
+        self.assertEqual(info["daily"], 31000 // 16)
+        self.assertEqual(info["spendable"], 31000)
+        self.assertEqual(info["month_end"], date(2026, 12, 31))
+
+    def test_last_day_of_month(self):
+        info = daily_allowance(5000, date(2026, 12, 31))
+        self.assertEqual(info["days_left"], 1)
+        self.assertEqual(info["daily"], 5000)
+
+    def test_december_rolls_year(self):
+        info = daily_allowance(100, date(2026, 12, 1))
+        self.assertEqual(info["month_end"], date(2026, 12, 31))
+        self.assertEqual(info["days_left"], 31)
+
+    def test_february_leap_year(self):
+        info = daily_allowance(2900, date(2028, 2, 1))
+        self.assertEqual(info["days_left"], 29)
+        self.assertEqual(info["daily"], 100)
+
+    def test_zero_and_negative_spendable(self):
+        self.assertEqual(daily_allowance(0, date(2026, 12, 1))["daily"], 0)
+        self.assertEqual(daily_allowance(-1000, date(2026, 12, 1))["daily"], 0)
+
+    def test_datetime_input(self):
+        info = daily_allowance(3000, datetime(2026, 12, 30, 23, 59))
+        self.assertEqual(info["days_left"], 2)
+        self.assertEqual(info["daily"], 1500)
+
+
+class NeedsOnboardingTest(unittest.TestCase):
+    def test_fresh_user_needs_onboarding(self):
+        self.assertTrue(needs_onboarding(0, []))
+        self.assertTrue(needs_onboarding(0, None))
+
+    def test_completed_user_is_skipped(self):
+        self.assertFalse(needs_onboarding(0, [], completed=True))
+
+    def test_user_with_transactions_is_skipped(self):
+        self.assertFalse(needs_onboarding(1, []))
+        self.assertFalse(needs_onboarding(25, []))
+
+    def test_user_with_fixed_income_is_skipped(self):
+        items = [{"flow_type": "入金", "name": "給与", "amount": 250000}]
+        self.assertFalse(needs_onboarding(0, items))
+
+    def test_user_with_fixed_expense_is_skipped(self):
+        items = [{"flow_type": "出金", "name": "家賃", "amount": 60000}]
+        self.assertFalse(needs_onboarding(0, items))
+
+
+class RecoverEndpointTest(unittest.TestCase):
+    def test_endpoint_quotes_redirect(self):
+        ep = build_recover_endpoint("https://un-cashflow.streamlit.app/")
+        self.assertTrue(ep.startswith("recover?redirect_to="))
+        self.assertIn("https%3A%2F%2Fun-cashflow.streamlit.app%2F", ep)
+
+    def test_empty_redirect(self):
+        self.assertEqual(build_recover_endpoint(""), "recover?redirect_to=")
+
+
+class LegalMarkdownTest(unittest.TestCase):
+    def test_contains_all_sections(self):
+        text = legal_markdown()
+        for title in ("利用規約", "プライバシーポリシー", "特定商取引法に基づく表記・解約条件"):
+            self.assertIn(title, text)
+
+    def test_prices_and_cancellation(self):
+        text = legal_markdown()
+        self.assertIn("月額 880円", text)
+        self.assertIn("年額 8,800円", text)
+        self.assertIn("解約", text)
+        self.assertIn("自動で更新", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
