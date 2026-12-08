@@ -809,8 +809,7 @@ _UN_THEME_CSS = """
     [data-testid="stAppViewContainer"] [data-baseweb="base-input"],
     [data-testid="stTextInputRootElement"],
     [data-testid="stNumberInputContainer"],
-    [data-testid="stAppViewContainer"] textarea,
-    [data-testid="stAppViewContainer"] [data-baseweb="select"] > div {
+    [data-testid="stAppViewContainer"] textarea {
         background-color: #101E2A !important;
         border-color: rgba(200, 169, 107, 0.26) !important;
     }
@@ -819,20 +818,30 @@ _UN_THEME_CSS = """
         color: #F4EFE6 !important;
         -webkit-text-fill-color: #F4EFE6 !important;
     }
-    /* セレクトボックスの選択中テキストは input ではなく div で描かれるため、
-       上の input 向け指定が効かず、light ベーステーマの暗い文字色が残って
-       暗い面の上で読めなかった（U3）。選択中テキストとドロップダウンにも
-       明示的に色を付ける。ドロップダウンは body 直下に出るため面指定は外す。 */
-    [data-testid="stAppViewContainer"] [data-baseweb="select"] > div,
-    [data-testid="stAppViewContainer"] [data-baseweb="select"] div[role="button"],
-    [data-testid="stAppViewContainer"] [data-baseweb="select"] span {
-        color: #F4EFE6 !important;
-        -webkit-text-fill-color: #F4EFE6 !important;
+    /* セレクトボックス（閉じた状態）の面と文字（U3 再発の恒久対策）。
+       Streamlit 1.68 でセレクトボックスは BaseWeb から独自実装
+       （data-testid="stSelectbox" の ComboBox）に置き換わり、以前の
+       [data-baseweb="select"] 指定は DOM のどこにも一致しなくなった。
+       そのため閉じた枠の面はテーマ色 secondaryBg（共通 config.toml の
+       生成り #EFEAE0）のまま残り、一方で上の input 向け指定だけが
+       選択中の文字を明るくして、「クリーム色の面に白系の文字」で
+       読めなくなっていた。1.68 では選択中の値は input に描かれ、枠の
+       面はその直接の親 div が塗るので、:has(> input) でその親だけを
+       指して面を夜色にする。開いたドロップダウン
+       （stSelectboxVirtualDropdown）は薄い面＋濃い文字で読めるため
+       触らない。 */
+    [data-testid="stAppViewContainer"] [data-testid="stSelectbox"] div:has(> input) {
+        background-color: var(--bg-card) !important;
+        border-color: rgba(200, 169, 107, 0.26) !important;
     }
-    [data-baseweb="popover"] [data-baseweb="menu"] li,
-    [data-baseweb="popover"] [role="option"] {
-        background-color: #101E2A !important;
-        color: #F4EFE6 !important;
+    [data-testid="stAppViewContainer"] [data-testid="stSelectbox"] input {
+        color: var(--text-main) !important;
+        -webkit-text-fill-color: var(--text-main) !important;
+        caret-color: var(--text-main) !important;
+    }
+    /* 枠の中の開くボタン（シェブロン）も夜の面で読める色にする */
+    [data-testid="stAppViewContainer"] [data-testid="stSelectbox"] div:has(> input) button {
+        color: var(--text-main) !important;
     }
     [data-testid="stAppViewContainer"] input::placeholder,
     [data-testid="stAppViewContainer"] textarea::placeholder {
