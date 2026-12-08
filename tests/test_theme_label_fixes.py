@@ -1,4 +1,4 @@
-"""UN（夜テーマ）の見出しバー／チェックボックスラベルの色の回帰テスト。
+"""UN（夜テーマ）の見出しバー／チェックボックス／セレクトボックスの色の回帰テスト。
 
 2026-12-08 の実画面で、UN ログイン画面の折りたたみ見出し
 （「パスワードを忘れた方」「利用規約・プライバシー・解約条件」）が
@@ -53,6 +53,50 @@ class UnCheckboxLabelColorTest(unittest.TestCase):
         block = src[start : src.index("}", start)]
         self.assertIn("color: var(--text-main)", block)
         self.assertIn("-webkit-text-fill-color: var(--text-main)", block)
+
+
+class UnSelectboxClosedStateColorTest(unittest.TestCase):
+    """閉じたセレクトボックスの面と文字（2026-12-08 ライブで再発確認）。
+
+    Streamlit 1.68 でセレクトボックスは BaseWeb から独自実装
+    （data-testid="stSelectbox"）に変わり、A段階の [data-baseweb="select"]
+    指定は DOM のどこにも一致しなくなっていた。枠の面はテーマ色
+    secondaryBg（共通 config.toml の生成り）のまま、一般 input 向けの
+    指定だけが文字を明るくして「クリーム色の面に白系の文字」になった。
+    1.68 では選択中の値は input に描かれ、面はその直接の親 div が塗る。
+    """
+
+    CONTROL = '[data-testid="stAppViewContainer"] [data-testid="stSelectbox"] div:has(> input)'
+
+    def test_control_box_has_dark_background(self):
+        block = _rule_block(_source("un_cashflow.py"), self.CONTROL)
+        self.assertIn("background-color: var(--bg-card)", block)
+        self.assertIn("border-color:", block)
+
+    def test_selected_value_text_is_light(self):
+        block = _rule_block(
+            _source("un_cashflow.py"),
+            '[data-testid="stAppViewContainer"] [data-testid="stSelectbox"] input',
+        )
+        self.assertIn("color: var(--text-main)", block)
+        self.assertIn("-webkit-text-fill-color: var(--text-main)", block)
+
+    def test_open_button_icon_is_light(self):
+        block = _rule_block(_source("un_cashflow.py"), self.CONTROL + " button")
+        self.assertIn("color: var(--text-main)", block)
+
+    def test_dead_baseweb_select_rules_are_gone(self):
+        src = _source("un_cashflow.py")
+        self.assertNotIn('[data-baseweb="select"] > div', src)
+        self.assertNotIn('[data-baseweb="select"] span', src)
+        self.assertNotIn('[data-baseweb="popover"]', src)
+
+    def test_open_dropdown_is_not_restyled(self):
+        # 開いたドロップダウン（薄い面＋濃い文字で正常）には触らない。
+        src = _source("un_cashflow.py")
+        self.assertIsNone(
+            re.search(r'\[data-testid="stSelectboxVirtualDropdown"\][^{]*\{', src)
+        )
 
 
 class ProThemeUnaffectedTest(unittest.TestCase):
