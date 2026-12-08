@@ -99,6 +99,48 @@ class UnSelectboxClosedStateColorTest(unittest.TestCase):
         )
 
 
+class UnBottomNavBadgeClearanceTest(unittest.TestCase):
+    """下タブと Streamlit Cloud 浮動バッジの重なり（2026-12-08 実画面）。
+
+    Cloud は画面右下に浮動バッジ（アバターと赤いボタン）を重ねる。バッジは
+    ホスト側の要素でアプリの DOM の外にあるため、アプリ CSS では消せない
+    （Streamlit 1.68 の .stAppDeployButton はヘッダー内のボタンで別物。
+    それは非表示グループに入れてある）。そこで下タブそのものを
+    --cloud-badge-clearance 分持ち上げ、本体の下余白も同じ分を足して、
+    最下部のコンテンツが持ち上がったバーの裏に隠れないようにする。
+    """
+
+    NAV = '.st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"]'
+
+    def test_clearance_variable_is_badge_sized(self):
+        block = _rule_block(_source("un_cashflow.py"), ":root")
+        match = re.search(r"--cloud-badge-clearance:\s*(\d+)px", block)
+        self.assertIsNotNone(match)
+        # バッジ実測は約 49px（iPhone 実画面）。少し余裕を見て 48px 以上。
+        self.assertGreaterEqual(int(match.group(1)), 48)
+
+    def test_nav_bar_is_raised_by_clearance(self):
+        block = _rule_block(_source("un_cashflow.py"), self.NAV)
+        self.assertIn("bottom: var(--cloud-badge-clearance)", block)
+        self.assertNotIn("bottom: 0;", block)
+
+    def test_content_padding_includes_clearance(self):
+        block = _rule_block(_source("un_cashflow.py"), ".block-container")
+        self.assertIn(
+            "padding-bottom: calc(6.4rem + var(--cloud-badge-clearance))", block
+        )
+
+    def test_deploy_button_stays_hidden(self):
+        src = _source("un_cashflow.py")
+        self.assertIn('[data-testid="stAppDeployButton"],\n    #MainMenu,', src)
+
+    def test_pro_has_no_fixed_bottom_nav(self):
+        # Pro には下固定タブ自体が無いので、持ち上げ対象も変数も入らない。
+        src = _source("kakutei_pro.py")
+        self.assertNotIn("st-key-un_nav", src)
+        self.assertNotIn("--cloud-badge-clearance", src)
+
+
 class ProThemeUnaffectedTest(unittest.TestCase):
     def test_pro_does_not_use_un_theme_variables(self):
         # Pro は昼テーマ専用 CSS（16進数カラー）で、UN の変数は使わない。
