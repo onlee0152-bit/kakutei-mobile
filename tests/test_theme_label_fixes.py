@@ -130,6 +130,36 @@ class UnBottomNavBadgeClearanceTest(unittest.TestCase):
             "padding-bottom: calc(6.4rem + var(--cloud-badge-clearance))", block
         )
 
+    def test_bottom_band_is_covered_by_opaque_strip(self):
+        # バーの下の帯が透明だと、スクロールする本文が透けて見え、その上に
+        # 浮く Cloud バッジ（赤・緑）が悪目立ちした（2026-12-08 実画面）。
+        # 画面最下部に --bg-main の不透明な固定帯を敷いて本文を透かさない。
+        block = _rule_block(_source("un_cashflow.py"), "body::after")
+        self.assertIn("position: fixed", block)
+        self.assertIn("bottom: 0", block)
+        self.assertIn("left: 0", block)
+        self.assertIn("right: 0", block)
+        # 帯の高さはバーの浮き量と連動させる。
+        self.assertIn("height: var(--cloud-badge-clearance)", block)
+        self.assertIn("background-color: var(--bg-main)", block)
+        # 帯はクリックを塞がない。
+        self.assertIn("pointer-events: none", block)
+
+    def test_bottom_strip_sits_below_nav_bar(self):
+        src = _source("un_cashflow.py")
+        strip = _rule_block(src, "body::after")
+        strip_z = re.search(r"z-index:\s*(\d+)", strip)
+        self.assertIsNotNone(strip_z)
+        nav_z = re.search(r"z-index:\s*(\d+)", _rule_block(src, self.NAV))
+        self.assertIsNotNone(nav_z)
+        # 帯はバーの下、本文（z-index 指定なし＝自動）の上。
+        self.assertLess(int(strip_z.group(1)), int(nav_z.group(1)))
+        self.assertGreater(int(strip_z.group(1)), 0)
+
+    def test_pro_has_no_bottom_strip(self):
+        # Pro に下固定タブは無く、最下部の帯も入れない。
+        self.assertNotIn("body::after", _source("kakutei_pro.py"))
+
     def test_deploy_button_stays_hidden(self):
         src = _source("un_cashflow.py")
         self.assertIn('[data-testid="stAppDeployButton"],\n    #MainMenu,', src)
