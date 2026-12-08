@@ -895,8 +895,30 @@ _UN_THEME_CSS = """
        固定バーにする（ログイン画面のタブは普通のまま）。
        バーは最下部ではなく --cloud-badge-clearance 分上に置く。Streamlit
        Cloud が右下に重ねる浮動バッジと「設定」タブが重なって押せなくなる
-       ため（2026-12-08 実画面）。バーの下に空く帯は画面背景（--bg-main）と
-       ほぼ同色で、バッジはその帯の中に収まる。 */
+       ため（2026-12-08 実画面）。バーの下に空く帯は、下の body::after の
+       不透明な帯で塞ぐ。 */
+
+    /* バーの下の帯を不透明に塞ぐ。帯を透明なままにすると、スクロールする
+       本文が透けて見え、その上に浮く Cloud バッジ（赤・緑）が悪目立ちした
+       （2026-12-08 実画面）。画面最下部に --bg-main の固定帯を敷いて本文を
+       透かさない。バッジ自体はホスト側要素で消せないが、無地の暗い帯の
+       上に乗るので目立たなくなる。帯の高さはバーの浮き量と連動させ、
+       バーの border-bottom と帯で一続きの塊に見せる。z-index はバー
+       （100000）未満・本文より上。クリックは素通しさせる。
+       ログイン画面でも同じ帯が出るが、.block-container の下余白
+       （6.4rem + clearance）が帯より大きいため、実コンテンツが帯の裏に
+       隠れることはない。 */
+    body::after {
+        content: "";
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: var(--cloud-badge-clearance);
+        background-color: var(--bg-main);
+        z-index: 99999;
+        pointer-events: none;
+    }
     .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] {
         position: fixed;
         left: 0;
