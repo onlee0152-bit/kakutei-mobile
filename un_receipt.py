@@ -15,7 +15,9 @@ import json
 import re
 import threading
 import time
+import unicodedata
 import zipfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from un_common import (
@@ -89,20 +91,73 @@ def is_pdf(filename: str, declared: str = "") -> bool:
     return mime_type_for(filename, declared) == "application/pdf"
 
 
-def receipt_prompt() -> str:
-    """レシートから抜く項目の指示（Pro / UN 共通）。"""
-    return (
-        "レシート・領収書・請求書から項目を抽出し、JSONのみで返してください。\n"
-        "- date: 日付（YYYY-MM-DD形式。不明時は今日の日付）\n"
-        "- store: 取引先・店舗名\n"
-        f"- category: 勘定科目（次から1つ選択: {', '.join(ACCOUNT_CATEGORIES)}）\n"
-        "- amount: 税込合計金額（整数）\n"
-        "- tax_rate: 主な消費税率（10 または 8 または 0）\n"
-        "- tax_amount: 消費税額（整数。記載なければ税込金額から逆算）\n"
-        "- invoice_no: インボイス登録番号（Tから始まる13桁。なければ空文字）\n"
-        "- payment_method: 支払方法（現金 / クレジットカード / 電子マネー・QR / 振込 / 不明）\n"
-        "- summary: 主な品目・用途の簡潔な説明"
-    )
+# 勘定科目の判定基準（プロンプト用）。科目名だけを渡すとモデルの癖で
+# ばらつくため、特に混同しやすい境界を文章で固定する。
+CATEGORY_GUIDELINES = (
+    "【勘定科目の判定基準】\n"
+    "- 科目は店名だけで決めず、必ず品目（summary）を見て判断してください。\n"
+    "- コンビニ・スーパー: 品目優先です。文房具・電池・日用品など業務に使う物は 消耗品費。"
+    "来客・打合せ用と分かる飲食物は 会議費。食材・飲料だけで用途が読み取れない場合は"
+    " 消耗品費 とし、category_confidence を low にしてください（断定しない）。\n"
+    "- カフェ・飲食店: 打合せ・商談に伴う飲食は 会議費、取引先をもてなす飲食は 接待交際費。"
+    "1人分の飲食は、業務中の利用として 会議費 に統一し、category_confidence を low に"
+    "してください（雑費に落とさない）。\n"
+    "- 交通: 電車・バス・タクシー・駐車場代は 旅費交通費。ガソリン・車検・修理・"
+    "自動車保険など車そのものの維持費は 車両費。月極駐車場の賃料は 地代家賃。\n"
+    "- Amazon・ホームセンター・文具店: 文房具・PC周辺機器・日用品は 消耗品費。"
+    "ソフトウェア購入・サブスクリプション・クラウド利用料・電話/ネット回線は 通信費、"
+    "決済・振込・発行などの手数料は 支払手数料。\n"
+    "- 税金・公課の納付書（固定資産税・自動車税・印紙代・各種証明書の発行手数料など）は"
+    " 租税公課。水道・電気・ガス料金は 水道光熱費。\n"
+    "- 家賃・事務所賃料は 地代家賃。新聞・書籍・雑誌・有料記事は 新聞図書費。"
+    "チラシ・広告出稿・看板・Web広告は 広告宣伝費。人に作業を依頼した対価は 外注工賃。"
+    "備品・設備の修理は 修繕費。\n"
+    "- どの科目にも決めきれない場合だけ 雑費 とし、その場合は category_confidence を"
+    "必ず low にしてください。"
+)
+
+# プロンプトに載せる過去分類ヒントの上限（プロンプトを太らせないため）。
+MAX_STORE_HINTS = 30
+
+
+def receipt_prompt(store_hints: dict | None = None) -> str:
+    """レシートから抜く項目の指示（Pro / UN 共通）。
+
+    store_hints は {取引先名: 勘定科目} の「このユーザーの過去の分類」。
+    同じ取引先では過去の分類に寄せるようモデルへ伝える（最終判断はモデル側で、
+    品目から明らかに異なる場合は品目を優先させる）。
+    """
+    lines = [
+        "レシート・領収書・請求書から項目を抽出し、JSONのみで返してください。",
+        "- date: 日付（YYYY-MM-DD形式。不明時は今日の日付）",
+        "- store: 取引先・店舗名",
+        f"- category: 勘定科目（次から1つ選択: {', '.join(ACCOUNT_CATEGORIES)}）",
+        "- category_confidence: 勘定科目の確信度（high / low のどちらか）。"
+        "品目が読み取れない、複数の科目に当てはまって決めきれない、"
+        "判定基準で low と指定された場合は low にしてください。",
+        "- amount: 税込合計金額（整数）",
+        "- tax_rate: 主な消費税率（10 または 8 または 0）",
+        "- tax_amount: 消費税額（整数。記載なければ税込金額から逆算）",
+        "- invoice_no: インボイス登録番号（Tから始まる13桁。なければ空文字）",
+        "- payment_method: 支払方法（現金 / クレジットカード / 電子マネー・QR / 振込 / 不明）",
+        "- summary: 主な品目・用途の簡潔な説明",
+        "",
+        CATEGORY_GUIDELINES,
+    ]
+    hints = [
+        (clean_text(store), clean_text(category))
+        for store, category in (store_hints or {}).items()
+        if clean_text(store) and clean_text(category) in ACCOUNT_CATEGORIES
+    ][:MAX_STORE_HINTS]
+    if hints:
+        lines += [
+            "",
+            "【このユーザーの過去の分類】",
+            "同じ取引先のレシートでは、品目から明らかに異なると分かる場合を除き、"
+            "原則として次の科目に合わせてください。",
+        ]
+        lines += [f"- {store}: {category}" for store, category in hints]
+    return "\n".join(lines)
 
 
 def receipt_schema() -> dict:
@@ -113,6 +168,9 @@ def receipt_schema() -> dict:
             "date": {"type": "STRING"},
             "store": {"type": "STRING"},
             "category": {"type": "STRING"},
+            # 確信度は任意項目（required に入れない）。古い応答・他経路の応答に
+            # 無くても、パース側の既定値（high）で下位互換を保つ。
+            "category_confidence": {"type": "STRING"},
             "amount": {"type": "INTEGER"},
             "tax_rate": {"type": "INTEGER"},
             "tax_amount": {"type": "INTEGER"},
@@ -134,6 +192,88 @@ def receipt_schema() -> dict:
     }
 
 
+def normalize_store_name(store) -> str:
+    """取引先名の照合キー（表記ゆれを吸収する）。
+
+    全角/半角を寄せ（NFKC）、大小文字と空白の違いを無視する。
+    支店名などの除去はしない（別店舗を誤って同一視しないため）。
+    """
+    text = unicodedata.normalize("NFKC", clean_text(store)).lower()
+    return re.sub(r"\s+", "", text)
+
+
+# 履歴行から取引先・科目を取り出すときのキー候補（画面レコード形 / DB 形の両対応）
+_STORE_KEYS = ("取引先・店名", "取引先・内容", "partner", "store")
+_CATEGORY_KEYS = ("勘定科目", "category")
+_DATE_KEYS = ("日付", "tx_date", "date")
+_FLOW_KEYS = ("区分", "flow_type")
+
+
+def _first_value(row: dict, keys) -> str:
+    for key in keys:
+        value = clean_text(row.get(key))
+        if value:
+            return value
+    return ""
+
+
+def build_store_category_hints(rows, max_hints: int = MAX_STORE_HINTS) -> dict:
+    """ユーザーの既存履歴から {取引先名: 勘定科目} の学習ヒントを作る。
+
+    DB スキーマは変えず、既存の取引履歴（UN の un_transactions を読み込んだ行や
+    Pro の画面レコード）から都度導出する。ルール:
+
+    - 取引先名は normalize_store_name で寄せて突き合わせる。
+    - 科目リスト（ACCOUNT_CATEGORIES）にある科目だけを使う。入金行は対象外。
+    - その取引先で一番多い科目を採る。同数なら一番新しい日付（同日なら後の行）。
+    - 採用条件: 一番多い科目が 2 件以上、またはその取引先の履歴が 1 件だけ
+      （=直近の分類そのもの）。1 件ずつ割れているような一貫しない履歴は
+      ヒントにしない（誤った学習を増幅させないため）。
+
+    注意（既知の限界）: 履歴には「ユーザーが手で直した行」と「自動分類のままの
+    行」が混ざっており、区別する印が既存データには無い。自動分類の誤りも
+    ヒントになり得るため、ヒントはプロンプト経由の助言に留め、モデルの結果を
+    機械的に上書きはしない。
+    """
+    grouped: dict[str, dict] = {}
+    for index, row in enumerate(rows or []):
+        if not isinstance(row, dict):
+            continue
+        flow = _first_value(row, _FLOW_KEYS)
+        if flow.startswith("入金"):
+            continue
+        store = _first_value(row, _STORE_KEYS)
+        category = _first_value(row, _CATEGORY_KEYS)
+        key = normalize_store_name(store)
+        if not key or category not in ACCOUNT_CATEGORIES:
+            continue
+        date_str = _first_value(row, _DATE_KEYS)
+        entry = grouped.setdefault(key, {"display": store, "counts": Counter(), "last": {}})
+        entry["counts"][category] += 1
+        marker = (date_str, index)
+        if category not in entry["last"] or marker >= entry["last"][category]:
+            entry["last"][category] = marker
+            entry["display"] = store
+
+    scored = []
+    for entry in grouped.values():
+        counts = entry["counts"]
+        total = sum(counts.values())
+        winner = max(
+            counts,
+            key=lambda cat: (counts[cat], entry["last"].get(cat, ("", -1))),
+        )
+        if counts[winner] >= 2 or total == 1:
+            recent = entry["last"].get(winner, ("", -1))
+            scored.append((counts[winner], recent, entry["display"], winner))
+    # よく使う取引先（件数→新しい順）を先に載せる
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    hints: dict[str, str] = {}
+    for _count, _recent, display, category in scored[: max(0, int(max_hints))]:
+        hints[display] = category
+    return hints
+
+
 def parse_json_text(raw_text: str) -> dict:
     """モデルの返答（```json 付きもあり得る）を dict にする。"""
     text = clean_text(raw_text)
@@ -153,6 +293,7 @@ def _generate_content_text(
     mime_type: str,
     model: str,
     timeout_ms: int,
+    prompt: str | None = None,
 ) -> str:
     """実クライアントで 1 回だけ生成して本文テキストを返す（F の実体）。"""
     from google.genai import types
@@ -160,7 +301,10 @@ def _generate_content_text(
     client = _shared_client(api_key, timeout_ms)
     response = client.models.generate_content(
         model=model,
-        contents=[types.Part.from_bytes(data=data_bytes, mime_type=mime_type), receipt_prompt()],
+        contents=[
+            types.Part.from_bytes(data=data_bytes, mime_type=mime_type),
+            prompt if prompt is not None else receipt_prompt(),
+        ],
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=receipt_schema(),
@@ -179,6 +323,7 @@ def analyze_receipt_bytes(
     timeout_ms: int = DEFAULT_TIMEOUT_MS,
     max_retries: int = DEFAULT_MAX_RETRIES,
     sleep_fn=None,
+    store_hints: dict | None = None,
 ) -> dict:
     """画像/PDF を Gemini に渡して項目を抜く。
 
@@ -188,11 +333,14 @@ def analyze_receipt_bytes(
     F: 実クライアントには timeout（ミリ秒）を渡し、失敗したら
     max_retries 回まで再試行する（一時的な遅延・エラーで 1 枚を落とさない）。
     sleep_fn はテスト用の差し替え（既定は time.sleep）。
+    store_hints は build_store_category_hints の結果（ユーザーの過去分類）。
+    プロンプトにだけ効かせ、結果の上書きはしない。
     """
     if not clean_text(api_key):
         raise RuntimeError("GEMINI_API_KEY が未設定です。")
     if sleep_fn is None:
         sleep_fn = time.sleep
+    prompt = receipt_prompt(store_hints)
 
     attempts = max(1, int(max_retries) + 1)
     last_error: Exception | None = None
@@ -200,12 +348,12 @@ def analyze_receipt_bytes(
         try:
             if client_factory is None:
                 raw_text = _generate_content_text(
-                    api_key, data_bytes, mime_type, model, timeout_ms
+                    api_key, data_bytes, mime_type, model, timeout_ms, prompt=prompt
                 )
             else:
                 client = client_factory(api_key)
                 raw_text = client.analyze(
-                    data_bytes, mime_type, model, receipt_prompt(), receipt_schema()
+                    data_bytes, mime_type, model, prompt, receipt_schema()
                 )
             return parse_json_text(raw_text)
         except Exception as exc:  # 再試行のために握って、最後に投げ直す
@@ -225,6 +373,7 @@ def analyze_receipts_parallel(
     max_retries: int = DEFAULT_MAX_RETRIES,
     on_progress=None,
     sleep_fn=None,
+    store_hints: dict | None = None,
 ) -> list[dict]:
     """複数レシートの「解析だけ」を並列化する（A）。
 
@@ -254,6 +403,7 @@ def analyze_receipts_parallel(
                 timeout_ms=timeout_ms,
                 max_retries=max_retries,
                 sleep_fn=sleep_fn,
+                store_hints=store_hints,
             )
             return index, {"ok": True, "parsed": parsed}
         except Exception as exc:
@@ -283,11 +433,23 @@ def analyze_receipts_parallel(
 
 
 def normalize_receipt(parsed: dict) -> dict:
-    """モデルの出力を、画面・DB で使う値に整える（欠損・文字列金額に強い）。"""
+    """モデルの出力を、画面・DB で使う値に整える（欠損・文字列金額に強い）。
+
+    科目の確信度（category_confidence）もここで確定させる:
+    - 応答に無い・読めない場合は high（下位互換の既定値）。
+    - needs_review（要確認）は、モデルが low を返した場合と、科目が
+      リスト外だった場合（空→雑費フォールバック／未知の科目名を保持）に
+      True になる。黙って確定せず、画面で確認を促すための印。
+    """
     parsed = parsed or {}
-    category = clean_text(parsed.get("category"))
-    if category not in ACCOUNT_CATEGORIES:
+    raw_category = clean_text(parsed.get("category"))
+    category_valid = raw_category in ACCOUNT_CATEGORIES
+    category = raw_category
+    if not category_valid:
         category = category or "雑費"
+    confidence = clean_text(parsed.get("category_confidence")).lower()
+    confidence = "low" if confidence == "low" else "high"
+    needs_review = confidence == "low" or not category_valid
     try:
         tax_rate = int(parsed.get("tax_rate") or 10)
     except (TypeError, ValueError):
@@ -298,6 +460,8 @@ def normalize_receipt(parsed: dict) -> dict:
         "date": normalize_date(parsed.get("date"), default=""),
         "store": clean_text(parsed.get("store")),
         "category": category,
+        "category_confidence": confidence,
+        "needs_review": needs_review,
         "amount": parse_yen(parsed.get("amount")),
         "tax_rate": tax_rate,
         "tax_amount": parse_yen(parsed.get("tax_amount")),
@@ -308,7 +472,11 @@ def normalize_receipt(parsed: dict) -> dict:
 
 
 def receipt_to_record(parsed: dict, image_filename: str = "") -> dict:
-    """UN / Pro の画面レコード（日本語カラム）にする。"""
+    """UN / Pro の画面レコード（日本語カラム）にする。
+
+    「要確認」は科目の自動判定が怪しい行の印（normalize_receipt の
+    needs_review）。レコードに残すので、あとから絞り込み・確認ができる。
+    """
     item = normalize_receipt(parsed)
     return {
         "日付": item["date"],
@@ -321,6 +489,7 @@ def receipt_to_record(parsed: dict, image_filename: str = "") -> dict:
         "支払方法": item["payment_method"],
         "摘要・品目": item["summary"],
         "画像ファイル名": image_filename,
+        "要確認": bool(item["needs_review"]),
     }
 
 

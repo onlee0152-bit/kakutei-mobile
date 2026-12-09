@@ -45,6 +45,7 @@ from un_common import (
 from un_receipt import (
     analyze_receipt_bytes,
     analyze_receipts_parallel,
+    build_store_category_hints,
     next_record_hash,
     normalize_receipt,
     receipt_to_record,
@@ -2209,6 +2210,11 @@ def render_keep_images_toggle():
         st.session_state["export_dirty"] = True
 
 
+def _store_hints_from_records() -> dict:
+    """この画面に溜まっている明細から「過去の分類」ヒントを作る（科目の学習）。"""
+    return build_store_category_hints(st.session_state.get("records") or [])
+
+
 def analyze_receipt(data_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
     """レシートを読み取る（抽出ルールは UN の一体型タブと共通 = un_receipt）。"""
     return analyze_receipt_bytes(
@@ -2216,6 +2222,7 @@ def analyze_receipt(data_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
         data_bytes,
         mime_type=mime_type,
         model=PRIMARY_MODEL,
+        store_hints=_store_hints_from_records(),
     )
 
 
@@ -2323,9 +2330,10 @@ def _analyze_uploads_parallel(preps: list) -> list:
         name = preps[index]["name"]
         if result.get("ok"):
             record = receipt_to_record(result["parsed"])
+            review_mark = "（科目は要確認）" if record.get("要確認") else ""
             lines.append(
                 f"✓ {name}：{record.get('取引先・店名') or '（店名なし）'} "
-                f"¥{parse_yen(record.get('税込金額')):,}"
+                f"¥{parse_yen(record.get('税込金額')):,}{review_mark}"
             )
         else:
             lines.append(f"✗ {name}：読み取りに失敗しました")
@@ -2336,6 +2344,7 @@ def _analyze_uploads_parallel(preps: list) -> list:
         items,
         model=PRIMARY_MODEL,
         on_progress=_on_progress,
+        store_hints=_store_hints_from_records(),
     )
     bar.empty()
     status.empty()
@@ -2350,10 +2359,11 @@ def register_file(uploaded_file):
     parsed = analyze_receipt(prep["payload_bytes"], mime_type=prep["mime_type"])
     row = _register_prepared(prep, parsed)
     un_note = _sync_rows_to_un([row])
+    review_note = "（科目は要確認：出力タブで直せます）" if row.get("要確認") else ""
 
     st.session_state["last_status"] = (
         "success",
-        f"登録完了：{row['日付']} / {row['取引先・店名']} / {row['勘定科目']} / ¥{row['税込金額']:,}{un_note}",
+        f"登録完了：{row['日付']} / {row['取引先・店名']} / {row['勘定科目']} / ¥{row['税込金額']:,}{review_note}{un_note}",
     )
 
 
@@ -2511,16 +2521,25 @@ with tab_input:
                     if len(successes) == 1 and not errors:
                         # 1件だけのときは従来どおり明細つきの文言にする
                         row = successes[0]
+                        review_note = (
+                            "（科目は要確認：出力タブで直せます）" if row.get("要確認") else ""
+                        )
                         st.session_state["last_status"] = (
                             "success",
                             f"登録完了：{row['日付']} / {row['取引先・店名']} / "
-                            f"{row['勘定科目']} / ¥{row['税込金額']:,}{un_note}",
+                            f"{row['勘定科目']} / ¥{row['税込金額']:,}{review_note}{un_note}",
                         )
                     else:
                         total_amount = sum(parse_yen(r["税込金額"]) for r in successes)
                         message = (
                             f"登録完了：{len(successes)} 件（合計 ¥{total_amount:,}）{un_note}"
                         )
+                        review_count = sum(1 for r in successes if r.get("要確認"))
+                        if review_count:
+                            message += (
+                                f" ／ うち {review_count} 件は科目が要確認です"
+                                "（出力タブで直せます）"
+                            )
                         if errors:
                             message += f" ／ {len(errors)} 件は読み取れませんでした"
                         st.session_state["last_status"] = ("success", message)

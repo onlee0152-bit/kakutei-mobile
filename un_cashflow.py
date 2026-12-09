@@ -66,6 +66,7 @@ from un_receipt import (
     analyze_receipt_bytes,
     analyze_receipts_parallel,
     build_receipt_zip,
+    build_store_category_hints,
     is_pdf,
     mime_type_for,
     next_record_hash,
@@ -2295,6 +2296,20 @@ def _existing_receipt_records(df) -> list[dict]:
     return records
 
 
+def _receipt_store_hints(df) -> dict:
+    """全明細（df_all）から「このユーザーの過去の分類」ヒントを作る（科目の学習）。
+
+    DB は変えず、読み込み済みの明細から都度導出する（un_receipt 側の共通ルール）。
+    """
+    if df is None or getattr(df, "empty", True):
+        return {}
+    try:
+        rows = df.to_dict("records")
+    except Exception:
+        return {}
+    return build_store_category_hints(rows)
+
+
 def _prepare_receipt(raw_bytes: bytes, filename: str, declared_mime: str) -> dict:
     """解析前の下ごしらえ（ハッシュ・PDF 判定・画像最適化）。
 
@@ -2414,12 +2429,13 @@ def _store_receipt_batch(entries: list[dict], email: str, df_all, keep_image: bo
     return outcomes
 
 
-def _analyze_receipt_files_parallel(preps: list[dict]) -> list[dict]:
+def _analyze_receipt_files_parallel(preps: list[dict], store_hints: dict | None = None) -> list[dict]:
     """準備済みレシートの解析だけを並列化し、進み具合を画面に出す（A + D）。
 
     戻り値は analyze_receipts_parallel と同じ形（入力順・成否つき）。
     完了したものから結果行を出すので、長い待ち時間が「止まっている」ように
     見えない。保存は呼び出し側が _store_receipt_batch で行う。
+    store_hints はユーザーの過去分類（科目の学習）。呼び出し側が df_all から作る。
     """
     items = [
         {"data_bytes": prep["payload_bytes"], "mime_type": prep["mime_type"]}
@@ -2434,9 +2450,10 @@ def _analyze_receipt_files_parallel(preps: list[dict]) -> list[dict]:
         name = preps[index]["filename"]
         if result.get("ok"):
             record = receipt_to_record(result["parsed"])
+            review_mark = "（科目は要確認）" if record.get("要確認") else ""
             lines.append(
                 f"✓ {name}：{record.get('取引先・店名') or '（店名なし）'} "
-                f"¥{parse_yen(record.get('税込金額')):,}"
+                f"¥{parse_yen(record.get('税込金額')):,}{review_mark}"
             )
         else:
             lines.append(f"✗ {name}：読み取りに失敗しました")
@@ -2447,6 +2464,7 @@ def _analyze_receipt_files_parallel(preps: list[dict]) -> list[dict]:
         items,
         model=PRIMARY_MODEL,
         on_progress=_on_progress,
+        store_hints=store_hints,
     )
     bar.empty()
     status.empty()
@@ -2481,6 +2499,7 @@ def analyze_and_store_receipt(
         prep["payload_bytes"],
         mime_type=prep["mime_type"],
         model=PRIMARY_MODEL,
+        store_hints=_receipt_store_hints(df_all),
     )
     outcomes = _store_receipt_batch(
         [{"prep": prep, "parsed": parsed, "error": None}],
@@ -3518,10 +3537,16 @@ with tab_capture:
                     if error:
                         set_flash("warning", error)
                     elif added:
+                        review_note = (
+                            " ※科目は要確認です（明細で直せます）"
+                            if record.get("要確認")
+                            else ""
+                        )
                         set_flash(
                             "success",
                             f"登録しました：{record['日付']} / {record['取引先・店名']} / "
-                            f"{record['勘定科目']} / ¥{record['税込金額']:,}（+{RECEIPT_UN_REWARD} UN）",
+                            f"{record['勘定科目']} / ¥{record['税込金額']:,}（+{RECEIPT_UN_REWARD} UN）"
+                            f"{review_note}",
                         )
                 # 読み取り後はアップローダを空にし、同じ写真を二度解析しない
                 st.session_state["un_cam_key"] = cam_key + 1
@@ -3560,7 +3585,7 @@ with tab_capture:
                         )
                         for uploaded, raw_check in targets
                     ]
-                    results = _analyze_receipt_files_parallel(preps)
+                    results = _analyze_receipt_files_parallel(preps, store_hints=_receipt_store_hints(df_all))
                     entries = [
                         {
                             "prep": prep,
@@ -3579,17 +3604,26 @@ with tab_capture:
                     except Exception as exc:
                         # 保存側の想定外エラーでも画面を落とさず、件ごとの失敗として出す
                         outcomes = [(None, 0, str(exc))] * len(entries)
+                    review_total = 0
                     for (uploaded, _raw), (_record, added, error) in zip(targets, outcomes):
                         added_total += int(added or 0)
+                        if added and _record and _record.get("要確認"):
+                            review_total += 1
                         if error:
                             errors.append(f"{uploaded.name}: {error}")
                 if attempted:
                     # 件数の上限は設けない（UN メンバーは無制限）。アップローダだけ空にする
                     st.session_state["un_receipt_up_key"] = up_key + 1
                     if added_total:
+                        review_note = (
+                            f" うち {review_total} 件は科目が要確認です（明細で直せます）"
+                            if review_total
+                            else ""
+                        )
                         set_flash(
                             "success",
-                            f"{added_total} 件を保存しました（+{added_total * RECEIPT_UN_REWARD} UN）",
+                            f"{added_total} 件を保存しました（+{added_total * RECEIPT_UN_REWARD} UN）"
+                            f"{review_note}",
                         )
                     if errors:
                         set_flash("warning", " / ".join(errors[:3]))
