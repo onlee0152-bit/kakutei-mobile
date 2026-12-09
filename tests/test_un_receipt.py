@@ -83,8 +83,12 @@ class ReceiptToRecordTest(unittest.TestCase):
             {
                 "日付", "取引先・店名", "勘定科目", "税込金額", "税率(%)",
                 "消費税額", "インボイス番号", "支払方法", "摘要・品目", "画像ファイル名",
+                # 科目の確信度が低い行の印（科目品質改善で追加）
+                "要確認",
             },
         )
+        # SAMPLE は確信度の指定が無く科目も正規なので要確認ではない
+        self.assertFalse(record["要確認"])
 
 
 class ReceiptToTransactionTest(unittest.TestCase):

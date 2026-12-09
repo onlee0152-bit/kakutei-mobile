@@ -275,7 +275,8 @@ class BatchFlowSourceTest(unittest.TestCase):
         # UN 付与は合計額で 1 回（件数ぶんの逐次付与にしない）
         self.assertIn("added_total * RECEIPT_UN_REWARD", src)
         # 複数枚アップロードは並列解析 → バッチ保存の順
-        self.assertIn("_analyze_receipt_files_parallel(preps)", src)
+        # （科目品質改善で store_hints 引数が増えたため呼び出し形を追随）
+        self.assertIn("_analyze_receipt_files_parallel(preps, store_hints=", src)
         self.assertIn("_store_receipt_batch(", src)
 
     def test_un_progress_is_shown(self):
