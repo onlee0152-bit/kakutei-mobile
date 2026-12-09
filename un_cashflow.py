@@ -343,6 +343,9 @@ _UN_THEME_CSS = """
         margin: 0 0 14px;
     }
     .decision-grid.two { grid-template-columns: repeat(2, 1fr); }
+    /* カードが1枚だけの行は全幅にする（3列グリッドの1列目だけに
+       押し込まれて、文字が縦に潰れるのを防ぐ） */
+    .decision-grid.single { grid-template-columns: minmax(0, 1fr); }
     .decision-card {
         background: linear-gradient(160deg, rgba(24, 44, 59, 0.92) 0%, rgba(13, 26, 37, 0.96) 100%);
         border: 1px solid var(--border);
@@ -727,6 +730,69 @@ _UN_THEME_CSS = """
     [data-testid="stFileUploader"] button[data-pro-btn="screenshot"]::after { content: "スクショを選択"; }
     [data-testid="stFileUploader"] button[data-pro-btn="excel"]::after { content: "Excel・CSVを選択"; }
 
+    /* --- アップロード済みファイルのチップ（Streamlit 1.68 の stFileChip） ---
+       1.68 のチップは面色がテーマ色 bgColor、アイコン箱が bodyText、
+       ファイル名が bodyText で決まる。共通 config.toml は生成りの
+       昼テーマ（Pro 用）なので、そのままでは UN（夜）にクリーム色の
+       箱＋黒アイコンが出てしまう。testid は 1.68 の実装で固定されている
+       （stFileChips / stFileChip / stFileChipName / stFileChipDeleteBtn）。 */
+    [data-testid="stFileUploader"] [data-testid="stFileChips"] {
+        width: 100%;
+    }
+    [data-testid="stFileUploader"] [data-testid="stFileChip"] {
+        background-color: var(--bg-card) !important;
+        border: 1px solid var(--border) !important;
+        color: var(--text-main) !important;
+        max-width: 100% !important;
+    }
+    [data-testid="stFileUploader"] [data-testid="stFileChipName"] {
+        color: var(--text-main) !important;
+        -webkit-text-fill-color: var(--text-main) !important;
+    }
+    /* ファイル名の真下にあるサイズ表示（名前要素の次の div） */
+    [data-testid="stFileUploader"] [data-testid="stFileChipName"] + div {
+        color: var(--text-muted) !important;
+        -webkit-text-fill-color: var(--text-muted) !important;
+    }
+    /* 先頭のアイコン箱（アップロード済みは bodyText=黒で塗られる） */
+    [data-testid="stFileUploader"] [data-testid="stFileChip"] > div:first-child {
+        background-color: rgba(200, 169, 107, 0.16) !important;
+        color: var(--gold-bright) !important;
+    }
+    /* ファイル名の列は min-width（4.875rem）を解き、狭い画面では
+       名前を省略表示にしてチップがはみ出さないようにする */
+    [data-testid="stFileUploader"] [data-testid="stFileChip"] > div:has(> [data-testid="stFileChipName"]) {
+        min-width: 0 !important;
+    }
+    /* 削除（×）ボタン。data-pro-btn の金ピル化が万一及んでも戻す */
+    [data-testid="stFileUploader"] [data-testid="stFileChipDeleteBtn"] button,
+    [data-testid="stFileUploader"] [data-testid="stFileChip"] button[data-pro-btn] {
+        background-color: transparent !important;
+        color: var(--text-muted) !important;
+        font-size: inherit !important;
+        line-height: normal !important;
+        padding: 0 !important;
+        border: none !important;
+        border-radius: 50% !important;
+    }
+    [data-testid="stFileUploader"] [data-testid="stFileChip"] button[data-pro-btn] > *,
+    [data-testid="stFileUploader"] [data-testid="stFileChip"] button[data-pro-btn] svg,
+    [data-testid="stFileUploader"] [data-testid="stFileChip"] button[data-pro-btn] span {
+        display: inline-flex !important;
+    }
+    [data-testid="stFileUploader"] [data-testid="stFileChip"] button[data-pro-btn]::after {
+        content: none !important;
+    }
+    /* 「ファイルを追加」の＋ボタン */
+    [data-testid="stFileUploader"] button[aria-label="Add files"] {
+        color: var(--gold-bright) !important;
+    }
+    /* チップ表示中はドロップゾーンを全幅にし、チップが切れて見えないようにする
+       （通常時はボタンの幅に合わせる fit-content のまま） */
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"]) {
+        width: 100% !important;
+    }
+
     /* --- ボタン（ゴールドの主ボタン／静かな副ボタン） --- */
     .stButton > button,
     .stFormSubmitButton > button,
@@ -980,6 +1046,8 @@ _UN_THEME_CSS = """
 
     @media (max-width: 520px) {
         .kpi-grid { grid-template-columns: 1fr; }
+        /* 狭い画面では判断カードを1列に積んで全幅で見せる */
+        .decision-grid, .decision-grid.two { grid-template-columns: minmax(0, 1fr); }
         /* 幅が狭いときは WORDMARK の副題を出さず、会員バッジを右端に収める */
         .un-wordmark small { display: none; }
         .decision-value { font-size: 25px; }
@@ -1882,7 +1950,6 @@ def apply_camera_capture_preference():
                     const kind = kindOf(box);
                     if (!kind) return;
                     const inp = box.querySelector('input[type="file"]');
-                    const btn = box.querySelector('button');
                     if (inp) {
                         if (kind === "camera") {
                             inp.setAttribute("accept", "image/*");
@@ -1891,8 +1958,25 @@ def apply_camera_capture_preference():
                             inp.removeAttribute("capture");
                         }
                     }
-                    if (btn && btn.getAttribute("data-pro-btn") !== kind) {
-                        btn.setAttribute("data-pro-btn", kind);
+                    // data-pro-btn は「アップロード」ボタンだけに付ける。
+                    // ファイルがあると先頭の button はチップの削除ボタンに
+                    // なるため、チップ内ボタンと「Add files」は対象外にし、
+                    // 誤って付いた属性は外す（1.68 のチップ金ピル化の原因）。
+                    let uploadBtn = null;
+                    box.querySelectorAll('button').forEach(function(b) {
+                        const a = b.getAttribute('aria-label') || '';
+                        const isChipBtn = b.closest('[data-testid="stFileChips"]') !== null
+                            || a === 'Add files'
+                            || a.indexOf('Remove ') === 0
+                            || a.indexOf('Cancel upload') === 0;
+                        if (isChipBtn) {
+                            if (b.getAttribute('data-pro-btn')) b.removeAttribute('data-pro-btn');
+                        } else if (!uploadBtn) {
+                            uploadBtn = b;
+                        }
+                    });
+                    if (uploadBtn && uploadBtn.getAttribute("data-pro-btn") !== kind) {
+                        uploadBtn.setAttribute("data-pro-btn", kind);
                     }
                 });
             }
@@ -2845,7 +2929,7 @@ with tab_dash:
     _daily_info = daily_allowance(spendable)
     st.markdown(
         f"""
-        <div class="decision-grid{preview_class}">
+        <div class="decision-grid single{preview_class}">
           <div class="decision-card">{preview_pill}<div class="decision-kicker">TODAY / DAILY</div>
             <div class="decision-label">今日使っていいお金</div>
             <div class="decision-value">¥{_daily_info['daily']:,}</div>
@@ -2879,7 +2963,7 @@ with tab_dash:
     )
     if not is_member:
         st.markdown(
-            '<div class="decision-grid preview"><div class="decision-card">'
+            '<div class="decision-grid single preview"><div class="decision-card">'
             '<div class="preview-pill">メンバーシップで全機能が開きます</div>'
             '<div class="decision-note">貯蓄できるお金・納税リザーブ・UN SCORE・2つの余白・レシート撮影まで、1つの契約で使えます。</div>'
             "</div></div>",
