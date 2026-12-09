@@ -64,6 +64,7 @@ from un_edit import (
 )
 from un_receipt import (
     analyze_receipt_bytes,
+    analyze_receipts_parallel,
     build_receipt_zip,
     is_pdf,
     mime_type_for,
@@ -2224,6 +2225,164 @@ def _existing_receipt_records(df) -> list[dict]:
     return records
 
 
+def _prepare_receipt(raw_bytes: bytes, filename: str, declared_mime: str) -> dict:
+    """解析前の下ごしらえ（ハッシュ・PDF 判定・画像最適化）。
+
+    session_state や DB には触らないので、複数枚ぶんを先に揃えてから
+    解析（A: 並列）と保存（B: 一括）に渡せる。
+    """
+    receipt_pdf = is_pdf(filename, declared_mime)
+    payload_bytes = raw_bytes if receipt_pdf else optimize_image(raw_bytes)
+    return {
+        "digest": hashlib.sha256(raw_bytes).hexdigest(),
+        "raw_bytes": raw_bytes,
+        "payload_bytes": payload_bytes,
+        "mime_type": mime_type_for(filename, declared_mime),
+        "is_pdf": receipt_pdf,
+        "filename": filename,
+        "declared_mime": declared_mime,
+    }
+
+
+def _store_receipt_batch(entries: list[dict], email: str, df_all, keep_image: bool = False):
+    """解析済みレシートをまとめて保存する（B）。
+
+    entries は [{"prep": _prepare_receipt の結果, "parsed": dict | None,
+    "error": Exception | None}]。戻り値は入力と同じ順の
+    (画面レコード, 保存件数, エラー文言) のリスト。
+
+    DB 保存は全件を 1 回（save_transactions_to_db）、UN 付与も合計で
+    1 回だけにする。行ハッシュがバッチ内で重なった分は、従来の逐次保存で
+    DB 側の重複として落ちていた分と同じく「重複でスキップ」として返す。
+    保存はこの関数（メインスレッド）だけが行い、解析スレッドは触らない。
+    """
+    outcomes: list = [None] * len(entries)
+    existing_records = _existing_receipt_records(df_all)
+    done = st.session_state.setdefault("receipt_hashes", set())
+    duplicate_note = (
+        "同じ日付・取引先・金額の経費がすでに登録されています"
+        "（重複は自動でスキップしました）。"
+    )
+    pending = []  # (index, prep, record, row) 保存候補（入力順）
+    seen_hashes: set = set()
+    for index, entry in enumerate(entries):
+        prep = entry["prep"]
+        if entry.get("error") is not None:
+            outcomes[index] = (None, 0, str(entry["error"]))
+            continue
+        record = receipt_to_record(entry["parsed"])
+        if parse_yen(record.get("税込金額")) <= 0:
+            outcomes[index] = (
+                record,
+                0,
+                "金額を読み取れませんでした。明細から手で直してください。",
+            )
+            continue
+        row_hash = next_record_hash(
+            existing_records,
+            record.get("日付"),
+            record.get("取引先・店名"),
+            record.get("税込金額"),
+        )
+        if row_hash in seen_hashes:
+            done.add(prep["digest"])
+            outcomes[index] = (record, 0, duplicate_note)
+            continue
+        seen_hashes.add(row_hash)
+        row = receipt_to_transaction(entry["parsed"], email, row_hash=row_hash)
+        pending.append((index, prep, record, row))
+
+    added_total = 0
+    if pending:
+        added_total = save_transactions_to_db(email, [row for _, _, _, row in pending])
+        for _index, prep, _record, _row in pending:
+            done.add(prep["digest"])
+    # 実際に増えた件数ぶんを先頭から「保存できた」と割り当てる
+    # （DB 側で重複排除された分は重複扱い。逐次保存の通常結果と一致する）。
+    added_indexes = {index for index, _, _, _ in pending[:added_total]}
+
+    if added_total == 1:
+        partner = next(row["partner"] for index, _, _, row in pending if index in added_indexes)
+        award_un_db(email, RECEIPT_UN_REWARD, f"レシー撮る連携（{partner or 'レシート'}）")
+    elif added_total > 1:
+        award_un_db(
+            email,
+            added_total * RECEIPT_UN_REWARD,
+            f"レシー撮る連携（{added_total}件）",
+        )
+
+    for index, prep, record, _row in pending:
+        if index not in added_indexes:
+            # 同じ日付・店・金額の明細がすでにある（二重登録はしない）。
+            # 何も出さずに終わると「押しても何も起きない」に見えるので、理由を返す。
+            outcomes[index] = (record, 0, duplicate_note)
+            continue
+        if keep_image:
+            # 変換できなかった HEIC などは元のまま残す（拡張子も元に合わせる）
+            if prep["is_pdf"]:
+                ext = "pdf"
+            elif prep["payload_bytes"] is prep["raw_bytes"] and (
+                "heic" in (prep["filename"] or "").lower()
+                or "heic" in (prep["declared_mime"] or "").lower()
+            ):
+                ext = "heic"
+            else:
+                ext = "jpg"
+            saved = st.session_state.setdefault("un_saved_images", {})
+            image_name = receipt_image_filename(record.get("日付"), len(saved) + 1, ext)
+            saved[image_name] = prep["payload_bytes"]
+            record["画像ファイル名"] = image_name
+            st.session_state.setdefault("un_image_index", []).append(
+                {
+                    "日付": record.get("日付", ""),
+                    "取引先・内容": record.get("取引先・店名", ""),
+                    "金額": record.get("税込金額", 0),
+                    "画像ファイル名": image_name,
+                }
+            )
+        outcomes[index] = (record, 1, "")
+    return outcomes
+
+
+def _analyze_receipt_files_parallel(preps: list[dict]) -> list[dict]:
+    """準備済みレシートの解析だけを並列化し、進み具合を画面に出す（A + D）。
+
+    戻り値は analyze_receipts_parallel と同じ形（入力順・成否つき）。
+    完了したものから結果行を出すので、長い待ち時間が「止まっている」ように
+    見えない。保存は呼び出し側が _store_receipt_batch で行う。
+    """
+    items = [
+        {"data_bytes": prep["payload_bytes"], "mime_type": prep["mime_type"]}
+        for prep in preps
+    ]
+    bar = st.progress(0.0, text="読み取り中 0/" + str(len(items)) + " 件")
+    status = st.empty()
+    lines: list[str] = []
+
+    def _on_progress(done_count, total, index, result):
+        bar.progress(done_count / total, text=f"読み取り中 {done_count}/{total} 件")
+        name = preps[index]["filename"]
+        if result.get("ok"):
+            record = receipt_to_record(result["parsed"])
+            lines.append(
+                f"✓ {name}：{record.get('取引先・店名') or '（店名なし）'} "
+                f"¥{parse_yen(record.get('税込金額')):,}"
+            )
+        else:
+            lines.append(f"✗ {name}：読み取りに失敗しました")
+        status.markdown("\n\n".join(lines))
+
+    results = analyze_receipts_parallel(
+        get_secret("GEMINI_API_KEY"),
+        items,
+        model=PRIMARY_MODEL,
+        on_progress=_on_progress,
+    )
+    bar.empty()
+    status.empty()
+    return results
+
+
 def analyze_and_store_receipt(
     raw_bytes: bytes,
     filename: str,
@@ -2246,60 +2405,20 @@ def analyze_and_store_receipt(
     if digest in done:
         return None, 0, "この画像は登録済みです。"
 
-    receipt_pdf = is_pdf(filename, declared_mime)
-    payload_bytes = raw_bytes if receipt_pdf else optimize_image(raw_bytes)
+    prep = _prepare_receipt(raw_bytes, filename, declared_mime)
     parsed = analyze_receipt_bytes(
         get_secret("GEMINI_API_KEY"),
-        payload_bytes,
-        mime_type=mime_type_for(filename, declared_mime),
+        prep["payload_bytes"],
+        mime_type=prep["mime_type"],
         model=PRIMARY_MODEL,
     )
-    record = receipt_to_record(parsed)
-    if parse_yen(record.get("税込金額")) <= 0:
-        return record, 0, "金額を読み取れませんでした。明細から手で直してください。"
-
-    row_hash = next_record_hash(
-        _existing_receipt_records(df_all),
-        record.get("日付"),
-        record.get("取引先・店名"),
-        record.get("税込金額"),
+    outcomes = _store_receipt_batch(
+        [{"prep": prep, "parsed": parsed, "error": None}],
+        email,
+        df_all,
+        keep_image=keep_image,
     )
-    row = receipt_to_transaction(parsed, email, row_hash=row_hash)
-    added = save_transactions_to_db(email, [row])
-    done.add(digest)
-    if added:
-        award_un_db(email, RECEIPT_UN_REWARD, f"レシー撮る連携（{row['partner'] or 'レシート'}）")
-        if keep_image:
-            # 変換できなかった HEIC などは元のまま残す（拡張子も元に合わせる）
-            if receipt_pdf:
-                ext = "pdf"
-            elif payload_bytes is raw_bytes and (
-                "heic" in (filename or "").lower() or "heic" in (declared_mime or "").lower()
-            ):
-                ext = "heic"
-            else:
-                ext = "jpg"
-            saved = st.session_state.setdefault("un_saved_images", {})
-            image_name = receipt_image_filename(record.get("日付"), len(saved) + 1, ext)
-            saved[image_name] = payload_bytes
-            record["画像ファイル名"] = image_name
-            st.session_state.setdefault("un_image_index", []).append(
-                {
-                    "日付": record.get("日付", ""),
-                    "取引先・内容": record.get("取引先・店名", ""),
-                    "金額": record.get("税込金額", 0),
-                    "画像ファイル名": image_name,
-                }
-            )
-    else:
-        # 同じ日付・店・金額の明細がすでにある（二重登録はしない）。
-        # 何も出さずに終わると「押しても何も起きない」に見えるので、理由を返す。
-        return (
-            record,
-            0,
-            "同じ日付・取引先・金額の経費がすでに登録されています（重複は自動でスキップしました）。",
-        )
-    return record, added, ""
+    return outcomes[0]
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -3346,28 +3465,49 @@ with tab_capture:
                 added_total = 0
                 errors = []
                 done_hashes = st.session_state.setdefault("receipt_hashes", set())
+                targets = []
                 for uploaded in picked:
                     raw_check = uploaded.getvalue() or b""
                     if not raw_check:
                         continue
                     if hashlib.sha256(raw_check).hexdigest() in done_hashes:
                         continue  # 解析済みの画像（再実行で二重登録しない）
+                    targets.append((uploaded, raw_check))
+                if targets:
                     attempted = True
-                    with st.spinner(f"読み取り中: {uploaded.name}"):
-                        try:
-                            _record, added, error = analyze_and_store_receipt(
-                                raw_check,
-                                uploaded.name,
-                                getattr(uploaded, "type", "") or "",
-                                current_email,
-                                df_all,
-                                keep_image=bool(keep_val),
-                            )
-                            added_total += int(added or 0)
-                            if error:
-                                errors.append(f"{uploaded.name}: {error}")
-                        except Exception as exc:
-                            errors.append(f"{uploaded.name}: {exc}")
+                    # 解析だけ並列（A）→ 保存はまとめて 1 回（B）。
+                    # 進み具合と完了分はその場で出す（D）。
+                    preps = [
+                        _prepare_receipt(
+                            raw_check,
+                            uploaded.name,
+                            getattr(uploaded, "type", "") or "",
+                        )
+                        for uploaded, raw_check in targets
+                    ]
+                    results = _analyze_receipt_files_parallel(preps)
+                    entries = [
+                        {
+                            "prep": prep,
+                            "parsed": result.get("parsed"),
+                            "error": result.get("error"),
+                        }
+                        for prep, result in zip(preps, results)
+                    ]
+                    try:
+                        outcomes = _store_receipt_batch(
+                            entries,
+                            current_email,
+                            df_all,
+                            keep_image=bool(keep_val),
+                        )
+                    except Exception as exc:
+                        # 保存側の想定外エラーでも画面を落とさず、件ごとの失敗として出す
+                        outcomes = [(None, 0, str(exc))] * len(entries)
+                    for (uploaded, _raw), (_record, added, error) in zip(targets, outcomes):
+                        added_total += int(added or 0)
+                        if error:
+                            errors.append(f"{uploaded.name}: {error}")
                 if attempted:
                     # 件数の上限は設けない（UN メンバーは無制限）。アップローダだけ空にする
                     st.session_state["un_receipt_up_key"] = up_key + 1

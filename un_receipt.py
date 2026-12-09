@@ -13,7 +13,10 @@ import csv
 import io
 import json
 import re
+import threading
+import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from un_common import (
     ACCOUNT_CATEGORIES,
@@ -26,6 +29,37 @@ from un_common import (
 
 # 既定モデル（kakutei_pro.py の PRIMARY_MODEL と同じ）
 DEFAULT_MODEL = "gemini-3.1-flash-lite"
+
+# Gemini 呼び出しの上限（F: ハング防止と再試行）
+# timeout は google-genai の HttpOptions にそのまま渡すミリ秒。
+DEFAULT_TIMEOUT_MS = 60_000
+# 失敗したら 1 回だけ再試行する（合計 2 回まで）。
+DEFAULT_MAX_RETRIES = 1
+RETRY_BACKOFF_SECONDS = 0.8
+# 複数枚の並列解析（A）の同時実行数。Gemini 側のレート制限に当たらない程度。
+DEFAULT_MAX_WORKERS = 4
+
+# 生成クライアントの使い回し（F）。呼び出しごとに作ると接続の初期化が毎回走る。
+# キーは (api_key, timeout_ms)。genai.Client はスレッドセーフに使える。
+_CLIENT_CACHE: dict = {}
+_CLIENT_CACHE_LOCK = threading.Lock()
+
+
+def _shared_client(api_key: str, timeout_ms: int):
+    """API キー＋タイムアウト単位で genai.Client を保持して使い回す。"""
+    cache_key = (api_key, int(timeout_ms))
+    with _CLIENT_CACHE_LOCK:
+        client = _CLIENT_CACHE.get(cache_key)
+        if client is None:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(timeout=int(timeout_ms)),
+            )
+            _CLIENT_CACHE[cache_key] = client
+        return client
 
 # 1リクエストで受け付ける画像/PDF の種類
 IMAGE_MIME_TYPES = {
@@ -113,41 +147,139 @@ def parse_json_text(raw_text: str) -> dict:
     return data
 
 
+def _generate_content_text(
+    api_key: str,
+    data_bytes: bytes,
+    mime_type: str,
+    model: str,
+    timeout_ms: int,
+) -> str:
+    """実クライアントで 1 回だけ生成して本文テキストを返す（F の実体）。"""
+    from google.genai import types
+
+    client = _shared_client(api_key, timeout_ms)
+    response = client.models.generate_content(
+        model=model,
+        contents=[types.Part.from_bytes(data=data_bytes, mime_type=mime_type), receipt_prompt()],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=receipt_schema(),
+            temperature=0.1,
+        ),
+    )
+    return getattr(response, "text", "") or ""
+
+
 def analyze_receipt_bytes(
     api_key: str,
     data_bytes: bytes,
     mime_type: str = "image/jpeg",
     model: str = DEFAULT_MODEL,
     client_factory=None,
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+    sleep_fn=None,
 ) -> dict:
     """画像/PDF を Gemini に渡して項目を抜く。
 
     client_factory(api_key) を差し替えればテストできる（既定は google-genai）。
     失敗は呼び出し側で画面に出すので、ここでは例外をそのまま投げる。
+
+    F: 実クライアントには timeout（ミリ秒）を渡し、失敗したら
+    max_retries 回まで再試行する（一時的な遅延・エラーで 1 枚を落とさない）。
+    sleep_fn はテスト用の差し替え（既定は time.sleep）。
     """
     if not clean_text(api_key):
         raise RuntimeError("GEMINI_API_KEY が未設定です。")
+    if sleep_fn is None:
+        sleep_fn = time.sleep
 
-    if client_factory is None:
-        from google import genai
-        from google.genai import types
+    attempts = max(1, int(max_retries) + 1)
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            if client_factory is None:
+                raw_text = _generate_content_text(
+                    api_key, data_bytes, mime_type, model, timeout_ms
+                )
+            else:
+                client = client_factory(api_key)
+                raw_text = client.analyze(
+                    data_bytes, mime_type, model, receipt_prompt(), receipt_schema()
+                )
+            return parse_json_text(raw_text)
+        except Exception as exc:  # 再試行のために握って、最後に投げ直す
+            last_error = exc
+            if attempt + 1 < attempts:
+                sleep_fn(RETRY_BACKOFF_SECONDS * (attempt + 1))
+    raise last_error  # type: ignore[misc]
 
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=model,
-            contents=[types.Part.from_bytes(data=data_bytes, mime_type=mime_type), receipt_prompt()],
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=receipt_schema(),
-                temperature=0.1,
-            ),
-        )
-        raw_text = getattr(response, "text", "") or ""
-    else:
-        client = client_factory(api_key)
-        raw_text = client.analyze(data_bytes, mime_type, model, receipt_prompt(), receipt_schema())
 
-    return parse_json_text(raw_text)
+def analyze_receipts_parallel(
+    api_key: str,
+    items: list[dict],
+    model: str = DEFAULT_MODEL,
+    max_workers: int = DEFAULT_MAX_WORKERS,
+    client_factory=None,
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+    on_progress=None,
+    sleep_fn=None,
+) -> list[dict]:
+    """複数レシートの「解析だけ」を並列化する（A）。
+
+    items は {"data_bytes": bytes, "mime_type": str} のリスト。
+    戻り値は入力と同じ順序のリストで、各要素は
+    {"ok": True, "parsed": dict} か {"ok": False, "error": Exception}。
+    1 件の失敗はその要素だけに閉じる（他のレシートは巻き込まない）。
+
+    スレッドの中では Gemini 解析だけを行い、session_state や DB には
+    一切触らない。保存は呼び出し側がメインスレッドで順次行う前提。
+    on_progress(done, total, index, result) は完了順に「呼び出し側の
+    スレッド」で呼ばれる（st.progress 等の更新用、D）。
+    """
+    results: list[dict | None] = [None] * len(items)
+    if not items:
+        return []
+
+    def _run(pair):
+        index, item = pair
+        try:
+            parsed = analyze_receipt_bytes(
+                api_key,
+                (item or {}).get("data_bytes") or b"",
+                mime_type=(item or {}).get("mime_type") or "image/jpeg",
+                model=model,
+                client_factory=client_factory,
+                timeout_ms=timeout_ms,
+                max_retries=max_retries,
+                sleep_fn=sleep_fn,
+            )
+            return index, {"ok": True, "parsed": parsed}
+        except Exception as exc:
+            return index, {"ok": False, "error": exc}
+
+    done = 0
+    total = len(items)
+    workers = max(1, min(int(max_workers), total))
+    if workers == 1:
+        for pair in enumerate(items):
+            index, result = _run(pair)
+            results[index] = result
+            done += 1
+            if on_progress is not None:
+                on_progress(done, total, index, result)
+        return results  # type: ignore[return-value]
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(_run, pair) for pair in enumerate(items)]
+        for future in as_completed(futures):
+            index, result = future.result()
+            results[index] = result
+            done += 1
+            if on_progress is not None:
+                on_progress(done, total, index, result)
+    return results  # type: ignore[return-value]
 
 
 def normalize_receipt(parsed: dict) -> dict:

@@ -42,7 +42,13 @@ from un_common import (
     safe_email_html,
     transaction_patch_payload,
 )
-from un_receipt import analyze_receipt_bytes, next_record_hash, normalize_receipt, receipt_to_record
+from un_receipt import (
+    analyze_receipt_bytes,
+    analyze_receipts_parallel,
+    next_record_hash,
+    normalize_receipt,
+    receipt_to_record,
+)
 from un_referral import (
     CARD_BODY,
     CARD_TITLE,
@@ -2141,16 +2147,22 @@ def analyze_receipt(data_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
     )
 
 
-def register_file(uploaded_file):
+def _prepare_upload(uploaded_file):
+    """アップロード済みファイルの解析前処理（種別判定・最適化・ハッシュ）。
+
+    空ファイル・登録済みのときは last_status を置いて None を返す。
+    登録（records への追加）はしないので、複数枚ぶんを先に揃えてから
+    解析（A: 並列）と登録・同期（B: 一括）に渡せる。
+    """
     raw_bytes = uploaded_file.getvalue()
     if not raw_bytes:
         st.session_state["last_status"] = ("error", f"{uploaded_file.name}: 空のファイルです。")
-        return
+        return None
 
     digest = hashlib.sha256(raw_bytes).hexdigest()
     if digest in st.session_state["processed_hashes"]:
         st.session_state["last_status"] = ("warning", f"「{uploaded_file.name}」は登録済みです。")
-        return
+        return None
 
     fname_lower = (uploaded_file.name or "").lower()
     ftype_lower = (uploaded_file.type or "").lower()
@@ -2168,12 +2180,23 @@ def register_file(uploaded_file):
         mime_type = "image/jpeg"
         ext = "jpg"
 
-    parsed = analyze_receipt(payload_bytes, mime_type=mime_type)
+    return {
+        "name": uploaded_file.name,
+        "raw_bytes": raw_bytes,
+        "digest": digest,
+        "payload_bytes": payload_bytes,
+        "mime_type": mime_type,
+        "ext": ext,
+    }
+
+
+def _register_prepared(prep: dict, parsed: dict) -> dict:
+    """解析結果を画面レコードとして登録する（UN 同期は呼び出し側でまとめる）。"""
     item = normalize_receipt(parsed)
 
     seq = len(st.session_state["records"]) + 1
     img_filename = (
-        f"{item['date'].replace('-', '')}_{seq:03d}.{ext}"
+        f"{item['date'].replace('-', '')}_{seq:03d}.{prep['ext']}"
         if st.session_state["keep_images"]
         else ""
     )
@@ -2186,22 +2209,75 @@ def register_file(uploaded_file):
     row["_created_at"] = datetime.now(timezone.utc).isoformat()
 
     st.session_state["records"].append(row)
-    st.session_state["processed_hashes"].add(digest)
+    st.session_state["processed_hashes"].add(prep["digest"])
     if st.session_state["keep_images"]:
-        st.session_state["saved_images"][img_filename] = payload_bytes
+        st.session_state["saved_images"][img_filename] = prep["payload_bytes"]
 
     st.session_state["export_dirty"] = True
     # 1日の無料枠（日本時間の今日）に1件数える
     remember_daily_use(1)
+    return row
 
+
+def _sync_rows_to_un(rows: list) -> str:
+    """UN クラウドへの自動保存をまとめて 1 回で行い、ステータス用の注記を返す（B）。"""
     un_note = ""
-    if st.session_state.get("un_sync_email") and st.session_state.get("un_access_token"):
+    if rows and st.session_state.get("un_sync_email") and st.session_state.get("un_access_token"):
         try:
-            synced = sync_records_to_un([row])
+            synced = sync_records_to_un(rows)
             if synced > 0:
-                un_note = " ／ UNクラウドへ自動保存（+20 UN）"
+                un_note = f" ／ UNクラウドへ自動保存（+{synced * 20} UN）"
         except Exception as sync_exc:
             un_note = f"（UN同期スキップ: {sync_exc}）"
+    return un_note
+
+
+def _analyze_uploads_parallel(preps: list) -> list:
+    """準備済みファイルの解析だけを並列化し、進み具合を画面に出す（A + D）。
+
+    戻り値は analyze_receipts_parallel と同じ形（入力順・成否つき）。
+    登録は呼び出し側がメインスレッドで順次行う。
+    """
+    items = [
+        {"data_bytes": prep["payload_bytes"], "mime_type": prep["mime_type"]}
+        for prep in preps
+    ]
+    bar = st.progress(0.0, text="読み取り中 0/" + str(len(items)) + " 件")
+    status = st.empty()
+    lines: list[str] = []
+
+    def _on_progress(done_count, total, index, result):
+        bar.progress(done_count / total, text=f"読み取り中 {done_count}/{total} 件")
+        name = preps[index]["name"]
+        if result.get("ok"):
+            record = receipt_to_record(result["parsed"])
+            lines.append(
+                f"✓ {name}：{record.get('取引先・店名') or '（店名なし）'} "
+                f"¥{parse_yen(record.get('税込金額')):,}"
+            )
+        else:
+            lines.append(f"✗ {name}：読み取りに失敗しました")
+        status.markdown("\n\n".join(lines))
+
+    results = analyze_receipts_parallel(
+        get_secret("GEMINI_API_KEY"),
+        items,
+        model=PRIMARY_MODEL,
+        on_progress=_on_progress,
+    )
+    bar.empty()
+    status.empty()
+    return results
+
+
+def register_file(uploaded_file):
+    prep = _prepare_upload(uploaded_file)
+    if prep is None:
+        return
+
+    parsed = analyze_receipt(prep["payload_bytes"], mime_type=prep["mime_type"])
+    row = _register_prepared(prep, parsed)
+    un_note = _sync_rows_to_un([row])
 
     st.session_state["last_status"] = (
         "success",
@@ -2313,6 +2389,9 @@ with tab_input:
         )
         if picked_files:
             attempted = False
+            preps = []
+            limit_hit = False
+            reserved = daily_used()
             for f in picked_files:
                 raw_check = f.getvalue()
                 if not raw_check:
@@ -2321,17 +2400,65 @@ with tab_input:
                 if f_digest in st.session_state["processed_hashes"]:
                     continue
                 if not st.session_state["is_pro"] and is_daily_limit_reached(
-                    daily_used(), FREE_DAILY_LIMIT
+                    reserved, FREE_DAILY_LIMIT
                 ):
-                    st.session_state["last_status"] = ("warning", limit_reached_text(FREE_DAILY_LIMIT))
+                    limit_hit = True
                     attempted = True
                     break
+                prep = _prepare_upload(f)
+                if prep is None:
+                    continue
                 attempted = True
-                with st.spinner(f"解析中: {f.name}"):
+                reserved += 1  # 登録できた分だけ無料枠を数える（上限の判定を逐次版に合わせる）
+                preps.append(prep)
+            if preps:
+                # 解析だけ並列（A）→ 登録は順次、UN 同期はまとめて 1 回（B）。
+                # 進み具合と完了分はその場で出す（D）。
+                results = _analyze_uploads_parallel(preps)
+                rows_to_sync = []
+                successes = []
+                errors = []
+                for prep, result in zip(preps, results):
+                    if not result.get("ok"):
+                        errors.append(f"{prep['name']}: {result.get('error')}")
+                        continue
                     try:
-                        register_file(f)
+                        row = _register_prepared(prep, result["parsed"])
                     except Exception as exc:
-                        st.session_state["last_status"] = ("error", f"{f.name}: {exc}")
+                        errors.append(f"{prep['name']}: {exc}")
+                        continue
+                    rows_to_sync.append(row)
+                    successes.append(row)
+                un_note = _sync_rows_to_un(rows_to_sync)
+                if limit_hit:
+                    st.session_state["last_status"] = (
+                        "warning",
+                        limit_reached_text(FREE_DAILY_LIMIT),
+                    )
+                elif successes:
+                    if len(successes) == 1 and not errors:
+                        # 1件だけのときは従来どおり明細つきの文言にする
+                        row = successes[0]
+                        st.session_state["last_status"] = (
+                            "success",
+                            f"登録完了：{row['日付']} / {row['取引先・店名']} / "
+                            f"{row['勘定科目']} / ¥{row['税込金額']:,}{un_note}",
+                        )
+                    else:
+                        total_amount = sum(parse_yen(r["税込金額"]) for r in successes)
+                        message = (
+                            f"登録完了：{len(successes)} 件（合計 ¥{total_amount:,}）{un_note}"
+                        )
+                        if errors:
+                            message += f" ／ {len(errors)} 件は読み取れませんでした"
+                        st.session_state["last_status"] = ("success", message)
+                elif errors:
+                    st.session_state["last_status"] = ("error", " / ".join(errors[:3]))
+            elif limit_hit:
+                st.session_state["last_status"] = (
+                    "warning",
+                    limit_reached_text(FREE_DAILY_LIMIT),
+                )
             if attempted:
                 # 失敗してもアップローダを空にする（同じファイルの無限再解析を防ぐ）
                 st.session_state["up_key"] += 1
