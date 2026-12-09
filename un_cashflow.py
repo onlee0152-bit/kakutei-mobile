@@ -2058,6 +2058,76 @@ def relax_text_input_autofill():
 relax_text_input_autofill()
 
 
+def fix_auth_autocomplete():
+    """ログイン欄と新規登録欄で autocomplete を付け分け、Chrome の誤認を防ぐ。
+
+    ログインと新規登録は同じ画面のタブに並ぶため、Chrome がログイン側の
+    パスワード欄まで「新しいパスワード」と誤認し、登録済みのユーザーにも
+    「安全なパスワード」の生成ポップアップを出していた（2026-12-09 実画面）。
+    ウィジェットの key は st-key-<key> クラスとして DOM に出る
+    （撮影タブの apply_camera_capture_preference と同じ見分け方）ので、
+    key で欄を見分けて、ログイン欄には current-password / username、
+    新規登録欄とパスワード変更欄には new-password / username を付ける。
+    relax_text_input_autofill() は認証フォーム内を触らないため競合しない。
+    """
+    components.html(
+        """
+        <script>
+        (function() {
+            const RULES = {
+                "un_login_email": "username",
+                "un_login_pw": "current-password",
+                "su_email": "username",
+                "su_pw": "new-password",
+                "su_pw2": "new-password",
+                "un_new_pw": "new-password",
+                "un_new_pw2": "new-password"
+            };
+            function keyOf(el) {
+                let node = el;
+                for (let i = 0; i < 6 && node; i++) {
+                    if (node.classList) {
+                        for (const cls of Array.from(node.classList)) {
+                            if (cls.indexOf("st-key-") === 0) return cls.slice(7);
+                        }
+                    }
+                    node = node.parentElement;
+                }
+                return "";
+            }
+            function fixAuthAutocomplete() {
+                const doc = (window.parent && window.parent.document) || document;
+                doc.querySelectorAll("input").forEach(function(el) {
+                    const ac = RULES[keyOf(el)];
+                    if (ac && el.getAttribute("autocomplete") !== ac) {
+                        el.setAttribute("autocomplete", ac);
+                    }
+                });
+            }
+            fixAuthAutocomplete();
+            [100, 300, 700, 1500].forEach(function(ms) {
+                setTimeout(fixAuthAutocomplete, ms);
+            });
+            try {
+                const doc = (window.parent && window.parent.document) || document;
+                if (doc && doc.body && !doc.body._unAuthAutocompleteObserver) {
+                    doc.body._unAuthAutocompleteObserver = true;
+                    const obs = new MutationObserver(function() {
+                        fixAuthAutocomplete();
+                    });
+                    obs.observe(doc.body, { childList: true, subtree: true });
+                }
+            } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
+fix_auth_autocomplete()
+
+
 def parse_smartpay_screenshot(img_bytes: bytes) -> list[dict]:
     api_key = get_secret("GEMINI_API_KEY")
     if not api_key:
@@ -2591,8 +2661,13 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
 
     with tab_login:
         with st.form("login_form"):
-            email_in = st.text_input("メールアドレス", placeholder="example@gmail.com")
-            pw_in = st.text_input("パスワード", type="password", placeholder="6文字以上")
+            # key は fix_auth_autocomplete() が DOM でログイン欄を見分けるために付ける
+            email_in = st.text_input(
+                "メールアドレス", placeholder="example@gmail.com", key="un_login_email"
+            )
+            pw_in = st.text_input(
+                "パスワード", type="password", placeholder="6文字以上", key="un_login_pw"
+            )
             login_submitted = st.form_submit_button("ラウンジへ入る", width="stretch")
         # 通信中は何も出ずに固まったように見えるため、押した直後から応答を返す
         if login_submitted:

@@ -1584,8 +1584,79 @@ def ensure_records_loaded():
         st.session_state["export_dirty"] = True
 
 
+def fix_auth_autocomplete() -> None:
+    """ログイン欄と新規登録欄で autocomplete を付け分け、Chrome の誤認を防ぐ。
+
+    ログインと新規登録が同じ画面に並ぶため、Chrome がログイン側の
+    パスワード欄まで「新しいパスワード」と誤認し、登録済みのユーザーにも
+    「安全なパスワード」の生成ポップアップを出していた（2026-12-09 実画面）。
+    ウィジェットの key は st-key-<key> クラスとして DOM に出る
+    （apply_camera_capture_preference と同じ見分け方）ので、key で欄を
+    見分けて、ログイン欄には current-password / username、新規登録欄と
+    パスワード変更欄には new-password / username を付ける。
+    """
+    components.html(
+        """
+        <script>
+        (function() {
+            const RULES = {
+                "pro_gate_login_form_mail": "username",
+                "pro_gate_login_form_pw": "current-password",
+                "pro_un_login_form_mail": "username",
+                "pro_un_login_form_pw": "current-password",
+                "pro_free_mail": "username",
+                "pro_free_pw": "new-password",
+                "pro_su_mail": "username",
+                "pro_su_pw": "new-password",
+                "pro_su_pw2": "new-password",
+                "pro_new_pw": "new-password",
+                "pro_new_pw2": "new-password"
+            };
+            function keyOf(el) {
+                let node = el;
+                for (let i = 0; i < 6 && node; i++) {
+                    if (node.classList) {
+                        for (const cls of Array.from(node.classList)) {
+                            if (cls.indexOf("st-key-") === 0) return cls.slice(7);
+                        }
+                    }
+                    node = node.parentElement;
+                }
+                return "";
+            }
+            function fixAuthAutocomplete() {
+                const doc = (window.parent && window.parent.document) || document;
+                doc.querySelectorAll("input").forEach(function(el) {
+                    const ac = RULES[keyOf(el)];
+                    if (ac && el.getAttribute("autocomplete") !== ac) {
+                        el.setAttribute("autocomplete", ac);
+                    }
+                });
+            }
+            fixAuthAutocomplete();
+            [100, 300, 700, 1500].forEach(function(ms) {
+                setTimeout(fixAuthAutocomplete, ms);
+            });
+            try {
+                const doc = (window.parent && window.parent.document) || document;
+                if (doc && doc.body && !doc.body._proAuthAutocompleteObserver) {
+                    doc.body._proAuthAutocompleteObserver = true;
+                    const obs = new MutationObserver(function() {
+                        fixAuthAutocomplete();
+                    });
+                    obs.observe(doc.body, { childList: true, subtree: true });
+                }
+            } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
 def render_member_login_form(form_key: str = "pro_un_login_form", submit_label: str = "メンバーログイン") -> None:
     """メンバーログインの入力欄と処理（入口の画面と画面下の両方で使う）。"""
+    fix_auth_autocomplete()
     with st.form(form_key):
         u_mail = st.text_input(
             "メールアドレス", placeholder="example@gmail.com", key=f"{form_key}_mail"
@@ -1774,6 +1845,7 @@ def render_referral_section() -> None:
 
 def render_free_entry() -> None:
     """無料お試しの入口。メールで登録してから「本日10件」の無料枠を始める。"""
+    fix_auth_autocomplete()
     st.markdown(
         f"""
         <div class="pro-photo-hero">
@@ -2691,6 +2763,7 @@ if logged_in:
                     st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
 
         st.markdown("**パスワード変更**")
+        fix_auth_autocomplete()
         with st.form("pro_pw_change_form"):
             _pro_new_pw = st.text_input("新しいパスワード（6文字以上）", type="password", key="pro_new_pw")
             _pro_new_pw2 = st.text_input("新しいパスワード（確認用）", type="password", key="pro_new_pw2")
@@ -2724,6 +2797,7 @@ else:
             "金持ちのキャッシュフロー（UN）と同じメールアドレス・パスワードでログインすると、"
             "データが自動で同期され、登録できる枚数の上限がなくなります。"
         )
+        fix_auth_autocomplete()
         t_in, t_up = st.tabs(["メンバーログイン", "新規アカウント作成"])
         with t_in:
             render_member_login_form("pro_un_login_form")
