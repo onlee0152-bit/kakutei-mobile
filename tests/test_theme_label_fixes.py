@@ -186,5 +186,117 @@ class ProThemeUnaffectedTest(unittest.TestCase):
         self.assertNotIn("color", block)
 
 
+class UnDailyCardFullWidthTest(unittest.TestCase):
+    """流れタブの「今日使っていいお金」カードが左の細い列に潰れた件
+    （2026-12-08 21:52 実画面）。
+
+    原因は Streamlit の columns ではなく自前 CSS。.decision-grid の
+    既定が repeat(3, 1fr) で、TODAY カードは1枚だけで入るため
+    1列目（約1/3幅）に押し込まれ、文字が縦に折り返していた。
+    1枚だけの行は .single で全幅にし、狭い画面では2枚行も1列に積む。
+    デスクトップの3列／2列はそのまま残す。
+    """
+
+    def test_single_grid_is_full_width(self):
+        block = _rule_block(_source("un_cashflow.py"), ".decision-grid.single")
+        self.assertIn("grid-template-columns: minmax(0, 1fr)", block)
+
+    def test_today_card_uses_single_grid(self):
+        src = _source("un_cashflow.py")
+        self.assertIn('class="decision-grid single{preview_class}"', src)
+        self.assertIn("TODAY / DAILY", src)
+
+    def test_preview_note_card_uses_single_grid(self):
+        self.assertIn(
+            '<div class="decision-grid single preview">', _source("un_cashflow.py")
+        )
+
+    def test_narrow_screens_stack_decision_cards(self):
+        src = _source("un_cashflow.py")
+        start = src.index("@media (max-width: 520px)")
+        block = src[start : src.index("@media (max-width: 370px)", start)]
+        self.assertIn(".decision-grid, .decision-grid.two", block)
+        self.assertIn("grid-template-columns: minmax(0, 1fr)", block)
+
+    def test_desktop_grids_unchanged(self):
+        src = _source("un_cashflow.py")
+        self.assertIn("grid-template-columns: repeat(3, 1fr)", _rule_block(src, ".decision-grid"))
+        self.assertIn(
+            "grid-template-columns: repeat(2, 1fr)", _rule_block(src, ".decision-grid.two")
+        )
+
+
+class UnFileChipDarkThemeTest(unittest.TestCase):
+    """撮影タブのアップロード済みチップがクリーム色＋黒アイコンだった件
+    （2026-12-08 21:51 実画面）。
+
+    Streamlit 1.68 のファイルチップ（stFileChip）は面色がテーマ色
+    bgColor、アイコン箱とファイル名が bodyText で決まる。共通
+    config.toml は生成りの昼テーマ（Pro 用）なので、UN（夜）では
+    クリーム色の箱になる。あわせて、撮影タブの JS が
+    querySelector('button') で先頭ボタンを金ピル化しており、ファイルが
+    あると先頭はチップの削除ボタンになるため、1枚目のチップの × が
+    「画像・PDFを選択」の金ピルに化けていた。CSS は UN 専用に閉じ、
+    共通 base_css と Pro には入れない。
+    """
+
+    CHIP = '[data-testid="stFileUploader"] [data-testid="stFileChip"]'
+
+    def test_chip_has_dark_card_background(self):
+        block = _rule_block(_source("un_cashflow.py"), self.CHIP)
+        self.assertIn("background-color: var(--bg-card)", block)
+        self.assertIn("color: var(--text-main)", block)
+        self.assertIn("max-width: 100%", block)
+
+    def test_chip_name_and_size_colors(self):
+        src = _source("un_cashflow.py")
+        name = _rule_block(
+            src, '[data-testid="stFileUploader"] [data-testid="stFileChipName"]'
+        )
+        self.assertIn("color: var(--text-main)", name)
+        size = _rule_block(
+            src, '[data-testid="stFileUploader"] [data-testid="stFileChipName"] + div'
+        )
+        self.assertIn("color: var(--text-muted)", size)
+
+    def test_chip_icon_box_is_not_black(self):
+        block = _rule_block(_source("un_cashflow.py"), self.CHIP + " > div:first-child")
+        self.assertIn("background-color: rgba(200, 169, 107", block)
+        self.assertIn("color: var(--gold-bright)", block)
+
+    def test_chip_name_column_can_shrink(self):
+        block = _rule_block(
+            _source("un_cashflow.py"),
+            self.CHIP + " > div:has(> [data-testid=\"stFileChipName\"])",
+        )
+        self.assertIn("min-width: 0", block)
+
+    def test_dropzone_goes_full_width_with_chips(self):
+        block = _rule_block(
+            _source("un_cashflow.py"),
+            '[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"])',
+        )
+        self.assertIn("width: 100%", block)
+
+    def test_delete_button_reset_against_gold_pill(self):
+        src = _source("un_cashflow.py")
+        self.assertIn('[data-testid="stFileChipDeleteBtn"] button', src)
+        block = _rule_block(src, self.CHIP + " button[data-pro-btn]::after")
+        self.assertIn("content: none", block)
+
+    def test_js_tags_only_the_upload_button(self):
+        src = _source("un_cashflow.py")
+        # 先頭ボタンを無条件に金ピル化する旧コードが残っていないこと
+        self.assertNotIn("const btn = box.querySelector('button');", src)
+        # チップ内ボタンは対象外にし、誤った属性は外す
+        self.assertIn("closest('[data-testid=\"stFileChips\"]')", src)
+        self.assertIn("removeAttribute('data-pro-btn')", src)
+
+    def test_pro_and_common_css_have_no_chip_rules(self):
+        self.assertNotIn("stFileChip", _source("kakutei_pro.py"))
+        self.assertNotIn("stFileChip", _source("un_common.py"))
+        self.assertNotIn("decision-grid", _source("kakutei_pro.py"))
+
+
 if __name__ == "__main__":
     unittest.main()
