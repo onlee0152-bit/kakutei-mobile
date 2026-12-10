@@ -3,6 +3,8 @@
 Pro（レシー撮る）と UN（金持ちのキャッシュフロー）の両方から使う。
 
 - 1日の無料枠: 日本時間（JST）の「今日」に登録した件数で数える。日付が変われば 0 に戻る。
+- 月の無料枠（Pro の無料お試し）: 日本時間（JST）の「今月」に登録した件数で数える（月300件）。
+  月が変われば 0 に戻る。月末にまとめて撮っても枠に当たらないようにするための形。
 - 友達紹介: 招待リンク（?ref=CODE）から登録した人と、招待した人の両方に
   UN を1ヶ月（30日）無料で開放する。1人ごとに30日ずつ延びて、最大90日まで。
 - 保存先は Supabase の RPC（deploy/referral.sql）。SQL をまだ実行していない環境でも
@@ -152,6 +154,87 @@ def limit_reached_text(limit: int = FREE_DAILY_LIMIT) -> str:
 
 def is_daily_limit_reached(used, limit: int = FREE_DAILY_LIMIT) -> bool:
     return daily_remaining(used, limit) <= 0
+
+
+# ==========================================
+# 月の無料枠（Pro の無料お試し）
+# ==========================================
+# Pro（レシー撮る）の無料お試しは「月（JST）300件」まで（2026-12-10 決定）。
+# 日割り（1日10件）だと月末に領収書の山をまとめて撮る人が初日に壁に当たるため、
+# 同じ月間総量（10件×30日）を「月300件・毎月1日（日本時間）にリセット」に変えた。
+FREE_MONTHLY_LIMIT = 300
+
+
+def month_key(now=None) -> str:
+    """日本時間の「今月」を YYYY-MM で返す（月の無料枠の区切り）。"""
+    return jst_now(now).strftime("%Y-%m")
+
+
+def normalize_monthly_usage(raw, now=None) -> dict:
+    """{'month': 'YYYY-MM', 'count': n} に整える。月が変わっていれば 0 に戻す。"""
+    month = month_key(now)
+    if not isinstance(raw, dict):
+        return {"month": month, "count": 0}
+    try:
+        count = max(0, int(raw.get("count") or 0))
+    except (TypeError, ValueError):
+        count = 0
+    if str(raw.get("month") or "") != month:
+        return {"month": month, "count": 0}
+    return {"month": month, "count": count}
+
+
+def bump_monthly_usage(raw, add: int = 1, now=None) -> dict:
+    """登録1件ごとに今月の件数を増やす（月が変わっていれば 1 から数え直す）。"""
+    usage = normalize_monthly_usage(raw, now)
+    usage["count"] += max(0, int(add))
+    return usage
+
+
+def monthly_remaining(used, limit: int = FREE_MONTHLY_LIMIT) -> int:
+    try:
+        used_int = max(0, int(used))
+    except (TypeError, ValueError):
+        used_int = 0
+    return max(0, int(limit) - used_int)
+
+
+def count_registered_this_month(created_values, now=None) -> int:
+    """クラウドの created_at 一覧から、日本時間の今月に登録された件数を数える。
+
+    月の判定はレコードの日時を日本時間に直した年月で行う（JST の月境界）。
+    列が無い（空文字）・解釈できない値は数えない。ログイン無料会員が、別の端末や
+    再読み込みのあとでも同じ月の枠を引き継げるようにするための補助。
+    """
+    current = jst_now(now)
+    count = 0
+    for value in created_values or []:
+        moment = to_utc(value)
+        if not moment:
+            continue
+        jst_moment = moment.astimezone(JST)
+        if (jst_moment.year, jst_moment.month) == (current.year, current.month):
+            count += 1
+    return count
+
+
+def monthly_status_text(used, limit: int = FREE_MONTHLY_LIMIT, suffix: str = "") -> str:
+    return f"無料お試し 今月残り {monthly_remaining(used, limit)}/{int(limit)} 件{suffix}"
+
+
+def monthly_free_badge_text(limit: int = FREE_MONTHLY_LIMIT) -> str:
+    return f"無料お試し ・ 月{int(limit)}件まで"
+
+
+def monthly_limit_reached_text(limit: int = FREE_MONTHLY_LIMIT) -> str:
+    return (
+        f"今月の無料お試し（月{int(limit)}件）に達しました。毎月1日（日本時間）にリセットされ、"
+        "また無料で使えます。続けるには、UN メンバーシップをご登録ください。"
+    )
+
+
+def is_monthly_limit_reached(used, limit: int = FREE_MONTHLY_LIMIT) -> bool:
+    return monthly_remaining(used, limit) <= 0
 
 
 # ==========================================

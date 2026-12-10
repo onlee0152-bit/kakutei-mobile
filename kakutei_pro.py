@@ -55,19 +55,19 @@ from un_receipt import (
 from un_referral import (
     CARD_BODY,
     CARD_TITLE,
-    FREE_DAILY_LIMIT,
+    FREE_MONTHLY_LIMIT,
     ReferralUnavailable,
-    bump_usage,
+    bump_monthly_usage,
     claim as claim_referral,
-    count_registered_today,
-    daily_status_text,
+    count_registered_this_month,
     fetch_status as fetch_referral_status,
-    free_badge_text,
-    is_daily_limit_reached,
+    is_monthly_limit_reached,
     is_valid_code,
-    limit_reached_text,
+    monthly_free_badge_text,
+    monthly_limit_reached_text,
+    monthly_status_text,
     normalize_code,
-    normalize_usage,
+    normalize_monthly_usage,
     referral_link,
     share_targets,
     trial_active,
@@ -633,9 +633,10 @@ st.markdown(
 )
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
-# 無料お試しは「1日（JST）10件」まで（un_referral.FREE_DAILY_LIMIT）。
-# 以前の「通算10件」ではなく、日本時間で日付が変わればまた10件使える。
-FREE_TRIAL_LIMIT = FREE_DAILY_LIMIT  # 旧名（通算ではなく「本日」の上限）
+# 無料お試しは「月（JST）300件」まで（un_referral.FREE_MONTHLY_LIMIT）。
+# 以前の「1日10件」だと月末にまとめて撮る人が初日に壁に当たるため、同じ月間総量を
+# 月単位（毎月1日・日本時間にリセット）に変えた（2026-12-10 決定）。
+FREE_TRIAL_LIMIT = FREE_MONTHLY_LIMIT  # 旧名（通算ではなく「今月」の上限）
 WARN_LIMIT_TEXT_ONLY = 300
 WARN_LIMIT_WITH_IMAGES = 150
 # UN（金持ちのキャッシュフロー）。メンバーは UN の中で撮影できるので、このアプリへの
@@ -666,13 +667,13 @@ def normalize_email(email: str) -> str:
 
 
 # ==========================================
-# 1日の無料枠（日本時間の今日 10 件）
+# 月の無料枠（日本時間の今月 300 件）
 # ==========================================
 def supabase_creds() -> tuple[str, str]:
     return get_secret("SUPABASE_URL").rstrip("/"), get_secret("SUPABASE_KEY")
 
 
-def daily_usage_key() -> str:
+def monthly_usage_key() -> str:
     """無料枠を数える単位。ログイン中はアカウントごと、未ログインはこの画面ごと。"""
     email = normalize_email(st.session_state.get("un_sync_email", "")) or normalize_email(
         st.session_state.get("pro_free_email", "")
@@ -680,20 +681,20 @@ def daily_usage_key() -> str:
     return email or "guest"
 
 
-def daily_used() -> int:
-    """日本時間の今日、登録した件数。
+def monthly_used() -> int:
+    """日本時間の今月、登録した件数。
 
     未ログインはこの画面の中だけで数える（更新すると消える）。ログイン中の無料会員は、
-    クラウドの登録日時（created_at）が今日の分とも比べて、大きい方を採る
-    （別の端末で登録しても、同じ日の枠を超えないように）。
+    クラウドの登録日時（created_at）が今月（JST）の分とも比べて、大きい方を採る
+    （別の端末で登録しても、同じ月の枠を超えないように）。
     """
-    key = daily_usage_key()
-    store = st.session_state.get("pro_daily_usage")
+    key = monthly_usage_key()
+    store = st.session_state.get("pro_monthly_usage")
     if not isinstance(store, dict):
         store = {}
-    usage = normalize_usage(store.get(key))
+    usage = normalize_monthly_usage(store.get(key))
     if key != "guest" and st.session_state.get("un_access_token"):
-        cloud = count_registered_today(
+        cloud = count_registered_this_month(
             [
                 rec.get("_created_at")
                 for rec in st.session_state.get("records") or []
@@ -703,18 +704,18 @@ def daily_used() -> int:
         if cloud > usage["count"]:
             usage["count"] = cloud
     store[key] = usage
-    st.session_state["pro_daily_usage"] = store
+    st.session_state["pro_monthly_usage"] = store
     return int(usage["count"])
 
 
-def remember_daily_use(add: int = 1) -> None:
-    """登録できた1件を、今日の無料枠に数える。"""
-    key = daily_usage_key()
-    store = st.session_state.get("pro_daily_usage")
+def remember_monthly_use(add: int = 1) -> None:
+    """登録できた1件を、今月の無料枠に数える。"""
+    key = monthly_usage_key()
+    store = st.session_state.get("pro_monthly_usage")
     if not isinstance(store, dict):
         store = {}
-    store[key] = bump_usage(store.get(key), add)
-    st.session_state["pro_daily_usage"] = store
+    store[key] = bump_monthly_usage(store.get(key), add)
+    st.session_state["pro_monthly_usage"] = store
 
 
 # ==========================================
@@ -978,10 +979,10 @@ def start_free_trial_after_signup(email: str, res: dict) -> None:
     remember_free_email(email)
     if not token:
         # メール確認が有効なプロジェクトでは、確認前はセッションが返らない。
-        # それでも1日10件は今すぐ使えるようにする（メール認証で締め出さない）。
+        # それでも月300件は今すぐ使えるようにする（メール認証で締め出さない）。
         st.session_state["last_status"] = (
             "success",
-            "確認メールをお送りしました。今すぐ1日10件まで無料でお使いいただけます。"
+            f"確認メールをお送りしました。今すぐ月{FREE_MONTHLY_LIMIT}件まで無料でお使いいただけます。"
             "メールのボタンを押すと、次回からログインして続きを使えるようになります。",
         )
         return
@@ -993,12 +994,12 @@ def start_free_trial_after_signup(email: str, res: dict) -> None:
     st.session_state["pro_membership_kind"] = kind if ok else ""
     st.session_state["last_status"] = (
         "success",
-        "ようこそ。1日10件まで無料でお使いいただけます。",
+        f"ようこそ。月{FREE_MONTHLY_LIMIT}件まで無料でお使いいただけます。",
     )
 
 
 def handle_free_signup(email_raw: str, password: str) -> None:
-    """無料お試しの入口: メールで登録して 10 件の無料枠を使い始める。"""
+    """無料お試しの入口: メールで登録して月300件の無料枠を使い始める。"""
     email = normalize_email(email_raw)
     local, _, domain = email.partition("@")
     if not local or "." not in domain or " " in email:
@@ -1847,12 +1848,12 @@ def render_referral_section() -> None:
 
 
 def render_free_entry() -> None:
-    """無料お試しの入口。メールで登録してから「本日10件」の無料枠を始める。"""
+    """無料お試しの入口。メールで登録してから「月300件」の無料枠を始める。"""
     fix_auth_autocomplete()
     st.markdown(
         f"""
         <div class="pro-photo-hero">
-          <div class="pro-photo-badge">{html.escape(free_badge_text(FREE_DAILY_LIMIT))}</div>
+          <div class="pro-photo-badge">{html.escape(monthly_free_badge_text(FREE_MONTHLY_LIMIT))}</div>
           <div class="pro-photo-body">
             <div class="pro-photo-brand">確定申告 × UN</div>
             <div class="pro-photo-title">レシー撮る</div>
@@ -1876,7 +1877,7 @@ def render_free_entry() -> None:
             <div class="step-sub">Excel・画像ZIP</div>
           </div>
         </div>
-        <div class="free-note">メールで登録すると、次回からも続けられます。クレジットカードは不要です。無料お試しは1日{FREE_DAILY_LIMIT}件まで、日本時間の0時にリセットされます。</div>
+        <div class="free-note">メールで登録すると、次回からも続けられます。クレジットカードは不要です。無料お試しは月{FREE_MONTHLY_LIMIT}件まで、毎月1日（日本時間）にリセットされます。</div>
         """,
         unsafe_allow_html=True,
     )
@@ -2286,7 +2287,7 @@ def _register_prepared(prep: dict, parsed: dict) -> dict:
     row["_row_hash"] = next_record_hash(
         st.session_state["records"], row["日付"], row["取引先・店名"], row["税込金額"]
     )
-    # 登録した日時（UTC）。1日の無料枠を「いつ登録したか」で数えるために持つ。
+    # 登録した日時（UTC）。月の無料枠を「いつ登録したか」で数えるために持つ。
     row["_created_at"] = datetime.now(timezone.utc).isoformat()
 
     st.session_state["records"].append(row)
@@ -2295,8 +2296,8 @@ def _register_prepared(prep: dict, parsed: dict) -> dict:
         st.session_state["saved_images"][img_filename] = prep["payload_bytes"]
 
     st.session_state["export_dirty"] = True
-    # 1日の無料枠（日本時間の今日）に1件数える
-    remember_daily_use(1)
+    # 月の無料枠（日本時間の今月）に1件数える
+    remember_monthly_use(1)
     return row
 
 
@@ -2375,16 +2376,16 @@ def register_file(uploaded_file):
 logged_email = st.session_state.get("un_sync_email", "")
 logged_in = bool(logged_email and st.session_state.get("un_access_token"))
 total_records = len(st.session_state["records"])
-used_today = daily_used()
+used_this_month = monthly_used()
 
 if st.session_state["is_pro"]:
     status_text = st.session_state.get("pro_plan_label") or "Pro版有効中"
     status_badge = '<span class="un-member-badge">◆ UN Member</span>' if logged_in else ""
 elif logged_in:
-    status_text = daily_status_text(used_today, FREE_DAILY_LIMIT, " ・ UN自動同期中")
+    status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ UN自動同期中")
     status_badge = ""
 else:
-    status_text = daily_status_text(used_today, FREE_DAILY_LIMIT, " ・ メール登録済み")
+    status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ メール登録済み")
     status_badge = ""
 
 st.markdown(
@@ -2417,13 +2418,13 @@ except TypeError:  # 古い Streamlit では選択の記憶なしで動かす
     tab_input, tab_export = st.tabs([f"登録 ({total_records})", "出力"])
 
 with tab_input:
-    allowed = st.session_state["is_pro"] or not is_daily_limit_reached(used_today, FREE_DAILY_LIMIT)
+    allowed = st.session_state["is_pro"] or not is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT)
     st.caption(
-        f"本日登録 {used_today} 件 ・ 登録済み {total_records} 件"
+        f"今月登録 {used_this_month} 件 ・ 登録済み {total_records} 件"
         + (
             "（UN メンバーは枚数無制限）"
             if st.session_state["is_pro"]
-            else f"（無料は1日 {FREE_DAILY_LIMIT} 件まで・日本時間0時にリセット）"
+            else f"（無料は月 {FREE_MONTHLY_LIMIT} 件まで・毎月1日（日本時間）にリセット）"
         )
     )
     if not logged_in:
@@ -2439,7 +2440,7 @@ with tab_input:
     if total_records >= warn_threshold:
         st.warning(f"現在 {total_records} 件登録されています。出力タブから保存してください。")
     if not allowed:
-        st.warning(limit_reached_text(FREE_DAILY_LIMIT))
+        st.warning(monthly_limit_reached_text(FREE_MONTHLY_LIMIT))
 
     else:
         apply_camera_capture_preference()
@@ -2475,7 +2476,7 @@ with tab_input:
             attempted = False
             preps = []
             limit_hit = False
-            reserved = daily_used()
+            reserved = monthly_used()
             for f in picked_files:
                 raw_check = f.getvalue()
                 if not raw_check:
@@ -2483,8 +2484,8 @@ with tab_input:
                 f_digest = hashlib.sha256(raw_check).hexdigest()
                 if f_digest in st.session_state["processed_hashes"]:
                     continue
-                if not st.session_state["is_pro"] and is_daily_limit_reached(
-                    reserved, FREE_DAILY_LIMIT
+                if not st.session_state["is_pro"] and is_monthly_limit_reached(
+                    reserved, FREE_MONTHLY_LIMIT
                 ):
                     limit_hit = True
                     attempted = True
@@ -2517,7 +2518,7 @@ with tab_input:
                 if limit_hit:
                     st.session_state["last_status"] = (
                         "warning",
-                        limit_reached_text(FREE_DAILY_LIMIT),
+                        monthly_limit_reached_text(FREE_MONTHLY_LIMIT),
                     )
                 elif successes:
                     if len(successes) == 1 and not errors:
@@ -2550,7 +2551,7 @@ with tab_input:
             elif limit_hit:
                 st.session_state["last_status"] = (
                     "warning",
-                    limit_reached_text(FREE_DAILY_LIMIT),
+                    monthly_limit_reached_text(FREE_MONTHLY_LIMIT),
                 )
             if attempted:
                 # 失敗してもアップローダを空にする（同じファイルの無限再解析を防ぐ）
@@ -2752,7 +2753,7 @@ if logged_in:
     if st.session_state["is_pro"]:
         status_line = status_text
     else:
-        status_line = daily_status_text(used_today, FREE_DAILY_LIMIT)
+        status_line = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT)
     st.markdown(
         f'<div class="account-line">{html.escape(status_line)} ・ '
         f'<span class="un-email">{safe_email_html(logged_email)}</span> ・ UN自動同期中</div>',
@@ -2760,7 +2761,7 @@ if logged_in:
     )
 elif st.session_state.get("pro_free_email"):
     st.markdown(
-        f'<div class="account-line">{html.escape(daily_status_text(used_today, FREE_DAILY_LIMIT))} ・ '
+        f'<div class="account-line">{html.escape(monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT))} ・ '
         f'<span class="un-email">{safe_email_html(st.session_state["pro_free_email"])}</span>'
         ' ・ 仮登録中（ログインするとクラウドに保存）</div>',
         unsafe_allow_html=True,
@@ -2773,7 +2774,7 @@ if logged_in:
         "アカウント管理・プラン変更 / ログアウト",
         expanded=(
             not st.session_state["is_pro"]
-            and is_daily_limit_reached(used_today, FREE_DAILY_LIMIT)
+            and is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT)
         ),
     ):
         if not st.session_state["is_pro"]:
@@ -2841,7 +2842,7 @@ else:
         st.info(_restore_note)
     with st.expander(
         "すでにメンバーの方はこちら（ログインして枚数無制限に）",
-        expanded=is_daily_limit_reached(used_today, FREE_DAILY_LIMIT),
+        expanded=is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT),
     ):
         st.caption(
             "金持ちのキャッシュフロー（UN）と同じメールアドレス・パスワードでログインすると、"
