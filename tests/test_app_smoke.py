@@ -632,10 +632,8 @@ class UnIntegratedProTest(_AppSmokeBase):
         self.assertIn("出力", tab_labels)
         # レシートなしの経費入力と、確定申告用の書き出し
         self.assertIn("勘定科目", [s.label for s in at.selectbox])
-        self.assertIn(
-            "確定申告用 経費明細 Excel をダウンロード (.xlsx)",
-            [b.label for b in at.download_button],
-        )
+        # 保存は「共有・保存」ボタンだけ（ダウンロードボタンは置かない）
+        self.assertEqual([], [b.label for b in at.download_button])
         # UN メンバーは件数の上限を設けない（10件・50件の制限を出さない）
         self.assertIn("登録できる件数に上限がありません", text)
         self.assertNotIn("無料お試し枠", text)
@@ -685,9 +683,8 @@ class UnIntegratedProTest(_AppSmokeBase):
             }
         )
         self.assertEqual([], list(at.exception))
-        labels = [b.label for b in at.download_button]
-        self.assertIn("ZIP一括ダウンロード（Excel＋レシート画像）", labels)
-        self.assertIn("確定申告用 経費明細 Excel をダウンロード (.xlsx)", labels)
+        # ダウンロードボタンは無く、保存は「共有・保存」（components）のみ
+        self.assertEqual([], [b.label for b in at.download_button])
         self.assertIn("レシート画像 1 枚", _ui_text(at))
 
     def test_free_user_sees_gate_and_free_pro_link(self):
