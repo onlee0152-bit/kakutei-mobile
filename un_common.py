@@ -1299,6 +1299,26 @@ def build_recover_endpoint(redirect_to: str) -> str:
     return "recover?redirect_to=" + urllib.parse.quote(str(redirect_to or ""), safe="")
 
 
+# --- ダウンロード時の iPhone・iPad 向け案内 ----------------------------------
+# iPhone ではダウンロードを押すと OS のプレビュー（Quick Look）が開き、
+# 保存先は共有シートの「ファイルに保存」から選ぶ。「○○で開く」や
+# 戻り方で迷わないよう、両アプリのダウンロード直下に caption で出す。
+IOS_DOWNLOAD_NOTE = (
+    "iPhone・iPadの場合：押すとプレビューが開きます。右上の共有ボタン→"
+    "「ファイルに保存」で保存先を選べます。「○○で開く」と出るのは "
+    "iPhone の機能で、このアプリとは関係ありません。"
+    "戻るときはプレビューの「完了」を押してください。"
+)
+IOS_ZIP_DOWNLOAD_NOTE = "ZIPは「ファイル」アプリでタップすると中身を開けます。"
+
+
+def ios_download_note(zip_file: bool = False) -> str:
+    """ダウンロードボタンの下に出す iPhone 向け案内文（ZIP のときは解凍の一言を足す）。"""
+    if zip_file:
+        return IOS_DOWNLOAD_NOTE + IOS_ZIP_DOWNLOAD_NOTE
+    return IOS_DOWNLOAD_NOTE
+
+
 # --- 法的表示（利用規約・プライバシー・特商法） -------------------------------
 # 単一ファイル構成の Streamlit アプリには独立ページが作れないため、両アプリとも
 # フッターの折りたたみでこの文面を表示する（C4）。

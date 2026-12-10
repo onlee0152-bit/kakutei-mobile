@@ -39,6 +39,7 @@ from un_common import (
     dedupe_row_hashes,
     find_similar_transactions,
     format_jst_datetime,
+    ios_download_note,
     is_missing,
     legal_markdown,
     lookup_membership,
@@ -4023,6 +4024,10 @@ with tab_capture:
                     width="stretch",
                 )
 
+            un_zip_shown = bool(st.session_state.get("un_keep_images") and saved_images)
+            if has_expense or un_zip_shown:
+                st.caption(ios_download_note(zip_file=un_zip_shown))
+
 # ==========================================
 # タブ3：記録・取込
 # ==========================================
@@ -4448,6 +4453,7 @@ with tab_data:
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 width="stretch",
             )
+            st.caption(ios_download_note())
         else:
             render_upgrade_gate(current_email, "統合キャッシュフロー Excel 出力")
 

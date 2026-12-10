@@ -31,6 +31,7 @@ from un_common import (
     clean_text,
     classify_membership,
     dedupe_row_hashes,
+    ios_download_note,
     legal_markdown,
     lookup_membership,
     make_row_hash,
@@ -2686,6 +2687,12 @@ with tab_export:
                 width="stretch",
             )
 
+        zip_shown = bool(
+            st.session_state["keep_images"] and st.session_state["zip_bytes"]
+        )
+        if zip_shown or st.session_state["excel_bytes"]:
+            st.caption(ios_download_note(zip_file=zip_shown))
+
         # 会計ソフト向け仕訳CSV（freee / マネーフォワード / 弥生会計）。
         # Excel は人が見る表、こちらは会計ソフトへそのまま取り込むための
         # 仕訳データ。変換ルールは un_receipt 側（公式形式に準拠）。
@@ -2714,6 +2721,7 @@ with tab_export:
             mime="text/csv",
             width="stretch",
         )
+        st.caption(ios_download_note())
 
         if st.button("データクリア", width="stretch"):
             st.session_state["records"] = []
