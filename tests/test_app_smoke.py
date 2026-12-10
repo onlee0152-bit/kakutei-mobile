@@ -674,7 +674,7 @@ class ProZipCsvTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
 
         # 書き出しは「出力」セクションを開いた時点で作られる（メイン画面の「出力」ボタンで移動）
-        next(b for b in at.button if b.label == "出力").click().run()
+        next(b for b in at.button if b.label == "3 出力").click().run()
         self.assertEqual([], list(at.exception))
 
         zip_bytes = at.session_state["zip_bytes"]
@@ -704,7 +704,10 @@ class ProZipCsvTest(_AppSmokeBase):
 
 
 class ProMenuNavTest(_AppSmokeBase):
-    """☰ メニュー型ナビ：メインは撮影だけ、出力は下のボタン、その他はメニューの先。"""
+    """☰ メニュー型ナビ：メニューは上部バーの下に開くパネル（画面は切り替わらない）。
+
+    メインは撮影だけ、出力は下のボタン、その他はメニューの先。
+    """
 
     RECORD = {
         "日付": "2026-12-01",
@@ -734,16 +737,18 @@ class ProMenuNavTest(_AppSmokeBase):
         # 既定は「登録（撮影）」セクション（アップローダが見え、明細表は出ない）
         self.assertTrue(len(at.file_uploader) > 0)
         self.assertEqual([], list(at.data_editor))
-        # 上部バーに ☰、撮影ブロックの下に「出力」ボタン（基本動線）
+        # 上部バーに ☰、撮影ブロックの下に「3 出力」ボタン（基本動線）
         labels = [b.label for b in at.button]
         self.assertIn("☰", labels)
-        self.assertIn("出力", labels)
+        self.assertIn("3 出力", labels)
+        # 状態ゾーンのカードに今月の件数・残りが集約されている
+        self.assertIn("今月登録", _ui_text(at))
         # 副次要素（スポットライト等）はメインに出さない
         self.assertNotIn("レシートを撮るだけで終わらせない", _ui_text(at))
 
     def test_export_button_goes_to_export_and_back(self):
         at = self._run()
-        next(b for b in at.button if b.label == "出力").click().run()
+        next(b for b in at.button if b.label == "3 出力").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("export", at.session_state["pro_section"])
         self.assertEqual(1, len(at.data_editor))
@@ -758,9 +763,10 @@ class ProMenuNavTest(_AppSmokeBase):
 
     def test_menu_opens_and_section_switches(self):
         at = self._run()
-        # メニューを開くと大きな行だけが出て、本編は隠れる
+        # メニューを開くと上部バーの下にパネルが出て、メイン画面はそのまま残る
         next(b for b in at.button if b.label == "☰").click().run()
         self.assertEqual([], list(at.exception))
+        self.assertTrue(at.session_state["pro_menu_open"])
         labels = [b.label for b in at.button]
         self.assertIn("登録", labels)
         self.assertIn("アカウント・設定", labels)
@@ -768,17 +774,37 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertNotIn("出力", labels)
         # 未ログインでは友達紹介の行は出ない
         self.assertNotIn("友達紹介", labels)
-        self.assertEqual([], list(at.file_uploader))
+        # パネルが開いていてもメイン（撮影）は隠れない
+        self.assertTrue(len(at.file_uploader) > 0)
+        self.assertIn("3 出力", labels)
         self.assertEqual([], list(at.data_editor))
 
-        # 「アカウント・設定」を選ぶとメニューが閉じ、そのセクションだけが出る
+        # もう一度 ☰ を押すとパネルだけが閉じて、メイン画面に戻る
+        next(b for b in at.button if b.label == "☰").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertFalse(at.session_state["pro_menu_open"])
+        labels = [b.label for b in at.button]
+        self.assertNotIn("登録", labels)
+        self.assertNotIn("アカウント・設定", labels)
+        self.assertEqual("input", at.session_state["pro_section"])
+        self.assertTrue(len(at.file_uploader) > 0)
+
+        # 「アカウント・設定」を選ぶとパネルが閉じ、そのセクションへ移動する
+        next(b for b in at.button if b.label == "☰").click().run()
         next(b for b in at.button if b.label == "アカウント・設定").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("account", at.session_state["pro_section"])
+        self.assertFalse(at.session_state["pro_menu_open"])
         self.assertIn("レシートを撮るだけで終わらせない", _ui_text(at))
         self.assertEqual([], list(at.file_uploader))
 
-        # メニューから「登録」へ戻れる
+        # アカウント画面の「メインに戻る」でも撮影へ戻れる
+        next(b for b in at.button if b.label == "メインに戻る").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual("input", at.session_state["pro_section"])
+        self.assertTrue(len(at.file_uploader) > 0)
+
+        # メニューから「登録」へも戻れる
         next(b for b in at.button if b.label == "☰").click().run()
         next(b for b in at.button if b.label == "登録").click().run()
         self.assertEqual([], list(at.exception))
@@ -1124,7 +1150,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertIn("無料お試し 今月残り 300/300 件 ・ メール登録済み", text)
         # 作業台が開き、既定の「登録」セクションが見えている（☰ と「出力」ボタン）
         self.assertIn("☰", [b.label for b in at.button])
-        self.assertIn("出力", [b.label for b in at.button])
+        self.assertIn("3 出力", [b.label for b in at.button])
         self.assertIn("今月登録", text)
         self.assertIn("ブラウザを更新・終了すると消えます", text)
 
@@ -1439,7 +1465,7 @@ class ProStatusZoneTest(_AppSmokeBase):
         self.assertIn("撮影", labels)
         self.assertIn("画像・PDFを選択", labels)
         # 3段目: 出力ボタンがある
-        self.assertIn("出力", [b.label for b in at.button])
+        self.assertIn("3 出力", [b.label for b in at.button])
 
         picker = next(u for u in at.file_uploader if u.label == "画像・PDFを選択")
         picker.set_value(
