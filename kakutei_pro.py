@@ -24,8 +24,10 @@ from un_common import (
     MEMBERSHIP_PASSCODE,
     MEMBERSHIP_STRIPE,
     MEMBERSHIP_TRIAL,
+    DETAIL_CSV_COLUMNS,
     auth_error_hint,
     base_css,
+    build_detail_csv,
     build_recover_endpoint,
     build_share_button,
     classify_cf_attribute,
@@ -1887,7 +1889,7 @@ def render_free_entry() -> None:
           <div class="step-card">
             <div class="step-num">3</div>
             <div class="step-title">書き出す</div>
-            <div class="step-sub">Excel・画像ZIP</div>
+            <div class="step-sub">CSV・画像ZIP</div>
           </div>
         </div>
         <div class="free-note">メールで登録すると、次回からも続けられます。クレジットカードは不要です。無料お試しは月{FREE_MONTHLY_LIMIT}件まで、毎月1日（日本時間）にリセットされます。</div>
@@ -1992,6 +1994,8 @@ def init_session():
         "zip_name": "",
         "excel_bytes": None,
         "excel_name": "",
+        "detail_csv_bytes": None,
+        "detail_csv_name": "",
         "export_dirty": False,
         "export_signature": "",
         "cam_key": 0,
@@ -2186,10 +2190,8 @@ def optimize_image(file_bytes: bytes, max_px: int = 1200, quality: int = 72) -> 
 
 
 def build_excel_bytes(records: list) -> bytes:
-    cols = [
-        "日付", "取引先・店名", "勘定科目", "税込金額", "税率(%)",
-        "消費税額", "インボイス番号", "支払方法", "摘要・品目", "画像ファイル名",
-    ]
+    # 明細CSV（build_detail_csv）と列をそろえるため共通定義を使う。
+    cols = DETAIL_CSV_COLUMNS
     df = pd.DataFrame(records)
     for col in cols:
         if col not in df.columns:
@@ -2220,6 +2222,8 @@ def rebuild_export_files():
     if not records:
         st.session_state["excel_bytes"] = None
         st.session_state["excel_name"] = ""
+        st.session_state["detail_csv_bytes"] = None
+        st.session_state["detail_csv_name"] = ""
         st.session_state["zip_bytes"] = None
         st.session_state["zip_name"] = ""
         st.session_state["export_dirty"] = False
@@ -2231,6 +2235,9 @@ def rebuild_export_files():
     excel_bytes = build_excel_bytes(records)
     st.session_state["excel_bytes"] = excel_bytes
     st.session_state["excel_name"] = excel_name
+    # 単体の書き出しは明細CSV（Excel は ZIP の中にだけ入る）。
+    st.session_state["detail_csv_bytes"] = build_detail_csv(records)
+    st.session_state["detail_csv_name"] = f"kakutei_meisai_{stamp}.csv"
 
     if st.session_state["keep_images"] and st.session_state["saved_images"]:
         zbuf = io.BytesIO()
@@ -2497,7 +2504,7 @@ with tab_input:
             "ブラウザを更新・終了すると消えます。"
             "確認メールのリンクを開いてメンバーログインすると、その時点の明細が UN のクラウドへ"
             "同期され、更新しても残るようになります。"
-            "それまでは区切りごとに「出力」タブから Excel か ZIP で保存しておくと安心です。"
+            "それまでは区切りごとに「出力」タブから CSV か ZIP で保存しておくと安心です。"
         )
     warn_threshold = WARN_LIMIT_WITH_IMAGES if st.session_state["keep_images"] else WARN_LIMIT_TEXT_ONLY
     if total_records >= warn_threshold:
@@ -2732,58 +2739,43 @@ with tab_export:
         ):
             rebuild_export_files()
 
-        # 共有・保存（Web Share API）をダウンロードの上に併記する。
-        # iPhone のアプリ内ブラウザ等ではダウンロードボタンが「○○で開く」
-        # 画面へ遷移して戻れなくなるため、画面が切り替わらない保存手段を
-        # 先に置く（非対応環境では JS 側で隠れる。6MB 超は描画されない）。
+        # 保存は「共有・保存」（Web Share API）だけにする。
+        # st.download_button は iPhone のアプリ内ブラウザ等で「○○で開く」
+        # 画面へ遷移して戻れなくなるため使わない（2026-12-10 実機確認）。
+        # 非対応環境では JS 側で隠れる。6MB 超は描画されない。
+        # 画像同梱がオンなら ZIP、オフなら明細CSV（単体の Excel 書き出しは
+        # CSV に切り替えた。Excel は ZIP の中にだけ入る）。
         if st.session_state["keep_images"] and st.session_state["zip_bytes"]:
             _share_html = build_share_button(
                 st.session_state["zip_bytes"],
                 st.session_state["zip_name"],
                 "application/zip",
             )
-        elif st.session_state["excel_bytes"]:
+        elif st.session_state["detail_csv_bytes"]:
             _share_html = build_share_button(
-                st.session_state["excel_bytes"],
-                st.session_state["excel_name"],
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                st.session_state["detail_csv_bytes"],
+                st.session_state["detail_csv_name"],
+                "text/csv",
             )
         else:
             _share_html = ""
         if _share_html:
             components.html(_share_html, height=45)
 
-        if st.session_state["keep_images"] and st.session_state["zip_bytes"]:
-            st.download_button(
-                label="ZIP一括ダウンロード",
-                data=st.session_state["zip_bytes"],
-                file_name=st.session_state["zip_name"],
-                mime="application/zip",
-                width="stretch",
-            )
-        elif st.session_state["excel_bytes"]:
-            st.download_button(
-                label="Excelダウンロード (.xlsx)",
-                data=st.session_state["excel_bytes"],
-                file_name=st.session_state["excel_name"],
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                width="stretch",
-            )
-
         zip_shown = bool(
             st.session_state["keep_images"] and st.session_state["zip_bytes"]
         )
-        if zip_shown or st.session_state["excel_bytes"]:
+        if zip_shown or st.session_state["detail_csv_bytes"]:
             st.caption(ios_download_note(zip_file=zip_shown))
 
         # 会計ソフト向け仕訳CSV（freee / マネーフォワード / 弥生会計）。
-        # Excel は人が見る表、こちらは会計ソフトへそのまま取り込むための
+        # 明細CSV は人が見る表、こちらは会計ソフトへそのまま取り込むための
         # 仕訳データ。変換ルールは un_receipt 側（公式形式に準拠）。
         st.markdown("")
         st.markdown("**会計ソフト用CSV（仕訳）**")
         st.caption(
             "お使いの会計ソフトを選ぶと、そのソフトの仕訳インポート形式で"
-            "ダウンロードできます。相手勘定科目は支払方法から自動で入れています"
+            "「共有・保存」から保存できます。相手勘定科目は支払方法から自動で入れています"
             "（現金→現金／クレジットカード→未払金／振込→普通預金など）。"
         )
         journal_format = st.radio(
@@ -2806,13 +2798,6 @@ with tab_export:
         )
         if _csv_share_html:
             components.html(_csv_share_html, height=45)
-        st.download_button(
-            label=f"仕訳CSVダウンロード（{journal_label}）",
-            data=journal_csv_bytes,
-            file_name=journal_file_name,
-            mime="text/csv",
-            width="stretch",
-        )
         st.caption(ios_download_note())
 
         if st.button("データクリア", width="stretch"):
@@ -2823,6 +2808,8 @@ with tab_export:
             st.session_state["zip_name"] = ""
             st.session_state["excel_bytes"] = None
             st.session_state["excel_name"] = ""
+            st.session_state["detail_csv_bytes"] = None
+            st.session_state["detail_csv_name"] = ""
             st.session_state["export_dirty"] = False
             st.session_state["last_status"] = ("warning", "クリアしました。")
             st.rerun()

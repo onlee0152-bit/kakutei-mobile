@@ -4011,11 +4011,11 @@ with tab_capture:
                     "「登録」からレシートを撮影・アップロードしてください。"
                 )
 
-            # 共有・保存（Web Share API）を各ダウンロードの上に併記する。
-            # iPhone のアプリ内ブラウザ等ではダウンロードボタンが
-            # 「○○で開く」画面へ遷移して戻れなくなるため、画面が
-            # 切り替わらない保存手段を先に置く（非対応環境では JS 側で
-            # 隠れる。6MB 超は描画されない）。
+            # 保存は「共有・保存」（Web Share API）だけにする。
+            # st.download_button は iPhone のアプリ内ブラウザ等で
+            # 「○○で開く」画面へ遷移して戻れなくなるため使わない
+            # （2026-12-10 実機確認。非対応環境では JS 側で隠れる。
+            # 6MB 超は描画されない）。
             if has_expense:
                 expense_excel_bytes = cached_expense_excel(df_all)
                 _share_html = build_share_button(
@@ -4025,13 +4025,6 @@ with tab_capture:
                 )
                 if _share_html:
                     components.html(_share_html, height=45)
-                st.download_button(
-                    label="確定申告用 経費明細 Excel をダウンロード (.xlsx)",
-                    data=expense_excel_bytes,
-                    file_name=excel_name,
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    width="stretch",
-                )
 
             if st.session_state.get("un_keep_images") and saved_images:
                 st.caption(
@@ -4052,13 +4045,6 @@ with tab_capture:
                 )
                 if _zip_share_html:
                     components.html(_zip_share_html, height=45)
-                st.download_button(
-                    label="ZIP一括ダウンロード（Excel＋レシート画像）",
-                    data=receipt_zip_bytes,
-                    file_name=receipt_zip_name,
-                    mime="application/zip",
-                    width="stretch",
-                )
 
             un_zip_shown = bool(st.session_state.get("un_keep_images") and saved_images)
             if has_expense or un_zip_shown:
@@ -4489,13 +4475,6 @@ with tab_data:
             )
             if _cf_share_html:
                 components.html(_cf_share_html, height=45)
-            st.download_button(
-                label="統合キャッシュフロー Excel をダウンロード (.xlsx)",
-                data=excel_bytes,
-                file_name=f"un_cashflow_{datetime.now().strftime('%Y%m%d')}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                width="stretch",
-            )
             st.caption(ios_download_note())
         else:
             render_upgrade_gate(current_email, "統合キャッシュフロー Excel 出力")

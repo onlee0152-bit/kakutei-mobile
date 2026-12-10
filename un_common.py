@@ -9,8 +9,10 @@ row_hash / 金額 / 日付の正規化と、Stripe 会員判定の「判定規�
 from __future__ import annotations
 
 import base64
+import csv
 import hashlib
 import html
+import io
 import json
 import math
 import re
@@ -1299,27 +1301,62 @@ def build_recover_endpoint(redirect_to: str) -> str:
     return "recover?redirect_to=" + urllib.parse.quote(str(redirect_to or ""), safe="")
 
 
-# --- ダウンロード時の iPhone・iPad 向け案内 ----------------------------------
+# --- 明細CSV（人が見る表の書き出し） -----------------------------------------
+# レシー撮るの明細一覧（Excel の1枚目「経費明細一覧」）と同じ列。
+# 単体の書き出しはダウンロードボタン（iPhone で戻れない画面へ遷移）を
+# やめ、この CSV を「共有・保存」ボタンで渡す（2026-12-10）。
+# Excel は ZIP の中にだけ入る。
+DETAIL_CSV_COLUMNS = [
+    "日付", "取引先・店名", "勘定科目", "税込金額", "税率(%)",
+    "消費税額", "インボイス番号", "支払方法", "摘要・品目", "画像ファイル名",
+]
+
+
+def build_detail_csv(records: list) -> bytes:
+    """レコードを明細CSV（UTF-8 BOM付き）で返す。
+
+    列は Excel の1枚目「経費明細一覧」と同じ（DETAIL_CSV_COLUMNS）。
+    Excel でそのまま開けるよう BOM を付け、税込金額は Excel 側と
+    同じく整数にそろえる（読めない値は 0）。
+    """
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(DETAIL_CSV_COLUMNS)
+    for rec in records or []:
+        row = []
+        for col in DETAIL_CSV_COLUMNS:
+            value = rec.get(col, "")
+            if col == "税込金額":
+                try:
+                    value = int(float(value))
+                except (TypeError, ValueError):
+                    value = 0
+            elif value is None:
+                value = ""
+            row.append(value)
+        writer.writerow(row)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+# --- 保存時の iPhone・iPad 向け案内 ------------------------------------------
 # iPhone のアプリ内ブラウザやホーム画面アイコンから開いた場合、
 # st.download_button を押すと「○○で開く」「その他...」だけの iOS の
 # 文書画面に切り替わり、「完了」も「戻る」も無くてアプリに戻れない
 # （2026-12-10 実機スクリーンショットで確認。当初案内の「プレビューの
 # 完了を押す」は、その画面には無いボタンだったので誤りだった）。
-# そのため Safari で開くことを勧め、画面が切り替わらない共有・保存
-# ボタン（build_share_button）を併記する。両アプリのダウンロード直下に
-# caption で出す。
+# そのためダウンロードボタンは廃止し、保存は画面が切り替わらない
+# 共有・保存ボタン（build_share_button）だけにした。両アプリの
+# 保存ボタンの下に caption で出す。
 IOS_DOWNLOAD_NOTE = (
-    "iPhone・iPadの場合：アプリ内ブラウザやホーム画面のアイコンから開くと、"
-    "保存のあとアプリに戻れない画面になることがあります。"
-    "Safariで開くのがおすすめです。"
-    "下の「共有・保存」ボタンがある場合は、そちらから保存すると"
-    "画面が切り替わりません。"
+    "iPhone・iPadの場合：保存は上の「共有・保存」ボタンから行ってください。"
+    "共有シートがその場で開くので、画面は切り替わりません。"
+    "ボタンが出ないときは、Safariで開き直すと出ることがあります。"
 )
 IOS_ZIP_DOWNLOAD_NOTE = "ZIPは「ファイル」アプリでタップすると中身を開けます。"
 
 
 def ios_download_note(zip_file: bool = False) -> str:
-    """ダウンロードボタンの下に出す iPhone 向け案内文（ZIP のときは解凍の一言を足す）。"""
+    """保存ボタンの下に出す iPhone 向け案内文（ZIP のときは解凍の一言を足す）。"""
     if zip_file:
         return IOS_DOWNLOAD_NOTE + IOS_ZIP_DOWNLOAD_NOTE
     return IOS_DOWNLOAD_NOTE
