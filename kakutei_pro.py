@@ -27,6 +27,7 @@ from un_common import (
     auth_error_hint,
     base_css,
     build_recover_endpoint,
+    build_share_button,
     classify_cf_attribute,
     clean_text,
     classify_membership,
@@ -2670,6 +2671,27 @@ with tab_export:
         ):
             rebuild_export_files()
 
+        # 共有・保存（Web Share API）をダウンロードの上に併記する。
+        # iPhone のアプリ内ブラウザ等ではダウンロードボタンが「○○で開く」
+        # 画面へ遷移して戻れなくなるため、画面が切り替わらない保存手段を
+        # 先に置く（非対応環境では JS 側で隠れる。6MB 超は描画されない）。
+        if st.session_state["keep_images"] and st.session_state["zip_bytes"]:
+            _share_html = build_share_button(
+                st.session_state["zip_bytes"],
+                st.session_state["zip_name"],
+                "application/zip",
+            )
+        elif st.session_state["excel_bytes"]:
+            _share_html = build_share_button(
+                st.session_state["excel_bytes"],
+                st.session_state["excel_name"],
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        else:
+            _share_html = ""
+        if _share_html:
+            components.html(_share_html, height=45)
+
         if st.session_state["keep_images"] and st.session_state["zip_bytes"]:
             st.download_button(
                 label="ZIP一括ダウンロード",
@@ -2711,13 +2733,22 @@ with tab_export:
             key="journal_csv_format",
         )
         journal_label, journal_suffix, _builder = JOURNAL_CSV_FORMATS[journal_format]
+        journal_csv_bytes = build_journal_csv(
+            st.session_state["records"], journal_format
+        )
+        journal_file_name = (
+            f"shiwake_{journal_suffix}_"
+            f"{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
+        )
+        _csv_share_html = build_share_button(
+            journal_csv_bytes, journal_file_name, "text/csv"
+        )
+        if _csv_share_html:
+            components.html(_csv_share_html, height=45)
         st.download_button(
             label=f"仕訳CSVダウンロード（{journal_label}）",
-            data=build_journal_csv(st.session_state["records"], journal_format),
-            file_name=(
-                f"shiwake_{journal_suffix}_"
-                f"{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
-            ),
+            data=journal_csv_bytes,
+            file_name=journal_file_name,
             mime="text/csv",
             width="stretch",
         )

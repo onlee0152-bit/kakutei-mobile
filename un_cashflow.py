@@ -31,6 +31,7 @@ from un_common import (
     auth_error_hint,
     base_css,
     build_recover_endpoint,
+    build_share_button,
     calculate_dual_runway,
     calculate_un_score,
     classify_cf_attribute,
@@ -3997,10 +3998,23 @@ with tab_capture:
                     "「登録」からレシートを撮影・アップロードしてください。"
                 )
 
+            # 共有・保存（Web Share API）を各ダウンロードの上に併記する。
+            # iPhone のアプリ内ブラウザ等ではダウンロードボタンが
+            # 「○○で開く」画面へ遷移して戻れなくなるため、画面が
+            # 切り替わらない保存手段を先に置く（非対応環境では JS 側で
+            # 隠れる。6MB 超は描画されない）。
             if has_expense:
+                expense_excel_bytes = cached_expense_excel(df_all)
+                _share_html = build_share_button(
+                    expense_excel_bytes,
+                    excel_name,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+                if _share_html:
+                    components.html(_share_html, height=45)
                 st.download_button(
                     label="確定申告用 経費明細 Excel をダウンロード (.xlsx)",
-                    data=cached_expense_excel(df_all),
+                    data=expense_excel_bytes,
                     file_name=excel_name,
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     width="stretch",
@@ -4011,15 +4025,24 @@ with tab_capture:
                     f"ZIP には Excel とレシート画像 {len(saved_images)} 枚（receipts/）が入ります。"
                     "画像はこの画面で撮影・アップロードした分だけで、サーバーには保存していません。"
                 )
+                receipt_zip_bytes = build_receipt_zip(
+                    cached_expense_excel(df_all) if has_expense else b"",
+                    excel_name if has_expense else "",
+                    saved_images,
+                    st.session_state.get("un_image_index"),
+                )
+                receipt_zip_name = (
+                    f"kakutei_set_{datetime.now().strftime('%Y%m%d_%H%M')}.zip"
+                )
+                _zip_share_html = build_share_button(
+                    receipt_zip_bytes, receipt_zip_name, "application/zip"
+                )
+                if _zip_share_html:
+                    components.html(_zip_share_html, height=45)
                 st.download_button(
                     label="ZIP一括ダウンロード（Excel＋レシート画像）",
-                    data=build_receipt_zip(
-                        cached_expense_excel(df_all) if has_expense else b"",
-                        excel_name if has_expense else "",
-                        saved_images,
-                        st.session_state.get("un_image_index"),
-                    ),
-                    file_name=f"kakutei_set_{datetime.now().strftime('%Y%m%d_%H%M')}.zip",
+                    data=receipt_zip_bytes,
+                    file_name=receipt_zip_name,
                     mime="application/zip",
                     width="stretch",
                 )
@@ -4446,6 +4469,13 @@ with tab_data:
                 m_rows.append({"年月": m, "入金": inc, "出金": out, "純CF": inc - out, "月末残高": running_bal})
 
             excel_bytes = build_cf_excel(df_all.drop(columns=["ID", "年月"]), pd.DataFrame(m_rows))
+            _cf_share_html = build_share_button(
+                excel_bytes,
+                f"un_cashflow_{datetime.now().strftime('%Y%m%d')}.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            if _cf_share_html:
+                components.html(_cf_share_html, height=45)
             st.download_button(
                 label="統合キャッシュフロー Excel をダウンロード (.xlsx)",
                 data=excel_bytes,

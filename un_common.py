@@ -1300,14 +1300,20 @@ def build_recover_endpoint(redirect_to: str) -> str:
 
 
 # --- ダウンロード時の iPhone・iPad 向け案内 ----------------------------------
-# iPhone ではダウンロードを押すと OS のプレビュー（Quick Look）が開き、
-# 保存先は共有シートの「ファイルに保存」から選ぶ。「○○で開く」や
-# 戻り方で迷わないよう、両アプリのダウンロード直下に caption で出す。
+# iPhone のアプリ内ブラウザやホーム画面アイコンから開いた場合、
+# st.download_button を押すと「○○で開く」「その他...」だけの iOS の
+# 文書画面に切り替わり、「完了」も「戻る」も無くてアプリに戻れない
+# （2026-12-10 実機スクリーンショットで確認。当初案内の「プレビューの
+# 完了を押す」は、その画面には無いボタンだったので誤りだった）。
+# そのため Safari で開くことを勧め、画面が切り替わらない共有・保存
+# ボタン（build_share_button）を併記する。両アプリのダウンロード直下に
+# caption で出す。
 IOS_DOWNLOAD_NOTE = (
-    "iPhone・iPadの場合：押すとプレビューが開きます。右上の共有ボタン→"
-    "「ファイルに保存」で保存先を選べます。「○○で開く」と出るのは "
-    "iPhone の機能で、このアプリとは関係ありません。"
-    "戻るときはプレビューの「完了」を押してください。"
+    "iPhone・iPadの場合：アプリ内ブラウザやホーム画面のアイコンから開くと、"
+    "保存のあとアプリに戻れない画面になることがあります。"
+    "Safariで開くのがおすすめです。"
+    "下の「共有・保存」ボタンがある場合は、そちらから保存すると"
+    "画面が切り替わりません。"
 )
 IOS_ZIP_DOWNLOAD_NOTE = "ZIPは「ファイル」アプリでタップすると中身を開けます。"
 
@@ -1317,6 +1323,68 @@ def ios_download_note(zip_file: bool = False) -> str:
     if zip_file:
         return IOS_DOWNLOAD_NOTE + IOS_ZIP_DOWNLOAD_NOTE
     return IOS_DOWNLOAD_NOTE
+
+
+# --- 共有・保存ボタン（Web Share API） -----------------------------------------
+# st.download_button は iPhone のアプリ内ブラウザ／ホーム画面（Chrome の
+# 無い WebView）だと「○○で開く」だけの文書画面へ遷移して戻れなくなる。
+# Web Share API（navigator.share with files）なら共有シートがその場で
+# 開くので画面が切り替わらない。呼び出し側は返った HTML を
+# components.html(html, height=45) で描く前提。
+# 対応していない環境（canShare が false）では JS 側でボタン自体を隠す。
+# データは base64 で HTML に埋めるため、大きいファイルは描画しない。
+SHARE_BUTTON_MAX_BYTES = 6 * 1024 * 1024
+
+
+def build_share_button(
+    data: bytes,
+    filename: str,
+    mime: str,
+    label: str = "共有・保存",
+) -> str:
+    """Web Share API でファイルを共有・保存するボタンの HTML を返す。
+
+    components.html 用の文字列。6MB を超えるデータ（と空データ）は
+    埋め込みが重いので空文字列を返し、呼び出し側は描画を省く。
+    """
+    if not data or len(data) > SHARE_BUTTON_MAX_BYTES:
+        return ""
+    b64 = base64.b64encode(data).decode("ascii")
+    # 同じ画面に複数置いても id が衝突しないよう、内容から接尾辞を作る。
+    suffix = hashlib.md5(data).hexdigest()[:8]
+    button_id = f"share-btn-{suffix}"
+    return f"""<style>
+  html, body {{ margin: 0; padding: 0; }}
+  #{button_id} {{
+    display: block; width: 100%; box-sizing: border-box;
+    padding: 0.45rem 1rem; min-height: 2.5rem;
+    font-size: 1rem; font-family: inherit; line-height: 1.4;
+    color: inherit; background: transparent;
+    border: 1px solid rgba(128, 128, 128, 0.45); border-radius: 0.5rem;
+    cursor: pointer;
+  }}
+  #{button_id}:hover {{ border-color: rgba(128, 128, 128, 0.8); }}
+</style>
+<button id="{button_id}" type="button">{html.escape(label)}</button>
+<script>
+(function () {{
+  var btn = document.getElementById({json.dumps(button_id)});
+  var file = null;
+  try {{
+    var binary = atob({json.dumps(b64)});
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    file = new File([bytes], {json.dumps(filename)}, {{ type: {json.dumps(mime)} }});
+  }} catch (e) {{ file = null; }}
+  if (!file || !navigator.canShare || !navigator.canShare({{ files: [file] }})) {{
+    btn.style.display = "none";
+    return;
+  }}
+  btn.addEventListener("click", function () {{
+    navigator.share({{ files: [file] }}).catch(function () {{}});
+  }});
+}})();
+</script>"""
 
 
 # --- 法的表示（利用規約・プライバシー・特商法） -------------------------------
