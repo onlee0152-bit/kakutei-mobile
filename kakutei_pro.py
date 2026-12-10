@@ -147,14 +147,13 @@ _PRO_THEME_CSS = """
     }
     .block-container {
         padding-top: 0.4rem !important;
-        padding-bottom: 2.5rem !important;
+        padding-bottom: 1.6rem !important;
     }
-    /* 縦のリズム：主要ブロックの間隔を画面全体で均一に広げ、
-       下部に要素が詰まって見えないようにする（上部の余白は padding で削る）。
-       個別マージンは最小限にして、この gap に寄せる。 */
+    /* 縦のリズム：主要ブロックの間隔は均一に保ちつつ、1画面に収まる
+       よう詰める（余白は最小限。個別マージンもこの gap に寄せる）。 */
     .block-container > [data-testid="stVerticalBlock"],
     .block-container > div > [data-testid="stVerticalBlock"] {
-        gap: 1.45rem !important;
+        gap: 1rem !important;
     }
     /* 文字サイズは un_common.base_css() の基準（16px / 14px / 13px / 44px）に
        一本化したので、ここでは個別に指定しない。 */
@@ -213,7 +212,7 @@ _PRO_THEME_CSS = """
     }
     .account-line {
         font-size: var(--un-fs-caption);
-        color: #6b6259;
+        color: #4E463C;
         line-height: 1.7;
         padding: 2px 0 4px;
     }
@@ -226,7 +225,7 @@ _PRO_THEME_CSS = """
         user-select: text;
     }
     [data-testid="stCaptionContainer"] a {
-        color: #7d7369 !important;
+        color: #4E463C !important;
         text-decoration: underline dotted !important;
         font-size: var(--un-fs-caption) !important;
     }
@@ -235,7 +234,7 @@ _PRO_THEME_CSS = """
     .pro-hero {
         background: #FFFFFF;
         color: #221E19;
-        padding: 20px 22px 18px;
+        padding: 16px 18px 14px;
         border-radius: 26px;
         margin-bottom: 0;
         border: 1px solid #EAE5DC;
@@ -245,7 +244,7 @@ _PRO_THEME_CSS = """
         font-family: 'Cormorant Garamond', Georgia, serif;
         font-size: var(--un-fs-note);
         letter-spacing: 0.22em;
-        color: #A8875A;
+        color: #8C6B3B;
         text-transform: uppercase;
         margin-bottom: 8px;
     }
@@ -258,7 +257,7 @@ _PRO_THEME_CSS = """
     }
     .pro-sub {
         font-size: var(--un-fs-body);
-        color: #6E665C;
+        color: #4E463C;
         margin-top: 8px;
         line-height: 1.7;
         letter-spacing: 0.01em;
@@ -272,7 +271,7 @@ _PRO_THEME_CSS = """
         background: #F2EFE9;
         border: 1px solid #E7E2D9;
         border-radius: 999px;
-        padding: 7px 14px;
+        padding: 5px 12px;
         max-width: 100%;
     }
     .pro-status-text {
@@ -292,15 +291,15 @@ _PRO_THEME_CSS = """
         background: #FFFFFF;
         border: 1px solid #EAE5DC;
         border-radius: 26px;
-        padding: 18px 16px 12px;
-        margin: 14px 0 12px;
+        padding: 14px 14px 10px;
+        margin: 10px 0;
         box-shadow: 0 2px 8px rgba(36, 31, 26, 0.03);
     }
     .free-label {
         font-size: var(--un-fs-note);
         letter-spacing: 0.12em;
-        color: #8C8275;
-        margin: 2px 6px 12px;
+        color: #655C50;
+        margin: 2px 6px 8px;
     }
     .free-row {
         display: flex;
@@ -308,8 +307,8 @@ _PRO_THEME_CSS = """
         gap: 11px;
         background: #F4F1EB;
         border-radius: 999px;
-        padding: 12px 18px;
-        margin: 8px 0;
+        padding: 10px 16px;
+        margin: 6px 0;
         font-size: var(--un-fs-body);
         color: #2B2620;
         line-height: 1.5;
@@ -328,8 +327,8 @@ _PRO_THEME_CSS = """
         display: flex;
         align-items: center;
         gap: 12px;
-        margin: 18px 2px 6px;
-        color: #8C8275;
+        margin: 12px 2px 4px;
+        color: #655C50;
         font-size: var(--un-fs-note);
         letter-spacing: 0.06em;
     }
@@ -341,9 +340,9 @@ _PRO_THEME_CSS = """
         flex: 1;
     }
     .free-foot {
-        margin: 14px 2px 0;
+        margin: 10px 2px 0;
         font-size: var(--un-fs-caption);
-        color: #7C7368;
+        color: #5A5348;
         line-height: 1.8;
     }
 
@@ -352,7 +351,7 @@ _PRO_THEME_CSS = """
         background: #FFFFFF;
         border: 1px solid #EAE5DC;
         border-radius: 26px;
-        padding: 18px 18px 20px;
+        padding: 14px 16px 16px;
         box-shadow: 0 2px 8px rgba(36, 31, 26, 0.03);
     }
     [data-testid="stForm"] [data-baseweb="input"],
@@ -421,7 +420,7 @@ _PRO_THEME_CSS = """
         font-family: 'Cormorant Garamond', Georgia, serif;
         font-size: var(--un-fs-note);
         letter-spacing: 0.2em;
-        color: #b08d57;
+        color: #8C6B3B;
         text-transform: uppercase;
         margin-bottom: 8px;
     }
@@ -433,7 +432,7 @@ _PRO_THEME_CSS = """
     }
     .pro-spotlight-copy {
         font-size: var(--un-fs-body);
-        color: #6b6259;
+        color: #4E463C;
         line-height: 1.9;
         margin-top: 8px;
     }
@@ -457,18 +456,22 @@ _PRO_THEME_CSS = """
     }
     .st-key-pro_topbar [data-testid="stButton"] button {
         min-height: 38px;
-        padding: 4px 10px;
+        padding: 4px 8px;
         background: #FFFFFF;
         border: 1px solid #E3DCCE !important;
         color: #4B443B;
         box-shadow: none;
+        white-space: nowrap !important;
+    }
+    .st-key-pro_topbar [data-testid="stButton"] button p {
+        white-space: nowrap !important;
     }
     /* --- 状態ゾーン（撮影ブロックと「出力」ボタンの間） --- */
     .st-key-pro_status_zone {
         background: #FFFFFF;
         border: 1px solid #EAE5DC;
         border-radius: 18px;
-        padding: 14px 16px 8px;
+        padding: 10px 14px 6px;
     }
     /* --- メニュー（セクション一覧）: 大きな行で押しやすく --- */
     .st-key-pro_menu [data-testid="stButton"] button {
@@ -476,7 +479,7 @@ _PRO_THEME_CSS = """
         font-size: 1.05rem;
         justify-content: flex-start;
         text-align: left;
-        margin-bottom: 0.5rem;
+        margin-bottom: 0.35rem;
         background: #FFFFFF;
         border: 1px solid #E3DCCE !important;
         color: #221E19;
@@ -503,7 +506,7 @@ _PRO_THEME_CSS = """
     .referral-label {
         font-size: var(--un-fs-note);
         letter-spacing: 0.08em;
-        color: #8C8275;
+        color: #655C50;
         margin: 2px 2px 6px;
     }
     .referral-link {
@@ -613,13 +616,13 @@ _PRO_THEME_CSS = """
     .step-title { font-size: 15px; font-weight: 700; color: #221E19; }
     .step-sub {
         font-size: 13px;
-        color: #6F6659;
+        color: #4E463C;
         line-height: 1.55;
         margin-top: 4px;
     }
     .free-note {
         font-size: 13px;
-        color: #6F6659;
+        color: #4E463C;
         line-height: 1.7;
         margin: 2px 2px 10px;
     }
@@ -627,8 +630,8 @@ _PRO_THEME_CSS = """
         display: flex;
         align-items: center;
         gap: 12px;
-        margin: 18px 2px 8px;
-        color: #8C8275;
+        margin: 12px 2px 6px;
+        color: #655C50;
         font-size: 13px;
         letter-spacing: 0.04em;
     }
@@ -657,8 +660,8 @@ _PRO_THEME_CSS = """
     }
     [data-testid="stAppViewContainer"] input::placeholder,
     [data-testid="stAppViewContainer"] textarea::placeholder {
-        color: #A79C8C !important;
-        -webkit-text-fill-color: #A79C8C !important;
+        color: #857A68 !important;
+        -webkit-text-fill-color: #857A68 !important;
     }
     [data-testid="stWidgetLabel"] p,
     [data-testid="stWidgetLabel"] label,
@@ -668,7 +671,7 @@ _PRO_THEME_CSS = """
     [data-testid="stCaptionContainer"],
     [data-testid="stCaptionContainer"] p,
     .stCaption p {
-        color: #6F6659 !important;
+        color: #4E463C !important;
     }
     [data-testid="stExpander"] details {
         background: #FFFFFF !important;
@@ -2332,7 +2335,7 @@ def render_keep_images_toggle():
         "画像もZIPに同梱する",
         value=st.session_state["keep_images"],
         key="pro_keep_images",
-        help="撮影・選択した画像を ZIP にまとめて保存します。画像はこの画面にだけ保持されます。",
+        help="撮影・選択した画像を ZIP にまとめて保存します。画像は撮影した時点で保持されるため、必要なときは撮影前にオンにしてください。画像はこの画面にだけ保持されます。",
     )
     if keep_val != st.session_state["keep_images"]:
         st.session_state["keep_images"] = keep_val
@@ -2664,7 +2667,7 @@ else:
 # すぐ下に開く（内容は友達紹介セクションと共通）。
 with st.container(key="pro_topbar"):
     _menu_col, _brand_col, _invite_col = st.columns(
-        [1, 4, 1], vertical_alignment="center"
+        [1, 3, 1.5], vertical_alignment="center"
     )
     if _menu_col.button("☰", key="pro_top_menu", width="stretch"):
         st.session_state["pro_menu_open"] = not st.session_state.get(
@@ -2683,17 +2686,28 @@ with st.container(key="pro_topbar"):
 if logged_in and st.session_state.get("pro_invite_open"):
     render_referral_section()
 
-st.markdown(
-    f"""
-    <div class="pro-hero">
-      <div class="pro-brand">確定申告 × UN</div>
-      <div class="pro-title">レシー撮る</div>
-      <div class="pro-sub">レシートを撮るだけ。確定申告の「あとでやる」をゼロに。</div>
-      <div class="pro-status">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+if logged_in:
+    # ログイン後のメインでは大きなヒーローカードは出さない（上部バーの
+    # ブランド名と重複し、撮影ブロックと「出力」ボタンを画面外へ押し出すため）。
+    # 会員状態だけを1行のピルに圧縮して、上部バーのすぐ下に出す。
+    st.markdown(
+        f"""
+        <div class="pro-status">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
+        """,
+        unsafe_allow_html=True,
+    )
+else:
+    st.markdown(
+        f"""
+        <div class="pro-hero">
+          <div class="pro-brand">確定申告 × UN</div>
+          <div class="pro-title">レシー撮る</div>
+          <div class="pro-sub">レシートを撮るだけ。確定申告の「あとでやる」をゼロに。</div>
+          <div class="pro-status">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 _claim_note = st.session_state.get("referral_claim_note")
 if _claim_note:
@@ -2759,6 +2773,9 @@ if not _show_menu and _section == "input":
 
         apply_camera_capture_preference()
 
+        # 撮影と画像・PDF選択は縦に積んだ全幅ボタンのままにする
+        # （並べるとタッチターゲットが小さくなる。1画面への収まりは
+        # ヒーロー圧縮と余白の削減で確保する）。
         cam_file = st.file_uploader(
             "撮影",
             type=["jpg", "jpeg", "png", "webp", "heic"],
@@ -2839,11 +2856,6 @@ if not _show_menu and _section == "input":
                 # 失敗してもアップローダを空にする（同じファイルの無限再解析を防ぐ）
                 st.session_state["up_key"] += 1
                 st.rerun()
-
-        if not st.session_state["keep_images"]:
-            st.caption(
-                "画像も一緒にZIPへ保存したいときは、上の「画像もZIPに同梱する」をオンにしてから撮影してください。"
-            )
 
     # 状態ゾーン（撮影ブロックの下、「出力」ボタンの上）
     render_status_zone()
