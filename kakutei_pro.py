@@ -1660,12 +1660,23 @@ def fix_auth_autocomplete() -> None:
     )
 
 
-def render_member_login_form(form_key: str = "pro_un_login_form", submit_label: str = "メンバーログイン") -> None:
-    """メンバーログインの入力欄と処理（入口の画面と画面下の両方で使う）。"""
+def render_member_login_form(
+    form_key: str = "pro_un_login_form",
+    submit_label: str = "メンバーログイン",
+    prefill_email: str = "",
+) -> None:
+    """メンバーログインの入力欄と処理（入口の画面と画面下の両方で使う）。
+
+    prefill_email は、このブラウザが覚えているメールアドレス（FREE_COOKIE）を
+    最初から入れておくためのもの。再入力の手間を省く。
+    """
     fix_auth_autocomplete()
     with st.form(form_key):
         u_mail = st.text_input(
-            "メールアドレス", placeholder="example@gmail.com", key=f"{form_key}_mail"
+            "メールアドレス",
+            placeholder="example@gmail.com",
+            key=f"{form_key}_mail",
+            value=prefill_email,
         )
         u_pw = st.text_input("パスワード", type="password", key=f"{form_key}_pw")
         login_submitted = st.form_submit_button(submit_label, width="stretch")
@@ -1890,34 +1901,65 @@ def render_free_entry() -> None:
             "（最大3ヶ月まで）。"
         )
 
-    if verified_note():
-        st.success(verified_note())
+    vnote = verified_note()
+    if vnote:
+        st.success(vnote)
 
-    with st.form("pro_free_form", border=False):
-        free_mail = st.text_input(
-            "メールアドレス", placeholder="example@gmail.com", key="pro_free_mail"
-        )
-        free_pw = st.text_input(
-            "パスワード（6文字以上）",
-            type="password",
-            key="pro_free_pw",
-            help="次回からこのメールアドレスとパスワードでログインできます。",
-        )
-        free_submitted = st.form_submit_button("無料ではじめる", type="primary", width="stretch")
-    if free_submitted:
-        handle_free_signup(free_mail, free_pw)
-
-    st.caption(
-        "ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります。"
-        "不要なときは配信停止できます。"
+    # ログイン／新規登録の切り替え（フォームの真上に出す）。
+    # 以前は新規登録フォームが常に出て、ログインは画面一番下の expander の
+    # 中だったため、登録済みの人が来るたびに下までスクロールしていた。
+    # 選んだ方のフォームだけを出すようにする。
+    # 既定の選択: このブラウザに登録の記憶（FREE_COOKIE）があれば「ログイン」。
+    # ログイン Cookie が失効・通信エラーで戻ってきた人と、メール確認リンクから
+    # 戻ってきた人も「ログイン」。それ以外（初めての人）は「新規登録」。
+    saved_free_email = normalize_email(
+        st.session_state.get("_pro_free_cookie_email")
+        or st.session_state.get("pro_free_email")
+        or ""
+    )
+    returning = bool(
+        saved_free_email
+        or vnote
+        or st.session_state.get("_pro_boot_restore_status") in ("expired", "error")
+    )
+    default_auth_mode = "ログイン" if returning else "新規登録"
+    selected_auth_mode = st.segmented_control(
+        "ログイン / 新規登録",
+        ["ログイン", "新規登録"],
+        default=default_auth_mode,
+        key="pro_auth_mode",
+        label_visibility="collapsed",
+        width="stretch",
+    )
+    if selected_auth_mode:
+        st.session_state["_pro_auth_mode_last"] = selected_auth_mode
+    auth_mode = (
+        selected_auth_mode
+        or st.session_state.get("_pro_auth_mode_last")
+        or default_auth_mode
     )
 
-    st.markdown(
-        '<div class="login-line"><span>すでにアカウントをお持ちの方はログイン</span></div>',
-        unsafe_allow_html=True,
-    )
-    with st.expander("ログイン（メールアドレスとパスワード）"):
-        render_member_login_form("pro_gate_login_form")
+    if auth_mode == "ログイン":
+        render_member_login_form("pro_gate_login_form", prefill_email=saved_free_email)
+    else:
+        with st.form("pro_free_form", border=False):
+            free_mail = st.text_input(
+                "メールアドレス", placeholder="example@gmail.com", key="pro_free_mail"
+            )
+            free_pw = st.text_input(
+                "パスワード（6文字以上）",
+                type="password",
+                key="pro_free_pw",
+                help="次回からこのメールアドレスとパスワードでログインできます。",
+            )
+            free_submitted = st.form_submit_button("無料ではじめる", type="primary", width="stretch")
+        if free_submitted:
+            handle_free_signup(free_mail, free_pw)
+
+        st.caption(
+            "ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります。"
+            "不要なときは配信停止できます。"
+        )
 
     un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
     st.markdown(
@@ -1934,6 +1976,7 @@ def render_free_entry() -> None:
 def init_session():
     defaults = {
         "is_pro": False, "pro_free_email": "",
+        "_pro_free_cookie_email": "", "_pro_boot_restore_status": "",
         "pro_email": "",
         "pro_plan_label": "",
         "pro_membership_kind": "",
@@ -1977,10 +2020,15 @@ if (
             lambda rt: un_auth_request("token?grant_type=refresh_token", {"refresh_token": rt}),
             cookies=_cookie_snapshot,
         )
+        # 入口の「ログイン／新規登録」切り替えの既定を決める材料として残す
+        # （Cookie があったのに戻れなかった人＝登録済みの人をログイン側に出すため）
+        st.session_state["_pro_boot_restore_status"] = _restore_status
         if not st.session_state.get("pro_free_email"):
             _saved_free = normalize_email(read_text_cookie(_cookie_snapshot, FREE_COOKIE))
             if _saved_free:
                 st.session_state["pro_free_email"] = _saved_free
+                # 入口のログイン欄プリフィル・既定判定用に、Cookie 由来の値を別に残す
+                st.session_state["_pro_free_cookie_email"] = _saved_free
         if not st.session_state.get("referral_code"):
             # 招待リンクから来たことを覚えている（確認メールのあとのログインでも使う）
             _saved_ref = read_text_cookie(_cookie_snapshot, REF_COOKIE)
@@ -2411,6 +2459,19 @@ if _claim_note:
         st.warning(_text)
     else:
         st.info(_text)
+
+# 招待ボタン（ログイン中の人だけ・タブの上の右端に常設）。
+# 以前は友達紹介が画面の一番下にしかなく、気づかれにくかった。
+# ボタンのすぐ下に、既存の紹介セクションをそのまま開く（内容は下部と共通）。
+if logged_in:
+    _invite_spacer, _invite_col = st.columns([4, 1])
+    if _invite_col.button("招待", key="pro_top_invite", width="stretch"):
+        st.session_state["pro_invite_open"] = not st.session_state.get(
+            "pro_invite_open", False
+        )
+        st.rerun()
+    if st.session_state.get("pro_invite_open"):
+        render_referral_section()
 
 try:
     tab_input, tab_export = st.tabs(

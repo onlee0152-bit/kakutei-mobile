@@ -3241,6 +3241,19 @@ def _persistent_tabs(labels, key, default):
         return st.tabs(labels)
 
 
+# 招待ボタン（ログイン後のメイン画面の最上部・右端に常設）。
+# 以前は友達紹介が「設定」タブの中にしかなく、気づかれにくかった。
+# ボタンのすぐ下に、既存の紹介カードをそのまま開く（内容は設定タブと共通）。
+# ここはログイン画面を st.stop() で抜けた後にしか来ないため、常に出してよい。
+_invite_spacer, _invite_col = st.columns([4, 1])
+if _invite_col.button("招待", key="un_top_invite", width="stretch"):
+    st.session_state["un_invite_open"] = not st.session_state.get(
+        "un_invite_open", False
+    )
+    st.rerun()
+if st.session_state.get("un_invite_open"):
+    render_referral_card()
+
 # st.container(key=...) の内側だけを、CSS で画面下の固定ナビにする
 # （ログイン画面のタブは普通のタブのまま）。
 with st.container(key="un_nav"):
