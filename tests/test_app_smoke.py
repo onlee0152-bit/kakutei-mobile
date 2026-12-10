@@ -517,9 +517,18 @@ class KakuteiProSmokeTest(_AppSmokeBase):
 
         self.assertIn("レシートを撮るだけ。確定申告の「あとでやる」をゼロに。", text)
         self.assertIn("UN Member", text)
+        self.assertNotIn("UNログイン", text)
+
+        # 契約管理まわりはメインに出さず、アカウント・設定セクションに寄せる
+        self.assertNotIn(
+            "アカウント管理・プラン変更 / ログアウト", [e.label for e in at.expander]
+        )
+        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "アカウント・設定").click().run()
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
         self.assertIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
         self.assertIn("アカウント管理・プラン変更 / ログアウト", [e.label for e in at.expander])
-        self.assertNotIn("UNログイン", text)
         self.assertNotIn("契約管理・停止画面を開く", [b.label for b in at.link_button])
         self.assertIn("Stripe ご契約管理ページを開く", text)
 
@@ -550,7 +559,24 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertIn("メール登録済み", text)
         self.assertIn("レシー撮る", text)
         self.assertNotIn("撮るだけ確定申告 Pro", text)
-        # 画面下のスポットライトとログイン導線
+        self.assertNotIn("UNログイン", text)
+        # スポットライトとログイン導線はメインに出さない（アカウント・設定の先）
+        self.assertNotIn("レシートを撮るだけで終わらせない", text)
+        # 「画像もZIPに同梱する」は登録セクションの中（上部バーより前には置かない）
+        order = _main_order(at)
+        topbar_index = next(i for i, (_, label) in enumerate(order) if label == "☰")
+        toggle_index = next(
+            i
+            for i, (kind, label) in enumerate(order)
+            if kind == "toggle" and label == "画像もZIPに同梱する"
+        )
+        self.assertGreater(toggle_index, topbar_index)
+
+        # アカウント・設定セクションにスポットライトとログイン導線がある
+        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "アカウント・設定").click().run()
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
         self.assertIn("「金持ちのキャッシュフロー（UN）」を使うと、撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わり", text)
         self.assertIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
         self.assertIn(
@@ -558,16 +584,6 @@ class KakuteiProSmokeTest(_AppSmokeBase):
             [e.label for e in at.expander],
         )
         self.assertIn("メンバーログイン", [t.label for t in at.tabs])
-        self.assertNotIn("UNログイン", text)
-        # 「画像もZIPに同梱する」は登録セクションの中（上部バーより前には置かない）
-        order = _main_order(at)
-        menu_index = next(i for i, (_, label) in enumerate(order) if label == "☰ メニュー")
-        toggle_index = next(
-            i
-            for i, (kind, label) in enumerate(order)
-            if kind == "toggle" and label == "画像もZIPに同梱する"
-        )
-        self.assertGreater(toggle_index, menu_index)
 
     def test_passcode_member_status_is_shown_without_login(self):
         at = self.run_app(
@@ -598,6 +614,11 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         text = _ui_text(at)
 
         self.assertIn("UN Member", text)
+        # 契約まわりはアカウント・設定セクションの先で確認する
+        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "アカウント・設定").click().run()
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
         self.assertNotIn("Stripe ご契約管理ページを開く", text)
         self.assertIn("モニター特別枠としてご利用中です（Stripe決済不要）", text)
         self.assertNotIn(MONITOR_EMAIL, text)
@@ -649,9 +670,7 @@ class ProZipCsvTest(_AppSmokeBase):
         )
         self.assertEqual([], list(at.exception))
 
-        # 書き出しは「出力」セクションを開いた時点で作られる（メニューで移動）
-        next(b for b in at.button if b.label == "☰ メニュー").click().run()
-        self.assertEqual([], list(at.exception))
+        # 書き出しは「出力」セクションを開いた時点で作られる（メイン画面の「出力」ボタンで移動）
         next(b for b in at.button if b.label == "出力").click().run()
         self.assertEqual([], list(at.exception))
 
@@ -682,7 +701,7 @@ class ProZipCsvTest(_AppSmokeBase):
 
 
 class ProMenuNavTest(_AppSmokeBase):
-    """メニュー型ナビゲーション：☰ でセクション一覧、選ぶとそのセクションだけ出す。"""
+    """☰ メニュー型ナビ：メインは撮影だけ、出力は下のボタン、その他はメニューの先。"""
 
     RECORD = {
         "日付": "2026-12-01",
@@ -706,35 +725,62 @@ class ProMenuNavTest(_AppSmokeBase):
             },
         )
 
-    def test_menu_opens_and_section_switches(self):
+    def test_main_shows_capture_and_export_button(self):
         at = self._run()
         self.assertEqual([], list(at.exception))
-        # 既定は「登録」セクション（アップローダが見え、明細表は出ない）
+        # 既定は「登録（撮影）」セクション（アップローダが見え、明細表は出ない）
+        self.assertTrue(len(at.file_uploader) > 0)
+        self.assertEqual([], list(at.data_editor))
+        # 上部バーに ☰、撮影ブロックの下に「出力」ボタン（基本動線）
+        labels = [b.label for b in at.button]
+        self.assertIn("☰", labels)
+        self.assertIn("出力", labels)
+        # 副次要素（スポットライト等）はメインに出さない
+        self.assertNotIn("レシートを撮るだけで終わらせない", _ui_text(at))
+
+    def test_export_button_goes_to_export_and_back(self):
+        at = self._run()
+        next(b for b in at.button if b.label == "出力").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual("export", at.session_state["pro_section"])
+        self.assertEqual(1, len(at.data_editor))
+        self.assertEqual([], list(at.file_uploader))
+
+        # 出力セクションの「撮影に戻る」で撮影へ戻れる
+        next(b for b in at.button if b.label == "撮影に戻る").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
         self.assertEqual([], list(at.data_editor))
 
-        # メニューを開くとセクションの行だけが出て、本編は隠れる
-        next(b for b in at.button if b.label == "☰ メニュー").click().run()
+    def test_menu_opens_and_section_switches(self):
+        at = self._run()
+        # メニューを開くと大きな行だけが出て、本編は隠れる
+        next(b for b in at.button if b.label == "☰").click().run()
         self.assertEqual([], list(at.exception))
         labels = [b.label for b in at.button]
         self.assertIn("登録", labels)
-        self.assertIn("出力", labels)
+        self.assertIn("アカウント・設定", labels)
+        # 出力はメニューの行に入れない（メイン画面のボタンが基本動線）
+        self.assertNotIn("出力", labels)
+        # 未ログインでは友達紹介の行は出ない
+        self.assertNotIn("友達紹介", labels)
         self.assertEqual([], list(at.file_uploader))
         self.assertEqual([], list(at.data_editor))
 
-        # 「出力」を選ぶとメニューが閉じ、出力セクション（明細表）だけが出る
-        next(b for b in at.button if b.label == "出力").click().run()
+        # 「アカウント・設定」を選ぶとメニューが閉じ、そのセクションだけが出る
+        next(b for b in at.button if b.label == "アカウント・設定").click().run()
         self.assertEqual([], list(at.exception))
-        self.assertEqual(1, len(at.data_editor))
+        self.assertEqual("account", at.session_state["pro_section"])
+        self.assertIn("レシートを撮るだけで終わらせない", _ui_text(at))
         self.assertEqual([], list(at.file_uploader))
-        self.assertNotIn("出力", [b.label for b in at.button if b.label != "☰ メニュー"])
 
         # メニューから「登録」へ戻れる
-        next(b for b in at.button if b.label == "☰ メニュー").click().run()
+        next(b for b in at.button if b.label == "☰").click().run()
         next(b for b in at.button if b.label == "登録").click().run()
         self.assertEqual([], list(at.exception))
+        self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
-        self.assertEqual([], list(at.data_editor))
 
 
 class UnIntegratedProTest(_AppSmokeBase):
@@ -1073,8 +1119,9 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
             _STATE["signups"][0],
         )
         self.assertIn("無料お試し 今月残り 300/300 件 ・ メール登録済み", text)
-        # 作業台が開き、既定の「登録」セクションが見えている
-        self.assertIn("☰ メニュー", [b.label for b in at.button])
+        # 作業台が開き、既定の「登録」セクションが見えている（☰ と「出力」ボタン）
+        self.assertIn("☰", [b.label for b in at.button])
+        self.assertIn("出力", [b.label for b in at.button])
         self.assertIn("今月登録", text)
         self.assertIn("ブラウザを更新・終了すると消えます", text)
 
@@ -1371,6 +1418,42 @@ class ProMonthlyFreeLimitTest(_AppSmokeBase):
 
 
 @unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
+class ProStatusZoneTest(_AppSmokeBase):
+    """メイン画面の3段フロー: 撮影ブロック → 状態ゾーン → 出力ボタン。
+
+    テスト環境には GEMINI_API_KEY が無いので読み取りは必ず失敗する。
+    その失敗が赤いエラーボックスや例外原文ではなく、状態ゾーンの
+    状態として出て、再試行ボタンつきで残ることを見る。
+    """
+
+    FREE_USER = {"pro_free_email": FREE_EMAIL}
+
+    def test_failed_upload_lands_in_status_zone_with_retry(self):
+        at = self.run_app("kakutei_pro.py", dict(self.FREE_USER))
+        self.assertEqual([], list(at.exception))
+        # 1段目: 「撮影」と「画像・PDFを選択」の両方の入口がある
+        labels = [u.label for u in at.file_uploader]
+        self.assertIn("撮影", labels)
+        self.assertIn("画像・PDFを選択", labels)
+        # 3段目: 出力ボタンがある
+        self.assertIn("出力", [b.label for b in at.button])
+
+        picker = next(u for u in at.file_uploader if u.label == "画像・PDFを選択")
+        picker.set_value(
+            [("receipt.jpg", b"\xff\xd8\xff\xe0fake-jpeg", "image/jpeg")]
+        ).run()
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        # 2段目: 状態ゾーンに失敗が残り、ここから再試行できる
+        self.assertIn("読み取れなかったものがあります", text)
+        self.assertIn("対象：receipt.jpg", text)
+        self.assertIn("もう一度読み取る", [b.label for b in at.button])
+        self.assertEqual(1, len(at.session_state["ocr_failed"]))
+        # 例外原文は画面に出ないし、赤いエラーボックスも使わない
+        self.assertNotIn("GEMINI_API_KEY", text)
+        self.assertEqual([], list(at.error))
+
+
 class ProReferralTest(_AppSmokeBase):
     """友達紹介：招待リンクの共有と、?ref= からの1ヶ月無料体験（最大3ヶ月）。"""
 
@@ -1390,6 +1473,13 @@ class ProReferralTest(_AppSmokeBase):
                 "invite_count": 0,
             },
         )
+        self.assertEqual([], list(at.exception))
+        # 紹介はメインに出さず、メニューの「友達紹介」セクションで見る
+        self.assertNotIn(
+            "友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander]
+        )
+        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "友達紹介").click().run()
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander])
@@ -1414,17 +1504,17 @@ class ProReferralTest(_AppSmokeBase):
         invite = [b for b in at.button if b.label == "招待"]
         self.assertEqual(1, len(invite))
         link = f"{PRO_URL}/?ref=K7QM2345"
-        # 閉じている間は、下部の紹介セクション分（1つ）だけ
-        self.assertEqual(1, _ui_text(at).count(link))
+        # 閉じている間はメインに紹介を出さない（リンクは0）
+        self.assertEqual(0, _ui_text(at).count(link))
         invite[0].click().run()
         self.assertEqual([], list(at.exception))
-        # 開くと上部にも同じ紹介セクションが出る（リンクが2つになる）
-        self.assertEqual(2, _ui_text(at).count(link))
+        # 開くと上部に紹介セクションが出る（リンクが1つになる）
+        self.assertEqual(1, _ui_text(at).count(link))
         self.assertIn("友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander])
         # もう一度押すと閉じる
         [b for b in at.button if b.label == "招待"][0].click().run()
         self.assertEqual([], list(at.exception))
-        self.assertEqual(1, _ui_text(at).count(link))
+        self.assertEqual(0, _ui_text(at).count(link))
 
     def test_ref_link_claims_month_trial_for_both_sides(self):
         trial_end = _iso_in_days(30)
@@ -1502,6 +1592,10 @@ class ProReferralTest(_AppSmokeBase):
 
     def test_missing_sql_falls_back_to_preparing_note(self):
         at = self.run_app("kakutei_pro.py", dict(self.LOGGED_IN))
+        self.assertEqual([], list(at.exception))
+        # 準備中の注記も「友達紹介」セクションの中で見る
+        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "友達紹介").click().run()
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander])

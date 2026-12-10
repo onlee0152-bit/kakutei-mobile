@@ -22,6 +22,7 @@ from un_common import (  # noqa: E402
     classify_membership,
     clean_text,
     dedupe_row_hashes,
+    friendly_ocr_error,
     is_missing,
     lookup_membership,
     make_row_hash,
@@ -782,6 +783,40 @@ class AuthDiagnosticsTest(unittest.TestCase):
         self.assertIn("制限", auth_error_hint("email rate limit exceeded"))
         # 知らない文言はそのまま返す（情報を落とさない）
         self.assertEqual(auth_error_hint("weird failure"), "weird failure")
+
+
+class FriendlyOcrErrorTest(unittest.TestCase):
+    """解析例外の原文（API の生応答）は画面に出さず、利用者向け文言に変える。"""
+
+    RAW_503 = (
+        "503 UNAVAILABLE. {'error': {'code': 503, 'message': "
+        "'This model is currently experiencing high demand. Spikes in demand "
+        "are usually temporary. Please try again later.', 'status': 'UNAVAILABLE'}}"
+    )
+
+    def test_busy_error_becomes_wait_message_without_raw_text(self):
+        message = friendly_ocr_error(RuntimeError(self.RAW_503))
+        self.assertIn("混み合っているため読み取れませんでした", message)
+        self.assertIn("もう一度お試しください", message)
+        # 原文（コードや JSON）は出さない
+        self.assertNotIn("503", message)
+        self.assertNotIn("UNAVAILABLE", message)
+        self.assertNotIn("error", message)
+
+    def test_rate_limit_is_also_busy(self):
+        message = friendly_ocr_error(RuntimeError("429 RESOURCE_EXHAUSTED: quota"))
+        self.assertIn("混み合っているため", message)
+        self.assertNotIn("429", message)
+
+    def test_other_errors_become_generic_message(self):
+        message = friendly_ocr_error(ValueError("unexpected token in json"))
+        self.assertIn("読み取れませんでした", message)
+        self.assertIn("画像を確認して", message)
+        self.assertNotIn("unexpected token", message)
+
+    def test_empty_and_none_are_safe(self):
+        self.assertIn("読み取れませんでした", friendly_ocr_error(None))
+        self.assertIn("読み取れませんでした", friendly_ocr_error(""))
 
 
 class FlowTypePatchTest(unittest.TestCase):
