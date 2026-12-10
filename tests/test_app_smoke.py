@@ -857,6 +857,9 @@ class KakuteiProLoginTest(_AppSmokeBase):
 
     def test_login_failure_is_explained_in_japanese(self):
         at = self.run_app("kakutei_pro.py", {})
+        # 入口は初めての人向けに新規登録が既定なので、ログインへ切り替える
+        at.segmented_control(key="pro_auth_mode").set_value("ログイン")
+        at.run()
         at.text_input(key="pro_gate_login_form_mail").set_value("member@example.com")
         at.text_input(key="pro_gate_login_form_pw").set_value("wrong-password")
         next(b for b in at.button if b.label == "メンバーログイン").click().run()
@@ -883,11 +886,33 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertIn("無料お試し ・ 月300件まで", text)
         self.assertIn("メールで登録すると、次回からも続けられます", text)
         self.assertIn("ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります", text)
-        self.assertEqual(["無料ではじめる", "メンバーログイン"], [b.label for b in at.button])
+        # 初めての人は「新規登録」が既定で、出るフォームは登録用だけ
+        self.assertEqual(["無料ではじめる"], [b.label for b in at.button])
+        self.assertEqual("新規登録", at.segmented_control(key="pro_auth_mode").value)
         # まだ撮影画面（タブ）は出さない
         self.assertEqual([], [t.label for t in at.tabs if t.label in ("登録", "出力")])
         self.assertNotIn("un_transactions", text)
         self.assertNotIn("Supabase", text)
+
+    def test_entry_toggle_switches_between_signup_and_login(self):
+        at = self.run_app("kakutei_pro.py", {})
+        # ログインへ切り替えると登録フォームが消え、ログイン欄だけが出る
+        at.segmented_control(key="pro_auth_mode").set_value("ログイン")
+        at.run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual(["メンバーログイン"], [b.label for b in at.button])
+        input_keys = [ti.key for ti in at.text_input]
+        self.assertIn("pro_gate_login_form_mail", input_keys)
+        self.assertIn("pro_gate_login_form_pw", input_keys)
+        self.assertNotIn("pro_free_mail", input_keys)
+        # 新規登録へ戻すと、登録フォームだけが出る
+        at.segmented_control(key="pro_auth_mode").set_value("新規登録")
+        at.run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual(["無料ではじめる"], [b.label for b in at.button])
+        input_keys = [ti.key for ti in at.text_input]
+        self.assertIn("pro_free_mail", input_keys)
+        self.assertNotIn("pro_gate_login_form_mail", input_keys)
 
     def test_signup_stores_email_and_opens_monthly_trial(self):
         at = self.run_app("kakutei_pro.py", {"_un_test_cookies": {}})
@@ -1100,6 +1125,27 @@ class LoginPersistenceTest(_AppSmokeBase):
         self.assertIn("UN Member", text)
         self.assertIn("UN メンバーシップ有効中", text)
 
+    def test_pro_expired_cookie_defaults_entry_to_login(self):
+        # ログイン Cookie はあるが失効していた人＝登録済みの人。
+        # 入口は「ログイン」が既定で、登録フォームは出ない。
+        cookies = self._cookie("pro_login", MEMBER_EMAIL, "stale-refresh-token")
+        at = self.run_app("kakutei_pro.py", {"_un_test_cookies": cookies})
+        self.assertEqual([], list(at.exception))
+        self.assertEqual("ログイン", at.segmented_control(key="pro_auth_mode").value)
+        self.assertEqual(["メンバーログイン"], [b.label for b in at.button])
+        self.assertNotIn("pro_free_mail", [ti.key for ti in at.text_input])
+
+    def test_pro_free_cookie_email_defaults_to_login_and_prefills(self):
+        # 無料登録の記憶（FREE_COOKIE）が残っているブラウザでは、
+        # 入口は「ログイン」が既定で、メールアドレスが最初から入っている。
+        # （通常は pro_free_email の判定で入口自体を飛ばすが、入口が出る場合の既定）
+        at = self.run_app("kakutei_pro.py", {"_pro_free_cookie_email": FREE_EMAIL})
+        self.assertEqual([], list(at.exception))
+        self.assertEqual("ログイン", at.segmented_control(key="pro_auth_mode").value)
+        self.assertEqual(
+            FREE_EMAIL, at.text_input(key="pro_gate_login_form_mail").value
+        )
+
     def test_pro_free_trial_says_reload_clears_it(self):
         at = self.run_app("kakutei_pro.py", {"pro_free_email": FREE_EMAIL})
         self.assertEqual([], list(at.exception))
@@ -1221,6 +1267,33 @@ class ProReferralTest(_AppSmokeBase):
         self.assertIn("招待1人ごとに1ヶ月、最大3ヶ月まで", text)
         self.assertIn("まだ無料体験は始まっていません", text)
 
+    def test_top_invite_button_toggles_panel(self):
+        """画面上部の「招待」ボタンで、紹介パネルがその場で開閉する。"""
+        at = self.run_app(
+            "kakutei_pro.py",
+            dict(self.LOGGED_IN),
+            referral_status={
+                "code": "K7QM2345",
+                "trial_ends_at": None,
+                "invite_count": 0,
+            },
+        )
+        self.assertEqual([], list(at.exception))
+        invite = [b for b in at.button if b.label == "招待"]
+        self.assertEqual(1, len(invite))
+        link = f"{PRO_URL}/?ref=K7QM2345"
+        # 閉じている間は、下部の紹介セクション分（1つ）だけ
+        self.assertEqual(1, _ui_text(at).count(link))
+        invite[0].click().run()
+        self.assertEqual([], list(at.exception))
+        # 開くと上部にも同じ紹介セクションが出る（リンクが2つになる）
+        self.assertEqual(2, _ui_text(at).count(link))
+        self.assertIn("友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander])
+        # もう一度押すと閉じる
+        [b for b in at.button if b.label == "招待"][0].click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual(1, _ui_text(at).count(link))
+
     def test_ref_link_claims_month_trial_for_both_sides(self):
         trial_end = _iso_in_days(30)
         at = self.run_app(
@@ -1326,6 +1399,33 @@ class UnReferralTrialTest(_AppSmokeBase):
         self.assertIn(f"{PRO_URL}/?ref=K7QM2345", text)
         # 無料プレビューの案内は出さない（会員と同じ画面）
         self.assertNotIn("UN メンバーシップ限定機能", text)
+
+    def test_top_invite_button_toggles_panel(self):
+        """画面上部の「招待」ボタンで、紹介パネルがその場で開閉する。"""
+        at = self.run_app(
+            "un_cashflow.py",
+            {"user_email": MEMBER_EMAIL, "access_token": "test-access-token"},
+            referral_status={
+                "code": "K7QM2345",
+                "trial_ends_at": None,
+                "invite_count": 0,
+            },
+        )
+        self.assertEqual([], list(at.exception))
+        invite = [b for b in at.button if b.label == "招待"]
+        self.assertEqual(1, len(invite))
+        link = f"{PRO_URL}/?ref=K7QM2345"
+        # 閉じている間は、設定タブの紹介カード分（1つ）だけ
+        self.assertEqual(1, _ui_text(at).count(link))
+        invite[0].click().run()
+        self.assertEqual([], list(at.exception))
+        # 開くと上部にも同じ紹介カードが出る（リンクが2つになる）
+        self.assertEqual(2, _ui_text(at).count(link))
+        self.assertIn("友達紹介で 互いに1ヶ月無料", _ui_text(at))
+        # もう一度押すと閉じる
+        [b for b in at.button if b.label == "招待"][0].click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual(1, _ui_text(at).count(link))
 
 
 @unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
