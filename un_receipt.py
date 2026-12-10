@@ -100,8 +100,15 @@ CATEGORY_GUIDELINES = (
     "来客・打合せ用と分かる飲食物は 会議費。食材・飲料だけで用途が読み取れない場合は"
     " 消耗品費 とし、category_confidence を low にしてください（断定しない）。\n"
     "- カフェ・飲食店: 打合せ・商談に伴う飲食は 会議費、取引先をもてなす飲食は 接待交際費。"
-    "1人分の飲食は、業務中の利用として 会議費 に統一し、category_confidence を low に"
-    "してください（雑費に落とさない）。\n"
+    "1人分の飲食は、業務中の利用として 会議費 に統一してください（雑費に落とさない）。"
+    "ただし合計が10,000円以下の1人分の飲食は、下の1人あたりルールで 会議費 が"
+    "確定するため、category_confidence は low にしないでください。\n"
+    "- 飲食の1人あたり1万円ルール（2024年改正）: 領収書から人数が読み取れる場合のみ、"
+    "税込合計÷人数で判定してください。1人あたり10,000円以下なら 会議費、10,000円を"
+    "超えるなら 接待交際費。人数が読み取れない場合は1人あたりを計算せず、人数を"
+    "推測して決めないでください。その場合、合計が10,000円以下なら1人あたりも必ず"
+    "10,000円以下になるため 会議費 でよく low は不要ですが、合計が10,000円を超える"
+    "場合は科目が人数次第で変わるため category_confidence を low にしてください。\n"
     "- 交通: 電車・バス・タクシー・駐車場代は 旅費交通費。ガソリン・車検・修理・"
     "自動車保険など車そのものの維持費は 車両費。月極駐車場の賃料は 地代家賃。\n"
     "- Amazon・ホームセンター・文具店: 文房具・PC周辺機器・日用品は 消耗品費。"
@@ -115,6 +122,10 @@ CATEGORY_GUIDELINES = (
     "- どの科目にも決めきれない場合だけ 雑費 とし、その場合は category_confidence を"
     "必ず low にしてください。"
 )
+
+# 飲食費の1人あたり判定の上限（2024年改正）。税込合計÷人数がこの額以下なら
+# 会議費、超えるなら接待交際費。人数が読めない場合は適用しない。
+PER_PERSON_MEETING_LIMIT = 10000
 
 # プロンプトに載せる過去分類ヒントの上限（プロンプトを太らせないため）。
 MAX_STORE_HINTS = 30
@@ -136,6 +147,9 @@ def receipt_prompt(store_hints: dict | None = None) -> str:
         "品目が読み取れない、複数の科目に当てはまって決めきれない、"
         "判定基準で low と指定された場合は low にしてください。",
         "- amount: 税込合計金額（整数）",
+        "- party_count: 飲食の人数（「○名様」「人数」などが領収書に明記されている"
+        "場合のみ整数。不明時は 0）。品目の個数や金額から人数を推測しないでください。"
+        "会議費・接待交際費の1人あたり判定にだけ使います。",
         "- tax_rate: 主な消費税率（10 または 8 または 0）",
         "- tax_amount: 消費税額（整数。記載なければ税込金額から逆算）",
         "- invoice_no: インボイス登録番号（Tから始まる13桁。なければ空文字）",
@@ -172,6 +186,8 @@ def receipt_schema() -> dict:
             # 無くても、パース側の既定値（high）で下位互換を保つ。
             "category_confidence": {"type": "STRING"},
             "amount": {"type": "INTEGER"},
+            # 人数は任意項目（required に入れない）。読めない応答でも壊れない。
+            "party_count": {"type": "INTEGER"},
             "tax_rate": {"type": "INTEGER"},
             "tax_amount": {"type": "INTEGER"},
             "invoice_no": {"type": "STRING"},
@@ -432,6 +448,15 @@ def analyze_receipts_parallel(
     return results  # type: ignore[return-value]
 
 
+def _parse_party_count(value) -> int:
+    """party_count を 0 以上の整数に寄せる。読めない・負の値は 0（不明）。"""
+    try:
+        count = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return count if count > 0 else 0
+
+
 def normalize_receipt(parsed: dict) -> dict:
     """モデルの出力を、画面・DB で使う値に整える（欠損・文字列金額に強い）。
 
@@ -440,6 +465,8 @@ def normalize_receipt(parsed: dict) -> dict:
     - needs_review（要確認）は、モデルが low を返した場合と、科目が
       リスト外だった場合（空→雑費フォールバック／未知の科目名を保持）に
       True になる。黙って確定せず、画面で確認を促すための印。
+    - ただし飲食の1人あたり1万円ルールで科目が確定した場合は、モデルが
+      low を返していても needs_review は False になる（下の後処理参照）。
     """
     parsed = parsed or {}
     raw_category = clean_text(parsed.get("category"))
@@ -450,6 +477,32 @@ def normalize_receipt(parsed: dict) -> dict:
     confidence = clean_text(parsed.get("category_confidence")).lower()
     confidence = "low" if confidence == "low" else "high"
     needs_review = confidence == "low" or not category_valid
+    amount = parse_yen(parsed.get("amount"))
+    party_count = _parse_party_count(parsed.get("party_count"))
+    # 飲食の1人あたり1万円ルール（2024年改正）。会議費・接待交際費の2択の
+    # ときだけ、コードで確定させる（プロンプト任せにしない）。
+    # - 人数が読めた場合: 税込合計÷人数で振り分け、ルールで科目が確定する
+    #   ため、モデルが low を返していても要確認は付けない。
+    # - 人数が読めない場合: 合計が1万円以下なら、人数にかかわらず1人あたりも
+    #   必ず1万円以下になるため 会議費 で確定し、要確認は付けない。合計が
+    #   1万円を超える場合は1人あたりが人数次第で変わるため、モデルの選択を
+    #   残したうえで要確認にする（人数を推測しない）。
+    if category in ("会議費", "接待交際費") and amount > 0:
+        if party_count >= 1:
+            category = (
+                "会議費"
+                if amount / party_count <= PER_PERSON_MEETING_LIMIT
+                else "接待交際費"
+            )
+            confidence = "high"
+            needs_review = False
+        elif amount <= PER_PERSON_MEETING_LIMIT:
+            category = "会議費"
+            confidence = "high"
+            needs_review = False
+        else:
+            confidence = "low"
+            needs_review = True
     try:
         tax_rate = int(parsed.get("tax_rate") or 10)
     except (TypeError, ValueError):
@@ -462,7 +515,8 @@ def normalize_receipt(parsed: dict) -> dict:
         "category": category,
         "category_confidence": confidence,
         "needs_review": needs_review,
-        "amount": parse_yen(parsed.get("amount")),
+        "amount": amount,
+        "party_count": party_count,
         "tax_rate": tax_rate,
         "tax_amount": parse_yen(parsed.get("tax_amount")),
         "invoice_no": clean_text(parsed.get("invoice_no")),
