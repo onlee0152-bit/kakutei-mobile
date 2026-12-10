@@ -1,7 +1,7 @@
-"""un_referral（1日10件の無料枠・招待コード・1ヶ月体験の上限）の純粋ロジック。
+"""un_referral（1日10件／月300件の無料枠・招待コード・1ヶ月体験の上限）の純粋ロジック。
 
 画面を動かさずに確かめられる部分をまとめる。Streamlit の画面そのものは
-tests/test_app_smoke.py の ProDailyFreeLimitTest / ProReferralTest で見ている。
+tests/test_app_smoke.py の ProMonthlyFreeLimitTest / ProReferralTest で見ている。
 
 実行: python3 -m unittest tests.test_un_referral -v
 """
@@ -18,8 +18,11 @@ from un_common import (
 )
 from un_referral import (
     FREE_DAILY_LIMIT,
+    FREE_MONTHLY_LIMIT,
+    bump_monthly_usage,
     bump_usage,
     claim,
+    count_registered_this_month,
     count_registered_today,
     daily_remaining,
     daily_status_text,
@@ -28,10 +31,17 @@ from un_referral import (
     fetch_status,
     free_badge_text,
     is_daily_limit_reached,
+    is_monthly_limit_reached,
     is_self_referral,
     is_valid_code,
     limit_reached_text,
+    month_key,
+    monthly_free_badge_text,
+    monthly_limit_reached_text,
+    monthly_remaining,
+    monthly_status_text,
     normalize_code,
+    normalize_monthly_usage,
     normalize_usage,
     parse_claim,
     parse_status,
@@ -102,6 +112,75 @@ class DailyLimitTest(unittest.TestCase):
         self.assertEqual(free_badge_text(), "無料お試し ・ 1日10件まで")
         self.assertIn("1日10件", limit_reached_text())
         self.assertIn("日本時間の0時", limit_reached_text())
+
+
+class MonthlyLimitTest(unittest.TestCase):
+    """Pro の無料お試しは「月（日本時間）300件」まで。月が変われば 0 に戻る。"""
+
+    def test_limit_is_300_and_daily_stays_10_for_un(self):
+        self.assertEqual(FREE_MONTHLY_LIMIT, 300)
+        # UN 側の日割りは据え置き（同じモジュールを共有するため壊さない）
+        self.assertEqual(FREE_DAILY_LIMIT, 10)
+
+    def test_remaining_counts_down_and_stops_at_zero(self):
+        self.assertEqual(monthly_remaining(0), 300)
+        self.assertEqual(monthly_remaining(120), 180)
+        self.assertEqual(monthly_remaining(299), 1)
+        self.assertEqual(monthly_remaining(300), 0)
+        self.assertEqual(monthly_remaining(450), 0)
+        self.assertEqual(monthly_remaining("bad"), 300)
+        self.assertFalse(is_monthly_limit_reached(299))
+        self.assertTrue(is_monthly_limit_reached(300))
+        self.assertTrue(is_monthly_limit_reached(301))
+
+    def test_bump_resets_when_the_jst_month_changes(self):
+        usage = normalize_monthly_usage(None, NOW)
+        self.assertEqual(usage, {"month": "2026-12", "count": 0})
+        for _ in range(3):
+            usage = bump_monthly_usage(usage, now=NOW)
+        self.assertEqual(usage["count"], 3)
+        # 同じ月なら積み上がる（日が変わっても戻らない）
+        later_day = datetime(2026, 12, 31, 23, 59, tzinfo=JST)
+        self.assertEqual(normalize_monthly_usage(usage, later_day)["count"], 3)
+        # 月が変わると 0 に戻る
+        next_month = datetime(2027, 1, 1, 0, 5, tzinfo=JST)
+        self.assertEqual(
+            normalize_monthly_usage(usage, next_month), {"month": "2027-01", "count": 0}
+        )
+        self.assertEqual(bump_monthly_usage(usage, now=next_month)["count"], 1)
+
+    def test_month_boundary_is_jst_not_utc(self):
+        before = datetime(2026, 12, 31, 14, 59, tzinfo=timezone.utc)  # JST 12-31 23:59
+        after = datetime(2026, 12, 31, 15, 0, tzinfo=timezone.utc)  # JST 01-01 00:00
+        self.assertEqual(month_key(before), "2026-12")
+        self.assertEqual(month_key(after), "2027-01")
+        # UTC では同じ 12-31 でも、JST では翌月＝枠はリセット
+        usage = {"month": "2026-12", "count": 300}
+        self.assertEqual(normalize_monthly_usage(usage, now=after)["count"], 0)
+        self.assertEqual(normalize_monthly_usage(usage, now=before)["count"], 300)
+
+    def test_cloud_count_uses_jst_months(self):
+        rows = [
+            "2026-12-01T00:00:00+00:00",  # JST 12-01 09:00 → 今月
+            "2026-11-30T15:30:00+00:00",  # JST 12-01 00:30 → 今月（UTC では 11 月）
+            "2026-11-30T14:30:00+00:00",  # JST 11-30 23:30 → 先月
+            "2026-12-31T14:59:00+00:00",  # JST 12-31 23:59 → 今月
+            "2026-12-31T15:00:00+00:00",  # JST 01-01 00:00 → 翌月
+            "",
+            None,
+            "not-a-date",
+        ]
+        self.assertEqual(count_registered_this_month(rows, NOW), 3)
+
+    def test_status_texts(self):
+        self.assertEqual(monthly_status_text(120), "無料お試し 今月残り 180/300 件")
+        self.assertEqual(
+            monthly_status_text(0, suffix=" ・ UN自動同期中"),
+            "無料お試し 今月残り 300/300 件 ・ UN自動同期中",
+        )
+        self.assertEqual(monthly_free_badge_text(), "無料お試し ・ 月300件まで")
+        self.assertIn("月300件", monthly_limit_reached_text())
+        self.assertIn("毎月1日（日本時間）", monthly_limit_reached_text())
 
 
 class ReferralCodeTest(unittest.TestCase):

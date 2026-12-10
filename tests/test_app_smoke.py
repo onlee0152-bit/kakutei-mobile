@@ -124,7 +124,7 @@ class _FakeSupabaseHandler(BaseHTTPRequestHandler):
         if "un_users" in self.path:
             self._send_json([_STATE.get("user_row", dict(USER_ROW))])
         elif "un_transactions" in self.path:
-            self._send_json(TX_ROWS)
+            self._send_json(_STATE.get("tx_rows", TX_ROWS))
         else:
             self._send_json([])
 
@@ -269,9 +269,11 @@ class _AppSmokeBase(unittest.TestCase):
         referral_status: dict | None = None,
         referral_claim: dict | None = None,
         query_params: dict | None = None,
+        tx_rows: list | None = None,
     ):
         # 各アプリ実行のたびに DB のユーザー行を初期値に戻す（テスト間の独立性）
         _STATE["user_row"] = copy.deepcopy(user_row or USER_ROW)
+        _STATE["tx_rows"] = copy.deepcopy(TX_ROWS if tx_rows is None else tx_rows)
         _STATE["writes"] = []
         _STATE["leads"] = []
         _STATE["signups"] = []
@@ -540,8 +542,8 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
 
-        # メール登録ずみの無料ユーザーのステータス（残り件数は「本日」の登録数で数える）
-        self.assertIn("無料お試し 本日残り 10/10 件", text)
+        # メール登録ずみの無料ユーザーのステータス（残り件数は「今月」の登録数で数える）
+        self.assertIn("無料お試し 今月残り 300/300 件", text)
         self.assertIn("メール登録済み", text)
         self.assertIn("レシー撮る", text)
         self.assertNotIn("撮るだけ確定申告 Pro", text)
@@ -839,8 +841,8 @@ class KakuteiProLoginTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        # 最初の画面は「メールで登録して無料10件」の入口
-        self.assertIn("無料お試し ・ 1日10件まで", text)
+        # 最初の画面は「メールで登録して無料300件」の入口
+        self.assertIn("無料お試し ・ 月300件まで", text)
         # 入口のヒーローも新しいサービス名「レシー撮る」で出す
         self.assertIn("レシー撮る", text)
         self.assertIn("レシートを撮るだけ、確定申告。", text)
@@ -866,7 +868,7 @@ class KakuteiProLoginTest(_AppSmokeBase):
 
 
 class ProFreeEmailEntryTest(_AppSmokeBase):
-    """無料でもメール登録をしてから 10 件を使う入口。
+    """無料でもメール登録をしてから月300件を使う入口。
 
     - 初めての人は、いきなり撮影画面ではなくメール登録の画面から始まる
     - 登録したメールは un_leads（RPC）と Cookie に残る
@@ -878,7 +880,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し ・ 1日10件まで", text)
+        self.assertIn("無料お試し ・ 月300件まで", text)
         self.assertIn("メールで登録すると、次回からも続けられます", text)
         self.assertIn("ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります", text)
         self.assertEqual(["無料ではじめる", "メンバーログイン"], [b.label for b in at.button])
@@ -887,7 +889,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertNotIn("un_transactions", text)
         self.assertNotIn("Supabase", text)
 
-    def test_signup_stores_email_and_opens_ten_item_trial(self):
+    def test_signup_stores_email_and_opens_monthly_trial(self):
         at = self.run_app("kakutei_pro.py", {"_un_test_cookies": {}})
         at.text_input(key="pro_free_mail").set_value("NewFree@Example.com")
         at.text_input(key="pro_free_pw").set_value("secret123")
@@ -907,15 +909,15 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
             "newfree@example.com", read_text_cookie(at.session_state["_un_test_cookies"], "pro_free")
         )
         text = _ui_text(at)
-        # メール確認待ちでも、今すぐ 10 件の無料枠で始められる
-        self.assertIn("今すぐ1日10件まで無料でお使いいただけます", text)
+        # メール確認待ちでも、今すぐ月300件の無料枠で始められる
+        self.assertIn("今すぐ月300件まで無料でお使いいただけます", text)
         # 確認メールのリンクは Pro に戻る（?verified=1）
         self.assertEqual(1, len(_STATE["signups"]))
         self.assertIn(
             "redirect_to=https%3A%2F%2Fkakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app%2F%3Fverified%3D1",
             _STATE["signups"][0],
         )
-        self.assertIn("無料お試し 本日残り 10/10 件 ・ メール登録済み", text)
+        self.assertIn("無料お試し 今月残り 300/300 件 ・ メール登録済み", text)
         self.assertIn("登録", [t.label for t in at.tabs])
         self.assertIn("ブラウザを更新・終了すると消えます", text)
 
@@ -928,7 +930,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("は登録済みでした。無料お試しをそのまま使えます", text)
-        self.assertIn("無料お試し 本日残り 10/10 件", text)
+        self.assertIn("無料お試し 今月残り 300/300 件", text)
 
     def test_short_password_is_rejected_and_nothing_is_stored(self):
         at = self.run_app("kakutei_pro.py", {})
@@ -950,7 +952,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         )
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し 本日残り 10/10 件", text)
+        self.assertIn("無料お試し 今月残り 300/300 件", text)
         self.assertNotIn("無料ではじめる", [b.label for b in at.button])
 
     def test_member_and_logged_in_users_skip_the_entry(self):
@@ -1113,6 +1115,15 @@ def _jst_day(offset_days: int = 0) -> str:
     )
 
 
+def _jst_month(offset_months: int = 0) -> str:
+    """日本時間の今月（offset ヶ月ずらす）を YYYY-MM で。"""
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone(timedelta(hours=9)))
+    month_index = now.year * 12 + (now.month - 1) + offset_months
+    return f"{month_index // 12:04d}-{month_index % 12 + 1:02d}"
+
+
 def _iso_in_days(days: float) -> str:
     from datetime import datetime, timedelta, timezone
 
@@ -1123,34 +1134,47 @@ PRO_URL = "https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app"
 
 
 @unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
-class ProDailyFreeLimitTest(_AppSmokeBase):
-    """無料お試しは「1日（日本時間）10件」まで。日付が変わればまた10件使える。"""
+class ProMonthlyFreeLimitTest(_AppSmokeBase):
+    """無料お試しは「月（日本時間）300件」まで。月が変わればまた300件使える。
 
-    def _free_state(self, count: int, date: str) -> dict:
+    以前の「1日10件」では月末にまとめて撮る人が初日に止まったため、
+    同じ月間総量を月単位に変えた（2026-12-10 決定）。
+    """
+
+    def _free_state(self, count: int, month: str) -> dict:
         return {
             "pro_free_email": FREE_EMAIL,
-            "pro_daily_usage": {FREE_EMAIL: {"date": date, "count": count}},
+            "pro_monthly_usage": {FREE_EMAIL: {"month": month, "count": count}},
         }
 
-    def test_ten_records_today_stops_upload(self):
-        at = self.run_app("kakutei_pro.py", self._free_state(10, _jst_day()))
+    def test_300_records_this_month_stops_upload(self):
+        at = self.run_app("kakutei_pro.py", self._free_state(300, _jst_month()))
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し 本日残り 0/10 件", text)
-        self.assertIn("本日の無料お試し（1日10件）に達しました", text)
-        # 上限に達した日は、撮影・選択の口を出さない
+        self.assertIn("無料お試し 今月残り 0/300 件", text)
+        self.assertIn("今月の無料お試し（月300件）に達しました", text)
+        # 上限に達した月は、撮影・選択の口を出さない
         self.assertEqual([], list(at.file_uploader))
 
-    def test_previous_day_usage_resets_to_ten(self):
-        at = self.run_app("kakutei_pro.py", self._free_state(10, _jst_day(-1)))
+    def test_ten_records_in_one_day_no_longer_stops_upload(self):
+        # 1日に10件使っても、その日の上限では止まらない（月300件の枠で数える）
+        at = self.run_app("kakutei_pro.py", self._free_state(10, _jst_month()))
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し 本日残り 10/10 件", text)
-        self.assertNotIn("本日の無料お試し（1日10件）に達しました", text)
+        self.assertIn("無料お試し 今月残り 290/300 件", text)
+        self.assertNotIn("今月の無料お試し（月300件）に達しました", text)
+        self.assertTrue(len(at.file_uploader) > 0)
+
+    def test_previous_month_usage_resets_to_300(self):
+        at = self.run_app("kakutei_pro.py", self._free_state(300, _jst_month(-1)))
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("無料お試し 今月残り 300/300 件", text)
+        self.assertNotIn("今月の無料お試し（月300件）に達しました", text)
         self.assertTrue(len(at.file_uploader) > 0)
 
     def test_members_are_not_limited(self):
-        state = self._free_state(10, _jst_day())
+        state = self._free_state(300, _jst_month())
         state.update(
             {
                 "un_sync_email": FREE_EMAIL,
@@ -1164,7 +1188,7 @@ class ProDailyFreeLimitTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("UN メンバーシップ有効中", text)
-        self.assertNotIn("本日の無料お試し（1日10件）に達しました", text)
+        self.assertNotIn("今月の無料お試し（月300件）に達しました", text)
         self.assertTrue(len(at.file_uploader) > 0)
 
 
@@ -1225,7 +1249,7 @@ class ProReferralTest(_AppSmokeBase):
         self.assertTrue(at.session_state["is_pro"])
         self.assertIn("UN Member", text)
         self.assertIn("友達紹介トライアル 残り", text)
-        self.assertNotIn("本日の無料お試し（1日10件）に達しました", text)
+        self.assertNotIn("今月の無料お試し（月300件）に達しました", text)
 
     def test_self_referral_is_rejected(self):
         at = self.run_app(
@@ -1302,6 +1326,59 @@ class UnReferralTrialTest(_AppSmokeBase):
         self.assertIn(f"{PRO_URL}/?ref=K7QM2345", text)
         # 無料プレビューの案内は出さない（会員と同じ画面）
         self.assertNotIn("UN メンバーシップ限定機能", text)
+
+
+@unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
+class UnBStageSmokeTest(_AppSmokeBase):
+    """B段階: 日次の目安カードと、新規ユーザーだけに出る数字オンボーディング。"""
+
+    FRESH_ROW = {
+        "opening_balance": 500000,
+        "tax_reserve_rate": 20,
+        "un_balance": 0,
+        "current_stage": "Stage 1：整頓のはじまり",
+        "monthly_fixed_income": 0,
+        "fixed_items": [],
+    }
+
+    def test_daily_card_shows_for_member(self):
+        at = self.run_app(
+            "un_cashflow.py",
+            {"user_email": MEMBER_EMAIL, "access_token": "test-access-token"},
+        )
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("今日使っていいお金", text)
+        self.assertIn("月末までの残り", text)
+        # 既存ユーザー（固定収支あり）には初期設定は出ない
+        self.assertNotIn("はじめの設定（3つだけ）", text)
+
+    def test_fresh_user_sees_onboarding_step1(self):
+        at = self.run_app(
+            "un_cashflow.py",
+            {"user_email": "fresh@example.com", "access_token": "test-access-token"},
+            user_row=dict(self.FRESH_ROW),
+            tx_rows=[],
+        )
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("はじめの設定（3つだけ）", text)
+        self.assertIn("ステップ 1/3：毎月の固定収入", text)
+        self.assertIn("あとで設定する", [b.label for b in at.button])
+
+    def test_fresh_user_can_skip_onboarding(self):
+        at = self.run_app(
+            "un_cashflow.py",
+            {"user_email": "fresh@example.com", "access_token": "test-access-token"},
+            user_row=dict(self.FRESH_ROW),
+            tx_rows=[],
+        )
+        self.assertEqual([], list(at.exception))
+        skip = [b for b in at.button if b.label == "あとで設定する"][0]
+        skip.click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertTrue(at.session_state["_un_onboarding_done"])
+        self.assertNotIn("はじめの設定（3つだけ）", _ui_text(at))
 
 
 if __name__ == "__main__":
