@@ -75,6 +75,7 @@ from un_receipt import (
     receipt_to_transaction,
     summarize_records,
 )
+from un_simulation import monthly_projection, total_contributions
 from un_session import (
     forget_pending_deletes,
     keep_session_cookie,
@@ -2876,8 +2877,9 @@ if needs_onboarding(
     completed=bool(st.session_state.get("_un_onboarding_done")),
 ):
     _ob_step = int(st.session_state.get("ob_step", 0) or 0)
+    _ob_title = "はじめの設定（4つだけ）" if _ob_step >= 10 else "はじめの設定（3つだけ）"
     st.markdown(
-        '<div class="section-title">はじめの設定（3つだけ）</div>',
+        f'<div class="section-title">{_ob_title}</div>',
         unsafe_allow_html=True,
     )
     st.caption(
@@ -2889,32 +2891,47 @@ if needs_onboarding(
             "初期設定はあとで大丈夫です。「記録・取込」からいつでも登録できます。"
         )
     if _ob_step == 0:
-        with st.form("ob_income_form"):
-            st.markdown("**ステップ 1/3：毎月の固定収入**")
-            _ob_in_name = st.text_input("項目名", value="給与（手取り）", key="ob_in_name")
-            _ob_in_amount = st.number_input(
-                "月額・円", min_value=0, step=10000, value=0, key="ob_in_amount"
-            )
-            _ob_in_submit = st.form_submit_button("保存して次へ", width="stretch")
-        if _ob_in_submit:
-            if _ob_in_amount > 0:
-                _ob_items = list(st.session_state["fixed_items"]) + [
-                    {
-                        "flow_type": FIXED_FLOW_INCOME,
-                        "name": _ob_in_name.strip() or "固定収入",
-                        "amount": int(_ob_in_amount),
-                    }
-                ]
-                _ob_saved, _ob_err = persist_fixed_items(current_email, _ob_items)
-                if _ob_saved:
-                    st.session_state["fixed_items"] = normalize_fixed_items(_ob_items)
-                    st.session_state["monthly_fixed_income"] = summarize_fixed_items(
-                        st.session_state["fixed_items"]
-                    )[0]
-                else:
-                    st.warning(_ob_err)
-            st.session_state["ob_step"] = 1
-            st.rerun()
+        # 働き方で入口を分ける（既定は従来の個人事業・フリーランス向け 3 ステップ）。
+        # 会社員を選ぶと、手取り月給から始める 4 ステップ（ob_step 10〜13）へ進む。
+        _ob_path_choice = st.radio(
+            "働き方はどちらですか",
+            ["個人事業・フリーランス", "会社員（給与）"],
+            key="ob_path_radio",
+            horizontal=True,
+        )
+        if _ob_path_choice == "会社員（給与）":
+            st.caption("会社員の方は、手取り月給から始める4ステップで設定できます。")
+            if st.button("給与プランで設定する", key="ob_to_salary", width="stretch"):
+                st.session_state["ob_path"] = "salary"
+                st.session_state["ob_step"] = 10
+                st.rerun()
+        else:
+            with st.form("ob_income_form"):
+                st.markdown("**ステップ 1/3：毎月の固定収入**")
+                _ob_in_name = st.text_input("項目名", value="給与（手取り）", key="ob_in_name")
+                _ob_in_amount = st.number_input(
+                    "月額・円", min_value=0, step=10000, value=0, key="ob_in_amount"
+                )
+                _ob_in_submit = st.form_submit_button("保存して次へ", width="stretch")
+            if _ob_in_submit:
+                if _ob_in_amount > 0:
+                    _ob_items = list(st.session_state["fixed_items"]) + [
+                        {
+                            "flow_type": FIXED_FLOW_INCOME,
+                            "name": _ob_in_name.strip() or "固定収入",
+                            "amount": int(_ob_in_amount),
+                        }
+                    ]
+                    _ob_saved, _ob_err = persist_fixed_items(current_email, _ob_items)
+                    if _ob_saved:
+                        st.session_state["fixed_items"] = normalize_fixed_items(_ob_items)
+                        st.session_state["monthly_fixed_income"] = summarize_fixed_items(
+                            st.session_state["fixed_items"]
+                        )[0]
+                    else:
+                        st.warning(_ob_err)
+                st.session_state["ob_step"] = 1
+                st.rerun()
     elif _ob_step == 1:
         with st.form("ob_expense_form"):
             st.markdown("**ステップ 2/3：毎月の固定費**")
@@ -2942,6 +2959,127 @@ if needs_onboarding(
                     st.warning(_ob_err)
             st.session_state["ob_step"] = 2
             st.rerun()
+    elif _ob_step == 10:
+        # 会社員プラン 1/4：手取り月給 → 固定収入（給与）として登録する
+        with st.form("ob_salary_form"):
+            st.markdown("**ステップ 1/4：手取り月給**")
+            st.caption("毎月、口座に振り込まれる給与の手取り額です。")
+            _ob_sal_amount = st.number_input(
+                "手取り月給・円", min_value=0, step=10000, value=0, key="ob_sal_amount"
+            )
+            _ob_sal_submit = st.form_submit_button("保存して次へ", width="stretch")
+        if _ob_sal_submit:
+            if _ob_sal_amount > 0:
+                _ob_items = list(st.session_state["fixed_items"]) + [
+                    {
+                        "flow_type": FIXED_FLOW_INCOME,
+                        "name": "給与（手取り）",
+                        "amount": int(_ob_sal_amount),
+                    }
+                ]
+                _ob_saved, _ob_err = persist_fixed_items(current_email, _ob_items)
+                if _ob_saved:
+                    st.session_state["fixed_items"] = normalize_fixed_items(_ob_items)
+                    st.session_state["monthly_fixed_income"] = summarize_fixed_items(
+                        st.session_state["fixed_items"]
+                    )[0]
+                    st.session_state["_ob_salary"] = int(_ob_sal_amount)
+                else:
+                    st.warning(_ob_err)
+            st.session_state["ob_step"] = 11
+            st.rerun()
+    elif _ob_step == 11:
+        # 会社員プラン 2/4：毎月の固定費 → 固定費として登録する
+        with st.form("ob_salary_expense_form"):
+            st.markdown("**ステップ 2/4：毎月の固定費**")
+            st.caption("家賃・通信費・サブスクなど、毎月決まって出ていくお金の合計です。")
+            _ob_sex_name = st.text_input("項目名", value="固定費", key="ob_sex_name")
+            _ob_sex_amount = st.number_input(
+                "月額・円", min_value=0, step=5000, value=0, key="ob_sex_amount"
+            )
+            _ob_sex_submit = st.form_submit_button("保存して次へ", width="stretch")
+        if _ob_sex_submit:
+            if _ob_sex_amount > 0:
+                _ob_items = list(st.session_state["fixed_items"]) + [
+                    {
+                        "flow_type": FIXED_FLOW_EXPENSE,
+                        "name": _ob_sex_name.strip() or "固定費",
+                        "amount": int(_ob_sex_amount),
+                    }
+                ]
+                _ob_saved, _ob_err = persist_fixed_items(current_email, _ob_items)
+                if _ob_saved:
+                    st.session_state["fixed_items"] = normalize_fixed_items(_ob_items)
+                    st.session_state["monthly_fixed_income"] = summarize_fixed_items(
+                        st.session_state["fixed_items"]
+                    )[0]
+                else:
+                    st.warning(_ob_err)
+            st.session_state["ob_step"] = 12
+            st.rerun()
+    elif _ob_step == 12:
+        # 会社員プラン 3/4：非常金の目標（何ヶ月分か）と今ある貯金額。
+        # 貯金額はスタート時の手元資金として保存し、目標は DB に列がないため
+        # セッションにだけ持って、ホームの表示に使う（スキーマは増やさない）。
+        with st.form("ob_emergency_form"):
+            st.markdown("**ステップ 3/4：非常金の目標**")
+            st.caption("いざという時に生活を守る備えです。まずは手取りの3ヶ月分が目安です。")
+            _ob_em_months = st.number_input(
+                "手取りの何ヶ月分を目標にしますか",
+                min_value=1,
+                max_value=12,
+                step=1,
+                value=3,
+                key="ob_em_months",
+            )
+            _ob_em_now = st.number_input(
+                "今ある貯金額（円）",
+                min_value=0,
+                step=10000,
+                value=int(st.session_state.get("opening_balance", 0)),
+                key="ob_em_now",
+            )
+            _ob_em_submit = st.form_submit_button("保存して次へ", width="stretch")
+        if _ob_em_submit:
+            _ob_salary_now = int(
+                st.session_state.get("_ob_salary")
+                or st.session_state.get("monthly_fixed_income", 0)
+                or 0
+            )
+            st.session_state["un_emergency_months"] = int(_ob_em_months)
+            st.session_state["un_emergency_goal"] = _ob_salary_now * int(_ob_em_months)
+            try:
+                update_user_profile(
+                    current_email,
+                    int(_ob_em_now),
+                    int(st.session_state.get("tax_reserve_rate", 20)),
+                    int(st.session_state.get("un_balance", 0)),
+                    st.session_state.get("current_stage", "Stage 1：整頓のはじまり"),
+                )
+                st.session_state["opening_balance"] = int(_ob_em_now)
+            except Exception as exc:
+                st.warning(f"貯金額を保存できませんでした: {exc}")
+            st.session_state["ob_step"] = 13
+            st.rerun()
+    elif _ob_step == 13:
+        # 会社員プラン 4/4：毎月の積立額。DB に列がないためセッションにだけ持ち、
+        # 育てる器のシミュレーションの初期値として使う。
+        with st.form("ob_invest_form"):
+            st.markdown("**ステップ 4/4：毎月の積立**")
+            st.caption("給与から先に分けておく「育てる」お金です。あとからいつでも変えられます。")
+            _ob_inv_amount = st.number_input(
+                "毎月の積立額（円）",
+                min_value=0,
+                step=1000,
+                value=10000,
+                key="ob_inv_amount",
+            )
+            _ob_inv_submit = st.form_submit_button("保存してはじめる", width="stretch")
+        if _ob_inv_submit:
+            st.session_state["un_monthly_invest"] = int(_ob_inv_amount)
+            _finish_onboarding(
+                "設定が終わりました。非常金の目標と毎月の積立が、ホームに表示されます。"
+            )
     else:
         with st.form("ob_balance_form"):
             st.markdown("**ステップ 3/3：スタート時の手元資金**")
@@ -3231,6 +3369,27 @@ with tab_dash:
         unsafe_allow_html=True,
     )
 
+    # --- 非常金の目標（会社員プランの初期設定で決めた分だけ出す） ---------
+    # 目標は DB に列がないためセッションにだけ持つ。この画面を開いている
+    # 間だけの表示で、次回ログインでは出ない（スキーマは増やさない前提）。
+    _em_goal = int(st.session_state.get("un_emergency_goal", 0) or 0)
+    if _em_goal > 0:
+        _em_months = int(st.session_state.get("un_emergency_months", 3) or 3)
+        _em_left = max(0, _em_goal - current_cash)
+        _em_note = (
+            "目標に届いています。この備えが、安心の土台です。"
+            if _em_left <= 0
+            else f"あと ¥{_em_left:,} で目標に届きます。"
+        )
+        st.markdown(
+            f"""
+            <div class="balance-strip">
+              非常金（いざという時の備え）：目標 ¥{_em_goal:,}（手取りの {_em_months} ヶ月分）／ 現在の手元資金 ¥{current_cash:,} ／ {_em_note}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
     # --- 写真バンド（守る・増やす・使う） --------------------------------
     st.markdown(
         """
@@ -3456,6 +3615,71 @@ with tab_dash:
                 </div>
                 """,
                 unsafe_allow_html=True,
+            )
+
+            # --- 育てる器の未来シミュレーション ---------------------------
+            # 「なんとなく不安」を「見える未来」に変えるための概算試算。
+            # 計算は un_simulation の純粋関数に寄せ、ここは表示だけを行う。
+            st.markdown(
+                '<div class="section-kicker">FUTURE / 育てる器の未来</div>',
+                unsafe_allow_html=True,
+            )
+            st.caption(
+                "毎月の積立を続けたら、将来いくらになっているか。"
+                "見えない未来は不安ですが、数字にすると「次の一歩」が決まります。"
+            )
+            _sim_invest = int(st.session_state.get("un_monthly_invest", 0) or 0)
+            if _sim_invest > 0:
+                _sim_default = _sim_invest
+            else:
+                # 育てる配分（毎月の貯蓄見込み × 育てる比率）から出した目安
+                _sim_default = int(max(0, savings_available) * (w_asset / w_sum))
+            sim_monthly = st.number_input(
+                "毎月の積立額（円）",
+                min_value=0,
+                step=1000,
+                value=int(_sim_default),
+                key="sim_monthly",
+                help="初期設定で決めた積立額、または育てる器の配分から出した目安が入っています。",
+            )
+            sim_rate = st.slider(
+                "期待する年率リターン（%）",
+                0.0,
+                10.0,
+                5.0,
+                step=0.5,
+                key="sim_rate",
+            )
+            sim_years = st.select_slider(
+                "期間（年）",
+                options=[5, 10, 20, 30],
+                value=20,
+                key="sim_years",
+            )
+            _sim_initial = int(v_asset)
+            _sim_long = monthly_projection(
+                sim_monthly, sim_rate, 30, initial=_sim_initial
+            )
+            _sim_years = int(sim_years)
+            _sim_df = pd.DataFrame(
+                {
+                    "元本（積立＋今の器）": [
+                        total_contributions(sim_monthly, _y, initial=_sim_initial)
+                        for _y in range(_sim_years + 1)
+                    ],
+                    "残高の見込み": _sim_long[: _sim_years + 1],
+                },
+                index=list(range(_sim_years + 1)),
+            )
+            _sim_df.index.name = "経過年"
+            st.line_chart(_sim_df, color=["#6E7F8F", "#C8A96B"], height=280)
+            _m10, _m20, _m30 = st.columns(3)
+            _m10.metric("10年後", f"¥{int(_sim_long[10]):,}")
+            _m20.metric("20年後", f"¥{int(_sim_long[20]):,}")
+            _m30.metric("30年後", f"¥{int(_sim_long[30]):,}")
+            st.caption(
+                "※ これは概算の試算です。将来の収益を保証するものではなく、"
+                "医療・税務のアドバイスでもありません。"
             )
 
 # タブ2：撮影（レシー撮る一体型）
