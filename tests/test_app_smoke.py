@@ -12,12 +12,15 @@ Supabase REST はローカルの偽サーバーで応答し、Secrets は一時�
 実行: python3 -m unittest discover -s tests -v
 """
 import copy
+import csv
+import io
 import json
 import os
 import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -556,15 +559,15 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         )
         self.assertIn("メンバーログイン", [t.label for t in at.tabs])
         self.assertNotIn("UNログイン", text)
-        # 「画像もZIPに同梱する」は出力タブの中（タブより前の最初の画面には置かない）
+        # 「画像もZIPに同梱する」は登録セクションの中（上部バーより前には置かない）
         order = _main_order(at)
-        tab_index = next(i for i, (kind, _) in enumerate(order) if kind == "tab_container")
+        menu_index = next(i for i, (_, label) in enumerate(order) if label == "☰ メニュー")
         toggle_index = next(
             i
             for i, (kind, label) in enumerate(order)
             if kind == "toggle" and label == "画像もZIPに同梱する"
         )
-        self.assertGreater(toggle_index, tab_index)
+        self.assertGreater(toggle_index, menu_index)
 
     def test_passcode_member_status_is_shown_without_login(self):
         at = self.run_app(
@@ -602,6 +605,136 @@ class KakuteiProSmokeTest(_AppSmokeBase):
 
 
 SLOGAN = "友達の間と新しい出会いで「あなたの金銭フロー(金銭感覚）は何点（UN）ですか？」と質問されることが当たり前になること"
+
+
+class ProZipCsvTest(_AppSmokeBase):
+    """ZIP の中身も CSV に統一（明細CSV＋集計CSV＋画像、Excel は入れない）。"""
+
+    RECORDS = [
+        {
+            "日付": "2026-12-01",
+            "取引先・店名": "文具店",
+            "勘定科目": "消耗品費",
+            "税込金額": 1200,
+            "税率(%)": "",
+            "消費税額": "",
+            "インボイス番号": "",
+            "支払方法": "",
+            "摘要・品目": "",
+            "画像ファイル名": "20261201_001.jpg",
+        },
+        {
+            "日付": "2026-12-02",
+            "取引先・店名": "タクシー",
+            "勘定科目": "交通費",
+            "税込金額": 3000,
+            "税率(%)": "",
+            "消費税額": "",
+            "インボイス番号": "",
+            "支払方法": "",
+            "摘要・品目": "",
+            "画像ファイル名": "",
+        },
+    ]
+
+    def test_zip_contains_csvs_and_images_not_xlsx(self):
+        at = self.run_app(
+            "kakutei_pro.py",
+            {
+                "records": copy.deepcopy(self.RECORDS),
+                "pro_free_email": FREE_EMAIL,
+                "keep_images": True,
+                "saved_images": {"20261201_001.jpg": b"fake-image"},
+            },
+        )
+        self.assertEqual([], list(at.exception))
+
+        # 書き出しは「出力」セクションを開いた時点で作られる（メニューで移動）
+        next(b for b in at.button if b.label == "☰ メニュー").click().run()
+        self.assertEqual([], list(at.exception))
+        next(b for b in at.button if b.label == "出力").click().run()
+        self.assertEqual([], list(at.exception))
+
+        zip_bytes = at.session_state["zip_bytes"]
+        self.assertTrue(zip_bytes)
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            names = zf.namelist()
+            # Excel は入らない
+            self.assertFalse(any(n.endswith(".xlsx") for n in names), names)
+            meisai = [n for n in names if n.startswith("kakutei_meisai_")]
+            shuukei = [n for n in names if n.startswith("kakutei_shuukei_")]
+            self.assertEqual(1, len(meisai), names)
+            self.assertEqual(1, len(shuukei), names)
+            self.assertIn("receipts/20261201_001.jpg", names)
+            # 集計CSVは科目ごとの合計（金額の大きい順）
+            rows = list(
+                csv.reader(io.StringIO(zf.read(shuukei[0]).decode("utf-8-sig")))
+            )
+            self.assertEqual(rows[0], ["勘定科目", "税込金額"])
+            self.assertEqual(
+                rows[1:], [["交通費", "3000"], ["消耗品費", "1200"]]
+            )
+            # 明細CSVには2件とも入る
+            detail_rows = list(
+                csv.reader(io.StringIO(zf.read(meisai[0]).decode("utf-8-sig")))
+            )
+            self.assertEqual(3, len(detail_rows))
+
+
+class ProMenuNavTest(_AppSmokeBase):
+    """メニュー型ナビゲーション：☰ でセクション一覧、選ぶとそのセクションだけ出す。"""
+
+    RECORD = {
+        "日付": "2026-12-01",
+        "取引先・店名": "文具店",
+        "勘定科目": "消耗品費",
+        "税込金額": 1200,
+        "税率(%)": "",
+        "消費税額": "",
+        "インボイス番号": "",
+        "支払方法": "",
+        "摘要・品目": "",
+        "画像ファイル名": "",
+    }
+
+    def _run(self):
+        return self.run_app(
+            "kakutei_pro.py",
+            {
+                "records": [copy.deepcopy(self.RECORD)],
+                "pro_free_email": FREE_EMAIL,
+            },
+        )
+
+    def test_menu_opens_and_section_switches(self):
+        at = self._run()
+        self.assertEqual([], list(at.exception))
+        # 既定は「登録」セクション（アップローダが見え、明細表は出ない）
+        self.assertTrue(len(at.file_uploader) > 0)
+        self.assertEqual([], list(at.data_editor))
+
+        # メニューを開くとセクションの行だけが出て、本編は隠れる
+        next(b for b in at.button if b.label == "☰ メニュー").click().run()
+        self.assertEqual([], list(at.exception))
+        labels = [b.label for b in at.button]
+        self.assertIn("登録", labels)
+        self.assertIn("出力", labels)
+        self.assertEqual([], list(at.file_uploader))
+        self.assertEqual([], list(at.data_editor))
+
+        # 「出力」を選ぶとメニューが閉じ、出力セクション（明細表）だけが出る
+        next(b for b in at.button if b.label == "出力").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual(1, len(at.data_editor))
+        self.assertEqual([], list(at.file_uploader))
+        self.assertNotIn("出力", [b.label for b in at.button if b.label != "☰ メニュー"])
+
+        # メニューから「登録」へ戻れる
+        next(b for b in at.button if b.label == "☰ メニュー").click().run()
+        next(b for b in at.button if b.label == "登録").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertTrue(len(at.file_uploader) > 0)
+        self.assertEqual([], list(at.data_editor))
 
 
 class UnIntegratedProTest(_AppSmokeBase):
@@ -940,7 +1073,9 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
             _STATE["signups"][0],
         )
         self.assertIn("無料お試し 今月残り 300/300 件 ・ メール登録済み", text)
-        self.assertIn("登録", [t.label for t in at.tabs])
+        # 作業台が開き、既定の「登録」セクションが見えている
+        self.assertIn("☰ メニュー", [b.label for b in at.button])
+        self.assertIn("今月登録", text)
         self.assertIn("ブラウザを更新・終了すると消えます", text)
 
     def test_registered_email_still_gets_the_free_trial(self):
