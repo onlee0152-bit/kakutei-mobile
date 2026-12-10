@@ -43,8 +43,10 @@ from un_common import (
     transaction_patch_payload,
 )
 from un_receipt import (
+    JOURNAL_CSV_FORMATS,
     analyze_receipt_bytes,
     analyze_receipts_parallel,
+    build_journal_csv,
     build_store_category_hints,
     next_record_hash,
     normalize_receipt,
@@ -2682,6 +2684,35 @@ with tab_export:
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 width="stretch",
             )
+
+        # 会計ソフト向け仕訳CSV（freee / マネーフォワード / 弥生会計）。
+        # Excel は人が見る表、こちらは会計ソフトへそのまま取り込むための
+        # 仕訳データ。変換ルールは un_receipt 側（公式形式に準拠）。
+        st.markdown("")
+        st.markdown("**会計ソフト用CSV（仕訳）**")
+        st.caption(
+            "お使いの会計ソフトを選ぶと、そのソフトの仕訳インポート形式で"
+            "ダウンロードできます。相手勘定科目は支払方法から自動で入れています"
+            "（現金→現金／クレジットカード→未払金／振込→普通預金など）。"
+        )
+        journal_format = st.radio(
+            "会計ソフト",
+            options=list(JOURNAL_CSV_FORMATS.keys()),
+            format_func=lambda key: JOURNAL_CSV_FORMATS[key][0],
+            horizontal=True,
+            key="journal_csv_format",
+        )
+        journal_label, journal_suffix, _builder = JOURNAL_CSV_FORMATS[journal_format]
+        st.download_button(
+            label=f"仕訳CSVダウンロード（{journal_label}）",
+            data=build_journal_csv(st.session_state["records"], journal_format),
+            file_name=(
+                f"shiwake_{journal_suffix}_"
+                f"{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
+            ),
+            mime="text/csv",
+            width="stretch",
+        )
 
         if st.button("データクリア", width="stretch"):
             st.session_state["records"] = []

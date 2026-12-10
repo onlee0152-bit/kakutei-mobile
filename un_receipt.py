@@ -658,3 +658,318 @@ def summarize_records(records: list[dict]) -> dict:
     rows = [rec for rec in records or [] if isinstance(rec, dict)]
     total = sum(parse_yen(rec.get("税込金額")) for rec in rows)
     return {"count": len(rows), "total": total}
+
+
+# ==========================================
+# 会計ソフト向け仕訳CSV（freee / マネーフォワード / 弥生会計）
+# ==========================================
+# 画面レコード（経費のレシート）を「借方=経費科目／貸方=支払手段の科目」の
+# 1行仕訳に直し、各ソフトの仕訳インポート形式でダウンロードできるようにする。
+# Excel（人が見る表）では閉じなかった「会計ソフトへそのまま取り込む」最後の
+# 一歩を埋めるための変換で、形式は各社の公式ヘルプ・公式テンプレートで
+# 確認したものだけを実装している（出典は各ビルダーの docstring 参照）。
+#
+# 共通の前提（各ソフトの初期設定に合わせた既定値。取り込み時に直せる）:
+# - 相手勘定科目は支払方法から決める（COUNTER_ACCOUNT_BY_PAYMENT）。
+# - 税区分は税込経理を前提に、借方だけ付ける。貸方は「対象外」。
+# - 税率8%は軽減税率として扱う（現在のレシートの8%はほぼ飲食料品のため。
+#   旧税率8%の取引は取り込み側で税区分を直す前提）。
+
+# 支払方法 → 相手勘定科目（貸方）。電子マネー・QR は現金同等物として
+# 現金に寄せ、振込は普通預金、不明・その他は現金に落とす。
+COUNTER_ACCOUNT_BY_PAYMENT = {
+    "現金": "現金",
+    "クレジットカード": "未払金",
+    "電子マネー・QR": "現金",
+    "振込": "普通預金",
+    "不明": "現金",
+}
+
+
+def counter_account_for_payment(payment_method) -> str:
+    """支払方法から相手勘定科目（貸方）を返す。未知の値は現金。"""
+    return COUNTER_ACCOUNT_BY_PAYMENT.get(clean_text(payment_method), "現金")
+
+
+def _coerce_tax_rate(value) -> int:
+    """画面レコードの税率を 10 / 8 / 0 に寄せる（読めない値は 10）。"""
+    try:
+        rate = int(float(value))
+    except (TypeError, ValueError):
+        return 10
+    return rate if rate in (0, 8, 10) else 10
+
+
+def _journal_entry_from_record(record: dict) -> dict:
+    """画面レコード1件を仕訳CSV共通の中間形にする。"""
+    date = normalize_date(record.get("日付"), default="")
+    if date:
+        date = date.replace("-", "/")
+    else:
+        date = clean_text(record.get("日付"))
+    return {
+        "date": date,
+        "debit_account": clean_text(record.get("勘定科目")) or "雑費",
+        "credit_account": counter_account_for_payment(record.get("支払方法")),
+        "amount": parse_yen(record.get("税込金額")),
+        "tax_amount": parse_yen(record.get("消費税額")),
+        "tax_rate": _coerce_tax_rate(record.get("税率(%)")),
+        "store": clean_text(record.get("取引先・店名")),
+        "summary": clean_text(record.get("摘要・品目")),
+        "invoice_no": clean_text(record.get("インボイス番号")),
+    }
+
+
+def _csv_bytes(rows: list[list]) -> bytes:
+    """行リストを CSV（CRLF・cp932）にする。会計ソフト側の想定は Windows
+    環境が中心なので、3形式とも Shift_JIS 系で出す。"""
+    text = io.StringIO()
+    writer = csv.writer(text, lineterminator="\r\n")
+    for row in rows:
+        writer.writerow(row)
+    return text.getvalue().encode("cp932", errors="replace")
+
+
+def _truncate_east_asian_width(text: str, max_width: int) -> str:
+    """半角幅（全角=2）で max_width までに切り詰める（弥生の桁数制限用）。"""
+    result = []
+    width = 0
+    for ch in text:
+        ch_width = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+        if width + ch_width > max_width:
+            break
+        result.append(ch)
+        width += ch_width
+    return "".join(result)
+
+
+def _invoice_memo(invoice_no: str) -> str:
+    """インボイス登録番号を落とさないためのメモ文（番号がある場合のみ）。"""
+    return f"インボイス番号: {invoice_no}" if invoice_no else ""
+
+
+# --- freee 会計（仕訳帳形式） ---
+
+FREEE_JOURNAL_HEADER = [
+    "日付", "伝票番号", "決算整理仕訳",
+    "借方勘定科目", "借方科目コード", "借方補助科目", "借方取引先",
+    "借方取引先コード", "借方部門", "借方品目", "借方メモタグ",
+    "借方セグメント1", "借方セグメント2", "借方セグメント3",
+    "借方金額", "借方税区分", "借方税額",
+    "貸方勘定科目", "貸方科目コード", "貸方補助科目", "貸方取引先",
+    "貸方取引先コード", "貸方部門", "貸方品目", "貸方メモタグ",
+    "貸方セグメント1", "貸方セグメント2", "貸方セグメント3",
+    "貸方金額", "貸方税区分", "貸方税額",
+    "摘要",
+]
+
+
+def _freee_tax_category(tax_rate: int, *, debit: bool) -> str:
+    """freee の税区分名（税区分名＋税率サフィックスの公式表記）。"""
+    if not debit:
+        return "対象外"
+    if tax_rate == 10:
+        return "課対仕入10%"
+    if tax_rate == 8:
+        return "課対仕入8%（軽）"
+    return "対象外"
+
+
+def build_freee_journal_csv(records: list[dict]) -> bytes:
+    """freee 会計の仕訳帳形式 CSV（[表題行]／[明細行]マーカー付き）。
+
+    出典: freee ヘルプセンター「他社会計ソフトから仕訳データを移行する」
+    と同ページの公式テンプレート（仕訳インポート Shift-JIS）のヘッダ行。
+    金額は税込で入れ、取り込み時に「全ての金額が内税（税込）」を選ぶ前提。
+    """
+    rows = [["[表題行]"] + FREEE_JOURNAL_HEADER]
+    entries = [
+        _journal_entry_from_record(rec)
+        for rec in records or []
+        if isinstance(rec, dict)
+    ]
+    for index, entry in enumerate(entries, start=1):
+        summary = entry["summary"]
+        memo = _invoice_memo(entry["invoice_no"])
+        if memo:
+            summary = f"{summary}（{memo}）" if summary else memo
+        rows.append([
+            "[明細行]",
+            entry["date"],
+            str(index),  # 伝票番号: 1件ずつ別番号にして単一仕訳として取り込む
+            "",  # 決算整理仕訳
+            entry["debit_account"],
+            "",  # 借方科目コード
+            "",  # 借方補助科目
+            entry["store"],  # 借方取引先
+            "",  # 借方取引先コード
+            "",  # 借方部門
+            "",  # 借方品目
+            "",  # 借方メモタグ
+            "", "", "",  # 借方セグメント1〜3
+            str(entry["amount"]),
+            _freee_tax_category(entry["tax_rate"], debit=True),
+            str(entry["tax_amount"]),
+            entry["credit_account"],
+            "",  # 貸方科目コード
+            "",  # 貸方補助科目
+            "",  # 貸方取引先
+            "",  # 貸方取引先コード
+            "",  # 貸方部門
+            "",  # 貸方品目
+            "",  # 貸方メモタグ
+            "", "", "",  # 貸方セグメント1〜3
+            str(entry["amount"]),
+            _freee_tax_category(entry["tax_rate"], debit=False),
+            "0",  # 貸方税額（対象外なので 0。公式サンプルと同じ）
+            summary[:1024],
+        ])
+    return _csv_bytes(rows)
+
+
+# --- マネーフォワード クラウド会計・確定申告（仕訳帳形式） ---
+
+MF_JOURNAL_HEADER = [
+    "取引No", "取引日",
+    "借方勘定科目", "借方補助科目", "借方部門", "借方取引先",
+    "借方税区分", "借方インボイス", "借方金額(円)", "借方税額",
+    "貸方勘定科目", "貸方補助科目", "貸方部門", "貸方取引先",
+    "貸方税区分", "貸方インボイス", "貸方金額(円)", "貸方税額",
+    "摘要", "仕訳メモ", "タグ", "MF仕訳タイプ", "決算整理仕訳",
+    "作成日時", "作成者", "最終更新日時", "最終更新者",
+]
+
+
+def _mf_tax_category(tax_rate: int, *, debit: bool) -> str:
+    """マネーフォワードの税区分名称（公式の税区分一覧の正式名称）。"""
+    if not debit:
+        return "対象外"
+    if tax_rate == 10:
+        return "課税仕入 10%"
+    if tax_rate == 8:
+        return "課税仕入 (軽)8%"
+    return "対象外仕入"
+
+
+def build_mf_journal_csv(records: list[dict]) -> bytes:
+    """マネーフォワード クラウド会計・確定申告の仕訳帳形式 CSV。
+
+    出典: マネーフォワード クラウド確定申告サポート「「仕訳帳」を
+    インポートする」の項目リスト（A〜AA列。クラウド会計と共通の形式）。
+    税額の列は同ガイドの指示どおり 0 にする（税額は税区分から
+    マネーフォワード側で計算されるため、金額は税込で入れる）。
+    """
+    rows = [MF_JOURNAL_HEADER]
+    entries = [
+        _journal_entry_from_record(rec)
+        for rec in records or []
+        if isinstance(rec, dict)
+    ]
+    for index, entry in enumerate(entries, start=1):
+        rows.append([
+            str(index),  # 取引No: 1件ずつ別番号にして単一仕訳として取り込む
+            entry["date"],
+            entry["debit_account"],
+            "",  # 借方補助科目
+            "",  # 借方部門
+            entry["store"],  # 借方取引先
+            _mf_tax_category(entry["tax_rate"], debit=True),
+            "",  # 借方インボイス（空欄は「適格」判定）
+            str(entry["amount"]),
+            "0",  # 借方税額（ガイド指示: 0 か空欄）
+            entry["credit_account"],
+            "",  # 貸方補助科目
+            "",  # 貸方部門
+            "",  # 貸方取引先
+            _mf_tax_category(entry["tax_rate"], debit=False),
+            "",  # 貸方インボイス
+            str(entry["amount"]),
+            "0",  # 貸方税額
+            entry["summary"][:200],
+            _invoice_memo(entry["invoice_no"])[:200],
+            "",  # タグ
+            "",  # MF仕訳タイプ（未入力は「インポート」種別になる）
+            "",  # 決算整理仕訳
+            "", "", "", "",  # 作成日時・作成者・最終更新日時・最終更新者（未使用）
+        ])
+    return _csv_bytes(rows)
+
+
+# --- 弥生会計（仕訳日記帳インポート形式） ---
+
+YAYOI_JOURNAL_COLUMNS = 25
+
+
+def _yayoi_tax_category(tax_rate: int, *, debit: bool) -> str:
+    """弥生の税区分の記述形式（税込経理・「込」表記）。"""
+    if not debit:
+        return "対象外"
+    if tax_rate == 10:
+        return "課対仕入込10%"
+    if tax_rate == 8:
+        return "課対仕入込軽減8%"
+    return "対象外"
+
+
+def build_yayoi_journal_csv(records: list[dict]) -> bytes:
+    """弥生会計の仕訳日記帳インポート形式 CSV（ヘッダなし・25項目）。
+
+    出典: 弥生サポート「仕訳データの項目と記述形式（弥生会計 05以降）」
+    と「課税方式別税区分・税計算区分一覧」。金額は税込の整数、税区分は
+    税込経理の記述形式（課対仕入込○%）を使う前提。
+    摘要は半角64桁・仕訳メモは半角180桁で切り捨てられるため先に丸める。
+    """
+    rows = []
+    entries = [
+        _journal_entry_from_record(rec)
+        for rec in records or []
+        if isinstance(rec, dict)
+    ]
+    for entry in entries:
+        summary = " ".join(
+            part for part in (entry["store"], entry["summary"]) if part
+        )
+        rows.append([
+            "2000",  # 識別フラグ（伝票以外の仕訳データ）
+            "",  # 伝票No.
+            "",  # 決算（通常仕訳）
+            entry["date"],
+            entry["debit_account"],
+            "",  # 借方補助科目
+            "",  # 借方部門
+            _yayoi_tax_category(entry["tax_rate"], debit=True),
+            str(entry["amount"]),
+            str(entry["tax_amount"]),
+            entry["credit_account"],
+            "",  # 貸方補助科目
+            "",  # 貸方部門
+            _yayoi_tax_category(entry["tax_rate"], debit=False),
+            str(entry["amount"]),
+            "0",  # 貸方税金額（対象外なので 0）
+            _truncate_east_asian_width(summary, 64),
+            "",  # 番号
+            "",  # 期日
+            "0",  # タイプ（0: 仕訳データ）
+            "",  # 生成元
+            _truncate_east_asian_width(
+                _invoice_memo(entry["invoice_no"]), 180
+            ),
+            "",  # 付箋1
+            "",  # 付箋2
+            "no",  # 調整（チェックなし）
+        ])
+    return _csv_bytes(rows)
+
+
+# UI から形式キーで引くための対応表（表示名・ファイル名の接尾辞・ビルダー）
+JOURNAL_CSV_FORMATS = {
+    "freee": ("freee会計", "freee", build_freee_journal_csv),
+    "mf": ("マネーフォワード", "mf", build_mf_journal_csv),
+    "yayoi": ("弥生会計", "yayoi", build_yayoi_journal_csv),
+}
+
+
+def build_journal_csv(records: list[dict], format_key: str) -> bytes:
+    """形式キー（freee / mf / yayoi）で仕訳CSVを作る。未知のキーは freee。"""
+    builder = JOURNAL_CSV_FORMATS.get(format_key, JOURNAL_CSV_FORMATS["freee"])[2]
+    return builder(records)
