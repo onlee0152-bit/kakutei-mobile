@@ -265,5 +265,156 @@ class AnalyzePassesHintsTest(unittest.TestCase):
             self.assertIn("JR東日本: 旅費交通費", prompt)
 
 
+class PerPersonDiningRuleTest(unittest.TestCase):
+    """飲食の1人あたり1万円ルール（2026-12-10追加、2024年改正）。
+
+    人数が読めれば税込合計÷人数で 会議費/接待交際費 を振り分け、
+    読めなければ人数を推測せず、合計1万円超の飲食は要確認にする。
+    """
+
+    def test_prompt_asks_for_party_count(self):
+        prompt = receipt_prompt()
+        self.assertIn("party_count", prompt)
+        self.assertIn("1人あたり", prompt)
+        self.assertIn("10,000円", prompt)
+
+    def test_schema_has_optional_party_count(self):
+        schema = receipt_schema()
+        self.assertIn("party_count", schema["properties"])
+        self.assertNotIn("party_count", schema["required"])
+
+    def _dining(self, amount, party_count, category="会議費"):
+        return normalize_receipt(
+            {
+                **BASE,
+                "store": "レストラン",
+                "category": category,
+                "amount": amount,
+                "party_count": party_count,
+            }
+        )
+
+    def test_per_person_within_limit_is_meeting(self):
+        item = self._dining(18000, 2)
+        self.assertEqual(item["category"], "会議費")
+        self.assertEqual(item["party_count"], 2)
+
+    def test_per_person_exactly_limit_is_meeting(self):
+        item = self._dining(30000, 3)
+        self.assertEqual(item["category"], "会議費")
+
+    def test_per_person_over_limit_is_entertainment(self):
+        item = self._dining(24000, 2)
+        self.assertEqual(item["category"], "接待交際費")
+
+    def test_model_entertainment_can_move_to_meeting(self):
+        item = self._dining(9000, 1, category="接待交際費")
+        self.assertEqual(item["category"], "会議費")
+
+    def test_unknown_party_count_over_limit_flags_review(self):
+        item = self._dining(30000, 0)
+        self.assertEqual(item["category"], "会議費")
+        self.assertEqual(item["category_confidence"], "low")
+        self.assertTrue(item["needs_review"])
+
+    def test_unknown_party_count_within_limit_is_not_flagged(self):
+        # 合計1万円以下なら人数にかかわらず1人あたりも1万円以下
+        item = self._dining(8000, 0)
+        self.assertFalse(item["needs_review"])
+
+    def test_non_dining_category_is_untouched(self):
+        item = normalize_receipt({**BASE, "amount": 30000, "party_count": 2})
+        self.assertEqual(item["category"], "消耗品費")
+        self.assertFalse(item["needs_review"])
+
+    def test_invalid_party_count_is_unknown(self):
+        item = self._dining(30000, "3名")
+        self.assertEqual(item["party_count"], 0)
+        self.assertTrue(item["needs_review"])
+
+    def test_per_person_just_over_limit_is_entertainment(self):
+        # 1人あたり 10,001 円（境界のすぐ上）は接待交際費
+        item = self._dining(20002, 2)
+        self.assertEqual(item["category"], "接待交際費")
+
+    def test_rule_clears_review_when_party_count_known(self):
+        # 人数が読めればルールで科目が確定するため、モデルが low を返して
+        # いても要確認にしない
+        item = normalize_receipt(
+            {
+                **BASE,
+                "store": "レストラン",
+                "category": "接待交際費",
+                "category_confidence": "low",
+                "amount": 18000,
+                "party_count": 2,
+            }
+        )
+        self.assertEqual(item["category"], "会議費")
+        self.assertFalse(item["needs_review"])
+
+    def test_rule_clears_review_when_party_count_known_over_limit(self):
+        item = normalize_receipt(
+            {
+                **BASE,
+                "store": "レストラン",
+                "category": "会議費",
+                "category_confidence": "low",
+                "amount": 24000,
+                "party_count": 2,
+            }
+        )
+        self.assertEqual(item["category"], "接待交際費")
+        self.assertFalse(item["needs_review"])
+
+    def test_unknown_party_total_exactly_limit_is_meeting(self):
+        # 合計ちょうど10,000円なら人数にかかわらず1人あたりも10,000円以下。
+        # モデルが接待交際費を選んでいても会議費に確定し直し、要確認にしない
+        item = self._dining(10000, 0, category="接待交際費")
+        self.assertEqual(item["category"], "会議費")
+        self.assertFalse(item["needs_review"])
+
+    def test_unknown_party_total_just_over_limit_flags_review(self):
+        # 合計 10,001 円は人数次第で結論が変わるため、モデルの選択を
+        # 残したうえで要確認にする
+        item = self._dining(10001, 0, category="接待交際費")
+        self.assertEqual(item["category"], "接待交際費")
+        self.assertTrue(item["needs_review"])
+
+    def test_unknown_party_within_limit_clears_low(self):
+        # 合計1万円以下はルールで会議費が確定するため、モデル low でも
+        # 要確認にしない
+        item = normalize_receipt(
+            {
+                **BASE,
+                "store": "カフェ",
+                "category": "接待交際費",
+                "category_confidence": "low",
+                "amount": 8000,
+                "party_count": 0,
+            }
+        )
+        self.assertEqual(item["category"], "会議費")
+        self.assertFalse(item["needs_review"])
+
+    def test_negative_party_count_is_unknown(self):
+        item = self._dining(30000, -2)
+        self.assertEqual(item["party_count"], 0)
+        self.assertTrue(item["needs_review"])
+
+    def test_missing_party_count_is_unknown(self):
+        item = self._dining(30000, None)
+        self.assertEqual(item["party_count"], 0)
+        self.assertTrue(item["needs_review"])
+
+    def test_rule_does_not_clear_review_for_non_dining(self):
+        # 飲食以外の科目にはルールは介入しない（low のまま要確認を維持）
+        item = normalize_receipt(
+            {**BASE, "category_confidence": "low", "amount": 30000, "party_count": 2}
+        )
+        self.assertEqual(item["category"], "消耗品費")
+        self.assertTrue(item["needs_review"])
+
+
 if __name__ == "__main__":
     unittest.main()
