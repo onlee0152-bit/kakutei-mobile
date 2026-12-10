@@ -176,6 +176,8 @@ _UN_THEME_CSS = """
     }
     [data-testid="stHeader"],
     [data-testid="stToolbar"],
+    [data-testid="stDecoration"],
+    [data-testid="stStatusWidget"],
     [data-testid="stAppDeployButton"],
     #MainMenu,
     footer {
