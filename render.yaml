@@ -14,9 +14,10 @@ services:
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    # 2026-12-09 変更: Starter(0.5 CPU / 512MB) は画像処理のピークで OOM の懸念が
-    # 大きいため Standard(1 CPU / 2GB、月 $25) を初期値にする（render-migration-plan.md 参照）。
-    plan: standard
+    # 2026-12-10 変更: Kim の決定で当面は両サービスとも Starter（月 $7）。
+    # アプリ公開（2027-01 提出〜確定申告シーズン）に合わせて Standard へ戻す。
+    # Starter は 512MB のため、画像処理ピークの OOM には引き続き注意。
+    plan: starter
     region: singapore
     healthCheckPath: /_stcore/health
     autoDeployTrigger: commit
@@ -37,13 +38,13 @@ services:
       - key: PRO_APP_URL
         value: https://reshitoru.onrender.com/
   # レシー撮る（確定申告 Pro）。2026-12-10 追加。
-  # 画像処理（レシート一括 OCR）のピークを考え、UN と同じ Standard にする。
+  # 当面は UN と同じ Starter。アプリ公開に合わせて Standard へ上げる。
   - type: web
     name: reshitoru
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    plan: standard
+    plan: starter
     region: singapore
     healthCheckPath: /_stcore/health
     autoDeployTrigger: commit
@@ -101,4 +102,11 @@ envVarGroups:
       - key: TEST_EMAILS
         sync: false
       - key: ADMIN_MONITOR_ENABLED
+        sync: false
+      # 2026-12-10 追加: Pro のアクセスコード（Pro の Streamlit Secrets にのみ存在）
+      - key: PRO_PASSCODES
+        sync: false
+      - key: PRO_PASSCODE
+        sync: false
+      - key: ACCESS_CODE
         sync: false
