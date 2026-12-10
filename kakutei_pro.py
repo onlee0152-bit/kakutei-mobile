@@ -499,9 +499,44 @@ _PRO_THEME_CSS = """
         background: #FFFFFF;
         border: 1px solid #EAE5DC;
         border-radius: 18px;
-        padding: 10px 14px 6px;
+        padding: 12px 16px 16px;
     }
-    /* --- メニュー（セクション一覧）: 大きな行で押しやすく --- */
+    /* --- メニュー: 左からかぶさるドロワー（本文を押し下げない） ---
+       ☰ を押すと画面左に固定されたドロワーが本文の上に重なって開く。
+       上部バーはドロワーより手前に残し、☰ の再押下でも閉じられるように
+       する（ドロワー内にも「✕ 閉じる」の行がある）。
+       背景側は半透明の幕で覆って触れないようにし、開いている間は
+       背後のスクロールを止める（:has が使えるブラウザのみ）。 */
+    .st-key-pro_topbar {
+        position: relative;
+        z-index: 999995;
+    }
+    body:has(.st-key-pro_menu)::after {
+        content: "";
+        position: fixed;
+        inset: 0;
+        background: rgba(36, 31, 26, 0.32);
+        z-index: 999980;
+    }
+    body:has(.st-key-pro_menu) {
+        overflow: hidden !important;
+    }
+    [data-testid="stAppViewContainer"]:has(.st-key-pro_menu) {
+        overflow: hidden !important;
+    }
+    .st-key-pro_menu {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: min(82vw, 340px);
+        height: 100dvh;
+        z-index: 999990;
+        background: #FBF9F5;
+        border-right: 1px solid #E7E2D9;
+        box-shadow: 8px 0 32px rgba(36, 31, 26, 0.18);
+        padding: 84px 16px 24px;
+        overflow-y: auto;
+    }
     .st-key-pro_menu [data-testid="stButton"] button {
         min-height: 3.6rem;
         border-radius: 14px !important;
@@ -513,6 +548,15 @@ _PRO_THEME_CSS = """
         border: 1px solid #E3DCCE !important;
         color: #221E19;
         box-shadow: none;
+    }
+    /* ドロワー先頭の「閉じる」行だけ静かな見た目にする */
+    .st-key-pro_menu .st-key-pro_menu_close button {
+        min-height: 2.6rem;
+        background: transparent !important;
+        border: none !important;
+        color: #655C50;
+        font-size: 0.95rem;
+        margin-bottom: 0.6rem;
     }
     /* --- 段階ラベル（1 撮影 / 2 状態 / 3 出力）: 流れを読むための最小限 --- */
     .pro-step-label {
@@ -529,8 +573,9 @@ _PRO_THEME_CSS = """
         font-size: var(--un-fs-body);
         font-weight: 600;
         color: #221E19;
-        line-height: 1.6;
-        margin-bottom: 2px;
+        line-height: 1.5;
+        margin: 0;
+        padding-bottom: 4px;
     }
     /* --- メイン画面のボタン統一（st.button 側） ---
        出力＝1次（濃い塗り）、状態ゾーンの再試行と各セクションの
@@ -2759,9 +2804,11 @@ with st.container(key="pro_topbar"):
         [1, 3, 1.5], vertical_alignment="center"
     )
     if _menu_col.button("☰", key="pro_top_menu", width="stretch"):
-        st.session_state["pro_menu_open"] = not st.session_state.get(
-            "pro_menu_open", False
-        )
+        _opening = not st.session_state.get("pro_menu_open", False)
+        st.session_state["pro_menu_open"] = _opening
+        if _opening:
+            # ドロワーと招待パネルが重ならないよう、開くときは招待を閉じる
+            st.session_state["pro_invite_open"] = False
         st.rerun()
     _brand_col.markdown(
         '<div class="pro-topbar-brand">レシー撮る</div>', unsafe_allow_html=True
@@ -2775,14 +2822,18 @@ with st.container(key="pro_topbar"):
 if logged_in and st.session_state.get("pro_invite_open"):
     render_referral_section()
 
-# ☰ メニューは画面を切り替えず、上部バーのすぐ下にパネルとして開く。
-# 開いている間も今いるセクションはそのまま下に残り、もう一度 ☰ を
-# 押せばパネルだけが閉じてメイン画面に戻る。行を選ぶとそのセクション
-# へ移動してパネルは閉じる。出力へはメイン画面の撮影ブロック下の
-# 「3 出力」ボタンを基本の動線にする（メニューの行には入れない）。
+# ☰ メニューは左からかぶさるドロワー（_PRO_THEME_CSS で .st-key-pro_menu
+# を position: fixed にして本文の上に重ねる。本文は押し下げない）。
+# 先頭の「✕ 閉じる」か、上部バーの ☰ の再押下で閉じる。行を選ぶと
+# そのセクションへ移動してドロワーは閉じる。出力へはメイン画面の
+# 撮影ブロック下の「出力」ボタンを基本の動線にする（ドロワーの行には
+# 入れない）。
 if st.session_state.get("pro_menu_open"):
     with st.container(key="pro_menu"):
-        if st.button("登録", key="pro_menu_input", width="stretch"):
+        if st.button("✕ 閉じる", key="pro_menu_close", width="stretch"):
+            st.session_state["pro_menu_open"] = False
+            st.rerun()
+        if st.button("メイン登録", key="pro_menu_input", width="stretch"):
             st.session_state["pro_section"] = "input"
             st.session_state["pro_menu_open"] = False
             st.rerun()
@@ -2829,8 +2880,8 @@ if _claim_note:
     else:
         st.info(_text)
 
-# セクションは上部バーの下に開く ☰ パネル（上のブロック）で切り替える。
-# パネルが開いていても、今いるセクションはそのまま下に表示され続ける。
+# セクションは左ドロワー（上のブロック）で切り替える。ドロワーが
+# 開いていても、今いるセクションはそのまま下に表示され続ける。
 _section = st.session_state.get("pro_section", "input")
 
 if _section == "input":
@@ -2955,9 +3006,14 @@ if _section == "input":
         else:
             st.error(text)
 
-# メイン画面の基本動線：撮影ブロック（＋結果表示）の下から出力へ進む
+# メイン画面の基本動線：撮影ブロック（＋結果表示）の下から出力へ進む。
+# 段階ラベルは「1 撮影」「2 状態」と同じ形でボタンの上に置き、
+# ボタンの文字は「出力」だけにする。
 if _section == "input":
-    if st.button("3 出力", key="pro_goto_export", width="stretch"):
+    st.markdown(
+        '<div class="pro-step-label">3 出力</div>', unsafe_allow_html=True
+    )
+    if st.button("出力", key="pro_goto_export", width="stretch"):
         st.session_state["pro_section"] = "export"
         st.rerun()
 
