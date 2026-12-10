@@ -515,8 +515,11 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
 
-        self.assertIn("レシートを撮るだけ。確定申告の「あとでやる」をゼロに。", text)
+        # ログイン後のメインでは大きなヒーローカードは出さず、会員状態は
+        # 1行のピルだけにする（撮影ブロックと「出力」ボタンを画面内に収めるため）
+        self.assertNotIn("レシートを撮るだけ。確定申告の「あとでやる」をゼロに。", text)
         self.assertIn("UN Member", text)
+        self.assertIn("UN メンバーシップ有効中（月額プラン）", text)
         self.assertNotIn("UNログイン", text)
 
         # 契約管理まわりはメインに出さず、アカウント・設定セクションに寄せる
