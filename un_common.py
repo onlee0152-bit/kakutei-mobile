@@ -1239,6 +1239,43 @@ def auth_error_hint(message) -> str:
     return raw
 
 
+# 解析（OCR）まわりの例外は、API の生応答（"503 UNAVAILABLE {'error': ...}" の
+# ような JSON 混じりの原文）をそのまま画面に出さない。混雑・一時障害かどうか
+# だけ原文から判定し、利用者向けの短い文言に置き換える（原文はログ側で見る）。
+_OCR_BUSY_MARKERS = (
+    "503",
+    "unavailable",
+    "high demand",
+    "overloaded",
+    "resource_exhausted",
+    "429",
+    "too many requests",
+    "rate limit",
+    "deadline exceeded",
+    "timed out",
+)
+
+
+def ocr_error_is_busy(exc) -> bool:
+    """解析例外が「混雑・一時障害」系かどうか（原文には出さない判定専用）。"""
+    raw = clean_text(exc).lower()
+    return any(marker in raw for marker in _OCR_BUSY_MARKERS)
+
+
+def friendly_ocr_error(exc) -> str:
+    """Gemini 等の解析例外を、画面に出せる利用者向け文言に変える。
+
+    戻り値は「理由」だけ（ファイル名は呼び出し側で付ける）。
+    混雑・一時障害なら「少し待ってから」、それ以外は画像の確認を促す。
+    """
+    if ocr_error_is_busy(exc):
+        return (
+            "混み合っているため読み取れませんでした。"
+            "少し待ってから、もう一度お試しください。"
+        )
+    return "読み取れませんでした。画像を確認して、もう一度お試しください。"
+
+
 # ==========================================
 # B段階: 日次の目安・初期設定の判定・パスワード再設定・法的表示
 # ==========================================

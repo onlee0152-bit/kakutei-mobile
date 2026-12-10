@@ -40,6 +40,7 @@ from un_common import (
     dedupe_row_hashes,
     find_similar_transactions,
     format_jst_datetime,
+    friendly_ocr_error,
     ios_download_note,
     is_missing,
     legal_markdown,
@@ -2358,7 +2359,8 @@ def _store_receipt_batch(entries: list[dict], email: str, df_all, keep_image: bo
     for index, entry in enumerate(entries):
         prep = entry["prep"]
         if entry.get("error") is not None:
-            outcomes[index] = (None, 0, str(entry["error"]))
+            # API の生応答（503 等）は出さず、利用者向け文言に変える
+            outcomes[index] = (None, 0, friendly_ocr_error(entry["error"]))
             continue
         record = receipt_to_record(entry["parsed"])
         if parse_yen(record.get("税込金額")) <= 0:
@@ -3776,7 +3778,12 @@ with tab_capture:
                                 keep_image=bool(keep_val),
                             )
                         except Exception as exc:
-                            record, added, error = None, 0, str(exc)
+                            # API の生応答（503 等）は出さず、利用者向け文言＋ファイル名だけ
+                            record, added, error = (
+                                None,
+                                0,
+                                f"{cam_file.name}: {friendly_ocr_error(exc)}",
+                            )
                     if error:
                         set_flash("warning", error)
                     elif added:
@@ -3844,9 +3851,12 @@ with tab_capture:
                             df_all,
                             keep_image=bool(keep_val),
                         )
-                    except Exception as exc:
+                    except Exception:
                         # 保存側の想定外エラーでも画面を落とさず、件ごとの失敗として出す
-                        outcomes = [(None, 0, str(exc))] * len(entries)
+                        # （例外の原文は出さない）
+                        outcomes = [
+                            (None, 0, "保存できませんでした。もう一度お試しください。")
+                        ] * len(entries)
                     review_total = 0
                     for (uploaded, _raw), (_record, added, error) in zip(targets, outcomes):
                         added_total += int(added or 0)
@@ -4108,7 +4118,8 @@ with tab_import:
                     else:
                         st.warning("新規で保存できる履歴が見つかりませんでした。")
                 except Exception as exc:
-                    st.error(f"解析エラー: {exc}")
+                    # API の生応答（503 等）は出さず、利用者向け文言だけ出す
+                    st.error(friendly_ocr_error(exc))
 
         st.markdown('<div class="section-title">2. 入金（売上・報酬）の記録</div>', unsafe_allow_html=True)
         with st.form("income_form", clear_on_submit=True):

@@ -41,6 +41,7 @@ from un_common import (
     make_row_hash,
     membership_portal_note,
     normalize_date,
+    ocr_error_is_busy,
     parse_id_list,
     parse_yen,
     records_signature,
@@ -238,7 +239,7 @@ _PRO_THEME_CSS = """
         border-radius: 26px;
         margin-bottom: 0;
         border: 1px solid #EAE5DC;
-        box-shadow: 0 10px 26px rgba(36, 31, 26, 0.05);
+        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.03);
     }
     .pro-brand {
         font-family: 'Cormorant Garamond', Georgia, serif;
@@ -293,7 +294,7 @@ _PRO_THEME_CSS = """
         border-radius: 26px;
         padding: 18px 16px 12px;
         margin: 14px 0 12px;
-        box-shadow: 0 10px 26px rgba(36, 31, 26, 0.04);
+        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.03);
     }
     .free-label {
         font-size: var(--un-fs-note);
@@ -352,7 +353,7 @@ _PRO_THEME_CSS = """
         border: 1px solid #EAE5DC;
         border-radius: 26px;
         padding: 18px 18px 20px;
-        box-shadow: 0 10px 26px rgba(36, 31, 26, 0.04);
+        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.03);
     }
     [data-testid="stForm"] [data-baseweb="input"],
     [data-testid="stForm"] [data-baseweb="base-input"],
@@ -409,12 +410,12 @@ _PRO_THEME_CSS = """
 
     /* --- 画面下のスポットライト（金持ちのキャッシュフロー） --- */
     .pro-spotlight {
-        background: linear-gradient(135deg, #fffdf9 0%, #f6f0e5 100%);
+        background: #fffdf9;
         border: 1px solid #e7dcc8;
         border-radius: 22px;
         padding: 24px 24px 22px;
         margin: 6px 0 2px;
-        box-shadow: 0 10px 26px rgba(46, 40, 36, 0.06);
+        box-shadow: 0 2px 8px rgba(46, 40, 36, 0.03);
     }
     .pro-spotlight-kicker {
         font-family: 'Cormorant Garamond', Georgia, serif;
@@ -436,6 +437,39 @@ _PRO_THEME_CSS = """
         line-height: 1.9;
         margin-top: 8px;
     }
+    /* --- 上部バー（1行：左にアプリ名・右に招待の小さなボタン） --- */
+    .st-key-pro_topbar [data-testid="stHorizontalBlock"] {
+        flex-wrap: nowrap !important;
+        align-items: center;
+    }
+    .st-key-pro_topbar [data-testid="stColumn"] {
+        min-width: 0 !important;
+    }
+    .pro-topbar-brand {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: #221E19;
+        white-space: nowrap;
+    }
+    .st-key-pro_topbar [data-testid="stButton"] {
+        text-align: right;
+    }
+    .st-key-pro_topbar [data-testid="stButton"] button {
+        min-height: 38px;
+        padding: 4px 10px;
+        background: #FFFFFF;
+        border: 1px solid #E3DCCE !important;
+        color: #4B443B;
+        box-shadow: none;
+    }
+    /* --- 状態ゾーン（撮影ブロックと「出力」ボタンの間） --- */
+    .st-key-pro_status_zone {
+        background: #FFFFFF;
+        border: 1px solid #EAE5DC;
+        border-radius: 18px;
+        padding: 14px 16px 8px;
+    }
     /* --- メニュー（セクション一覧）: 大きな行で押しやすく --- */
     .st-key-pro_menu [data-testid="stButton"] button {
         min-height: 3.6rem;
@@ -443,6 +477,10 @@ _PRO_THEME_CSS = """
         justify-content: flex-start;
         text-align: left;
         margin-bottom: 0.5rem;
+        background: #FFFFFF;
+        border: 1px solid #E3DCCE !important;
+        color: #221E19;
+        box-shadow: none;
     }
     /* --- 友達紹介（招待リンク） --- */
     .referral-copy {
@@ -503,7 +541,7 @@ _PRO_THEME_CSS = """
         background-size: cover;
         background-position: center 30%;
         border: 1px solid #E6DFD2;
-        box-shadow: 0 18px 40px rgba(36, 31, 26, 0.10);
+        box-shadow: 0 6px 18px rgba(36, 31, 26, 0.06);
     }
     .pro-photo-badge {
         position: absolute;
@@ -556,7 +594,7 @@ _PRO_THEME_CSS = """
         border-radius: 18px;
         padding: 10px 8px 10px;
         text-align: center;
-        box-shadow: 0 6px 18px rgba(36, 31, 26, 0.04);
+        box-shadow: 0 1px 4px rgba(36, 31, 26, 0.03);
     }
     .step-num {
         display: inline-flex;
@@ -2021,6 +2059,8 @@ def init_session():
         "up_key": 0,
         "pro_section": "input",
         "pro_menu_open": False,
+        "ocr_status": None,
+        "ocr_failed": [],
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -2455,20 +2495,150 @@ def _analyze_uploads_parallel(preps: list) -> list:
     return results
 
 
+def _remember_ocr_failure(prep: dict, busy: bool) -> None:
+    """読み取りに失敗したファイルを、状態ゾーンで再試行できるよう保持する。
+
+    保持するのは prep（最適化済みバイト列）そのもの。再試行は解析から
+    やり直す。同じファイルが重なって溜まらないよう digest で寄せる。
+    """
+    failed = st.session_state.setdefault("ocr_failed", [])
+    for entry in failed:
+        if entry["prep"]["digest"] == prep["digest"]:
+            entry["busy"] = busy
+            return
+    failed.append({"prep": prep, "busy": busy})
+
+
+def _forget_ocr_failure(digest: str) -> None:
+    """登録できたファイルは再試行リストから外す。"""
+    failed = st.session_state.get("ocr_failed") or []
+    st.session_state["ocr_failed"] = [
+        entry for entry in failed if entry["prep"]["digest"] != digest
+    ]
+
+
+def _settle_ocr_batch(preps, results) -> None:
+    """解析済みバッチを登録し、状態ゾーン（ocr_status / ocr_failed）を更新する。
+
+    成功分は登録＋UN 同期（まとめて 1 回）。失敗分は ocr_failed に保持し、
+    状態ゾーンから再試行できるようにする。混雑エラーも赤いボックスには
+    せず、状態ゾーンの「混み合っています」状態として出す（render_status_zone）。
+    """
+    rows_to_sync = []
+    successes = []
+    for prep, result in zip(preps, results):
+        if not result.get("ok"):
+            _remember_ocr_failure(prep, ocr_error_is_busy(result.get("error")))
+            continue
+        try:
+            row = _register_prepared(prep, result["parsed"])
+        except Exception:
+            _remember_ocr_failure(prep, busy=False)
+            continue
+        _forget_ocr_failure(prep["digest"])
+        rows_to_sync.append(row)
+        successes.append(row)
+    un_note = _sync_rows_to_un(rows_to_sync)
+    status = {"ok": len(successes), "detail": ""}
+    if len(successes) == 1 and len(preps) == 1:
+        row = successes[0]
+        review_note = "（科目は要確認：出力で直せます）" if row.get("要確認") else ""
+        status["detail"] = (
+            f"{row['日付']} / {row['取引先・店名']} / {row['勘定科目']} / "
+            f"¥{row['税込金額']:,}{review_note}{un_note}"
+        )
+    elif successes:
+        total_amount = sum(parse_yen(r["税込金額"]) for r in successes)
+        detail = f"合計 ¥{total_amount:,}{un_note}"
+        review_count = sum(1 for r in successes if r.get("要確認"))
+        if review_count:
+            detail += f" ／ うち {review_count} 件は科目が要確認です（出力で直せます）"
+        status["detail"] = detail
+    st.session_state["ocr_status"] = status
+
+
+def _retry_ocr_failed() -> None:
+    """状態ゾーンに残した失敗分を、無料枠の範囲でもう一度読み取る。"""
+    entries = st.session_state.get("ocr_failed") or []
+    if not entries:
+        return
+    targets = []
+    reserved = monthly_used()
+    for entry in entries:
+        if not st.session_state["is_pro"] and is_monthly_limit_reached(
+            reserved, FREE_MONTHLY_LIMIT
+        ):
+            break
+        reserved += 1  # 試す分だけ無料枠を数える（逐次版の判定に合わせる）
+        targets.append(entry["prep"])
+    if not targets:
+        st.session_state["last_status"] = (
+            "warning",
+            monthly_limit_reached_text(FREE_MONTHLY_LIMIT),
+        )
+        return
+    results = _analyze_uploads_parallel(targets)
+    _settle_ocr_batch(targets, results)
+    st.rerun()
+
+
+def render_status_zone() -> None:
+    """撮影ブロックと「出力」ボタンの間にある状態ゾーン。
+
+    読み取りの完了件数と失敗分をここに集約する。混雑（503 等）も
+    エラーボックスにはせず、このゾーンの状態として出す。失敗した
+    ファイルは保持してあり、ここのボタンから再試行できる。
+    """
+    status = st.session_state.get("ocr_status") or {}
+    failed = st.session_state.get("ocr_failed") or []
+    total = len(st.session_state["records"])
+    if not status and not failed and total == 0:
+        return
+    with st.container(key="pro_status_zone"):
+        if status.get("ok"):
+            st.markdown(f"**読み取り完了：{status['ok']} 件を登録しました**")
+            if status.get("detail"):
+                st.caption(status["detail"])
+        elif not failed:
+            st.markdown(f"**登録済み {total} 件**")
+        if failed:
+            names = "、".join(entry["prep"]["name"] for entry in failed[:5])
+            if len(failed) > 5:
+                names += f" ほか {len(failed) - 5} 件"
+            if any(entry["busy"] for entry in failed):
+                st.markdown(
+                    "**混み合っています。少し待ってからもう一度お試しください。**"
+                )
+            else:
+                st.markdown(
+                    "**読み取れなかったものがあります。"
+                    "画像を確認して、もう一度お試しください。**"
+                )
+            st.caption(f"対象：{names}")
+            if st.button("もう一度読み取る", key="pro_ocr_retry", width="stretch"):
+                _retry_ocr_failed()
+
+
+def _register_one_prep(prep: dict) -> None:
+    """準備済み1件を読み取って登録し、状態ゾーンに結果を置く（失敗は例外）。"""
+    parsed = analyze_receipt(prep["payload_bytes"], mime_type=prep["mime_type"])
+    row = _register_prepared(prep, parsed)
+    un_note = _sync_rows_to_un([row])
+    review_note = "（科目は要確認：出力で直せます）" if row.get("要確認") else ""
+    st.session_state["ocr_status"] = {
+        "ok": 1,
+        "detail": (
+            f"{row['日付']} / {row['取引先・店名']} / {row['勘定科目']} / "
+            f"¥{row['税込金額']:,}{review_note}{un_note}"
+        ),
+    }
+
+
 def register_file(uploaded_file):
     prep = _prepare_upload(uploaded_file)
     if prep is None:
         return
-
-    parsed = analyze_receipt(prep["payload_bytes"], mime_type=prep["mime_type"])
-    row = _register_prepared(prep, parsed)
-    un_note = _sync_rows_to_un([row])
-    review_note = "（科目は要確認：出力タブで直せます）" if row.get("要確認") else ""
-
-    st.session_state["last_status"] = (
-        "success",
-        f"登録完了：{row['日付']} / {row['取引先・店名']} / {row['勘定科目']} / ¥{row['税込金額']:,}{review_note}{un_note}",
-    )
+    _register_one_prep(prep)
 
 
 # ==========================================
@@ -2488,6 +2658,30 @@ elif logged_in:
 else:
     status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ メール登録済み")
     status_badge = ""
+
+# 上部バー（1行だけ）：左に「☰」、真ん中にアプリ名（小さく）、右に「招待」。
+# どちらも小さなボタンに絞る（全幅にはしない）。招待パネルはこのバーの
+# すぐ下に開く（内容は友達紹介セクションと共通）。
+with st.container(key="pro_topbar"):
+    _menu_col, _brand_col, _invite_col = st.columns(
+        [1, 4, 1], vertical_alignment="center"
+    )
+    if _menu_col.button("☰", key="pro_top_menu", width="stretch"):
+        st.session_state["pro_menu_open"] = not st.session_state.get(
+            "pro_menu_open", False
+        )
+        st.rerun()
+    _brand_col.markdown(
+        '<div class="pro-topbar-brand">レシー撮る</div>', unsafe_allow_html=True
+    )
+    if logged_in:
+        if _invite_col.button("招待", key="pro_top_invite", width="stretch"):
+            st.session_state["pro_invite_open"] = not st.session_state.get(
+                "pro_invite_open", False
+            )
+            st.rerun()
+if logged_in and st.session_state.get("pro_invite_open"):
+    render_referral_section()
 
 st.markdown(
     f"""
@@ -2511,38 +2705,27 @@ if _claim_note:
     else:
         st.info(_text)
 
-# 上部バー：左に「☰ メニュー」、右に「招待」（ログイン中の人だけ）。
-# メイン画面の上部は本当に必要なものだけに絞る（装飾やバナーは足さない）。
-# 招待ボタンのすぐ下に、既存の紹介セクションをそのまま開く（内容は下部と共通）。
-_menu_col, _top_spacer, _invite_col = st.columns([1, 3, 1])
-if _menu_col.button("☰ メニュー", key="pro_top_menu", width="stretch"):
-    st.session_state["pro_menu_open"] = not st.session_state.get(
-        "pro_menu_open", False
-    )
-    st.rerun()
-if logged_in:
-    if _invite_col.button("招待", key="pro_top_invite", width="stretch"):
-        st.session_state["pro_invite_open"] = not st.session_state.get(
-            "pro_invite_open", False
-        )
-        st.rerun()
-    if st.session_state.get("pro_invite_open"):
-        render_referral_section()
-
-# セクションはメニューで切り替える（旧 st.tabs は廃止）。
-# メニューが開いている間はセクション一覧（大きな行）だけを出し、
-# 行を選ぶとそのセクションへ移動してメニューを閉じる。
-# 閉じている間は現在のセクションだけを描く。
-_show_menu = bool(st.session_state.get("pro_menu_open"))
+# セクションは ☰ メニューで切り替える。メイン（登録）画面には撮影の
+# 核心だけを置き、友達紹介・アカウントまわりはメニューの先に分ける。
+# 出力へはメイン画面の撮影ブロック下の「出力」ボタンを基本の動線にする
+# （メニューの行には入れない）。メニューが開いている間は大きな行の
+# 一覧だけを出し、行を選ぶとそのセクションへ移動してメニューを閉じる
+# （☰ をもう一度押しても閉じる）。
 _section = st.session_state.get("pro_section", "input")
+_show_menu = bool(st.session_state.get("pro_menu_open"))
 if _show_menu:
     with st.container(key="pro_menu"):
         if st.button("登録", key="pro_menu_input", width="stretch"):
             st.session_state["pro_section"] = "input"
             st.session_state["pro_menu_open"] = False
             st.rerun()
-        if st.button("出力", key="pro_menu_export", width="stretch"):
-            st.session_state["pro_section"] = "export"
+        if logged_in:
+            if st.button("友達紹介", key="pro_menu_referral", width="stretch"):
+                st.session_state["pro_section"] = "referral"
+                st.session_state["pro_menu_open"] = False
+                st.rerun()
+        if st.button("アカウント・設定", key="pro_menu_account", width="stretch"):
+            st.session_state["pro_section"] = "account"
             st.session_state["pro_menu_open"] = False
             st.rerun()
 
@@ -2588,11 +2771,21 @@ if not _show_menu and _section == "input":
             if raw_check:
                 f_digest = hashlib.sha256(raw_check).hexdigest()
                 if f_digest not in st.session_state["processed_hashes"]:
-                    with st.spinner(f"解析中: {cam_file.name}"):
-                        try:
-                            register_file(cam_file)
-                        except Exception as exc:
-                            st.session_state["last_status"] = ("error", f"{cam_file.name}: {exc}")
+                    prep = _prepare_upload(cam_file)
+                    if prep is not None:
+                        with st.spinner(f"解析中: {cam_file.name}"):
+                            try:
+                                _register_one_prep(prep)
+                            except Exception as exc:
+                                # 失敗分は保持して状態ゾーンで再試行できるようにする
+                                # （API の生応答は出さない。混雑かどうかだけ覚える）
+                                _remember_ocr_failure(
+                                    prep, ocr_error_is_busy(exc)
+                                )
+                                st.session_state["ocr_status"] = {
+                                    "ok": 0,
+                                    "detail": "",
+                                }
             st.session_state["cam_key"] += 1
             st.rerun()
 
@@ -2629,56 +2822,14 @@ if not _show_menu and _section == "input":
                 preps.append(prep)
             if preps:
                 # 解析だけ並列（A）→ 登録は順次、UN 同期はまとめて 1 回（B）。
-                # 進み具合と完了分はその場で出す（D）。
+                # 進み具合はその場で出し（D）、結果は状態ゾーンに集約する。
                 results = _analyze_uploads_parallel(preps)
-                rows_to_sync = []
-                successes = []
-                errors = []
-                for prep, result in zip(preps, results):
-                    if not result.get("ok"):
-                        errors.append(f"{prep['name']}: {result.get('error')}")
-                        continue
-                    try:
-                        row = _register_prepared(prep, result["parsed"])
-                    except Exception as exc:
-                        errors.append(f"{prep['name']}: {exc}")
-                        continue
-                    rows_to_sync.append(row)
-                    successes.append(row)
-                un_note = _sync_rows_to_un(rows_to_sync)
+                _settle_ocr_batch(preps, results)
                 if limit_hit:
                     st.session_state["last_status"] = (
                         "warning",
                         monthly_limit_reached_text(FREE_MONTHLY_LIMIT),
                     )
-                elif successes:
-                    if len(successes) == 1 and not errors:
-                        # 1件だけのときは従来どおり明細つきの文言にする
-                        row = successes[0]
-                        review_note = (
-                            "（科目は要確認：出力タブで直せます）" if row.get("要確認") else ""
-                        )
-                        st.session_state["last_status"] = (
-                            "success",
-                            f"登録完了：{row['日付']} / {row['取引先・店名']} / "
-                            f"{row['勘定科目']} / ¥{row['税込金額']:,}{review_note}{un_note}",
-                        )
-                    else:
-                        total_amount = sum(parse_yen(r["税込金額"]) for r in successes)
-                        message = (
-                            f"登録完了：{len(successes)} 件（合計 ¥{total_amount:,}）{un_note}"
-                        )
-                        review_count = sum(1 for r in successes if r.get("要確認"))
-                        if review_count:
-                            message += (
-                                f" ／ うち {review_count} 件は科目が要確認です"
-                                "（出力タブで直せます）"
-                            )
-                        if errors:
-                            message += f" ／ {len(errors)} 件は読み取れませんでした"
-                        st.session_state["last_status"] = ("success", message)
-                elif errors:
-                    st.session_state["last_status"] = ("error", " / ".join(errors[:3]))
             elif limit_hit:
                 st.session_state["last_status"] = (
                     "warning",
@@ -2694,6 +2845,9 @@ if not _show_menu and _section == "input":
                 "画像も一緒にZIPへ保存したいときは、上の「画像もZIPに同梱する」をオンにしてから撮影してください。"
             )
 
+    # 状態ゾーン（撮影ブロックの下、「出力」ボタンの上）
+    render_status_zone()
+
     if st.session_state["last_status"]:
         level, text = st.session_state["last_status"]
         if level == "success":
@@ -2702,6 +2856,12 @@ if not _show_menu and _section == "input":
             st.warning(text)
         else:
             st.error(text)
+
+# メイン画面の基本動線：撮影ブロック（＋結果表示）の下から出力へ進む
+if not _show_menu and _section == "input":
+    if st.button("出力", key="pro_goto_export", width="stretch"):
+        st.session_state["pro_section"] = "export"
+        st.rerun()
 
 if not _show_menu and _section == "export":
     if not st.session_state["records"]:
@@ -2872,21 +3032,31 @@ if not _show_menu and _section == "export":
             st.session_state["detail_csv_bytes"] = None
             st.session_state["detail_csv_name"] = ""
             st.session_state["export_dirty"] = False
+            st.session_state["ocr_status"] = None
+            st.session_state["ocr_failed"] = []
             st.session_state["last_status"] = ("warning", "クリアしました。")
             st.rerun()
 
+    # 出力セクションから撮影（登録）へ戻る動線
+    if st.button("撮影に戻る", key="pro_back_to_input", width="stretch"):
+        st.session_state["pro_section"] = "input"
+        st.rerun()
+
 # ==========================================
-# 友達紹介（招待リンク）— ログイン中の人にだけ見せる
+# 友達紹介セクション（メニューから開く。ログイン中の人だけ）
 # ==========================================
-if logged_in:
+if not _show_menu and _section == "referral" and logged_in:
     render_referral_section()
 
 # ==========================================
-# 画面下：金持ちのキャッシュフロー（UN）のご案内
+# アカウント・設定セクション（メニューから開く）
+# UN のご案内・ステータス行・契約管理・ログインはこちらに寄せる
+# （メイン画面には撮影の核心だけを残す）。
 # ==========================================
-un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
+if not _show_menu and _section == "account":
+    un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
 
-st.markdown(
+    st.markdown(
     """
     <div class="pro-spotlight">
       <div class="pro-spotlight-kicker">UN — 金持ちのキャッシュフロー</div>
@@ -2895,169 +3065,169 @@ st.markdown(
     </div>
     """,
     unsafe_allow_html=True,
-)
-
-if logged_in:
-    if st.session_state["is_pro"]:
-        status_line = status_text
-    else:
-        status_line = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT)
-    st.markdown(
-        f'<div class="account-line">{html.escape(status_line)} ・ '
-        f'<span class="un-email">{safe_email_html(logged_email)}</span> ・ UN自動同期中</div>',
-        unsafe_allow_html=True,
-    )
-elif st.session_state.get("pro_free_email"):
-    st.markdown(
-        f'<div class="account-line">{html.escape(monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT))} ・ '
-        f'<span class="un-email">{safe_email_html(st.session_state["pro_free_email"])}</span>'
-        ' ・ 仮登録中（ログインするとクラウドに保存）</div>',
-        unsafe_allow_html=True,
     )
 
-st.link_button("金持ちのキャッシュフロー（UN）を開く", un_url, width="stretch")
-
-if logged_in:
-    with st.expander(
-        "アカウント管理・プラン変更 / ログアウト",
-        expanded=(
-            not st.session_state["is_pro"]
-            and is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT)
-        ),
-    ):
-        if not st.session_state["is_pro"]:
-            st.caption("UN メンバーシップ（年額 8,800円・2ヶ月分お得 ／ 月額 880円・税込）")
-            st.caption(
-                "1つの契約で「レシー撮る（枚数無制限）」と「UN｜金持ちのキャッシュフロー」の両方が使えます。"
-            )
-            yearly_url = build_checkout_url(
-                get_secret("STRIPE_URL_YEARLY", get_secret("STRIPE_URL")), logged_email
-            )
-            monthly_url = build_checkout_url(get_secret("STRIPE_URL_MONTHLY"), logged_email)
-            c_y, c_m = st.columns(2)
-            if yearly_url:
-                c_y.link_button("年額 8,800円（2ヶ月分お得）", yearly_url, width="stretch")
-            if monthly_url:
-                c_m.link_button("月額 880円", monthly_url, width="stretch")
-            if st.button("決済完了後にステータスを更新する", width="stretch"):
-                ok, plan_label, msg, kind = verify_email_subscription(logged_email)
-                if ok:
-                    st.session_state["is_pro"] = True
-                    st.session_state["pro_email"] = logged_email
-                    st.session_state["pro_plan_label"] = plan_label
-                    st.session_state["pro_membership_kind"] = kind
-                    st.session_state["last_status"] = ("success", msg)
-                    st.rerun()
-                else:
-                    st.info(msg)
+    if logged_in:
+        if st.session_state["is_pro"]:
+            status_line = status_text
         else:
-            kind = st.session_state.get("pro_membership_kind", "")
-            if kind and kind != MEMBERSHIP_STRIPE:
-                # モニター特別枠など Stripe で決済していない枠には請求管理リンクを出さない
-                st.caption(membership_portal_note(kind) or "現在の枠では Stripe 決済は不要です。")
-            else:
-                portal_url = get_secret("STRIPE_PORTAL_URL")
-                if portal_url:
-                    st.caption("お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちら")
-                    st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
-
-        st.markdown("**パスワード変更**")
-        fix_auth_autocomplete()
-        with st.form("pro_pw_change_form"):
-            _pro_new_pw = st.text_input("新しいパスワード（6文字以上）", type="password", key="pro_new_pw")
-            _pro_new_pw2 = st.text_input("新しいパスワード（確認用）", type="password", key="pro_new_pw2")
-            _pro_pw_submit = st.form_submit_button("パスワードを変更する", width="stretch")
-        if _pro_pw_submit:
-            if len(str(_pro_new_pw or "")) < 6:
-                st.warning("パスワードは6文字以上で設定してください。")
-            elif _pro_new_pw != _pro_new_pw2:
-                st.warning("確認用パスワードが一致していません。")
-            else:
-                try:
-                    un_change_password(st.session_state.get("un_access_token", ""), _pro_new_pw)
-                    st.success("パスワードを変更しました。次回からは新しいパスワードでログインしてください。")
-                except Exception as exc:
-                    st.error(f"変更できませんでした：{auth_error_hint(exc)}")
-
-        render_legal_toggle("pro_legal_account")
-
-        if st.button("ログアウトする", width="stretch"):
-            clear_un_login_state()
-            st.session_state["last_status"] = ("warning", "ログアウトしました。")
-            st.rerun()
-else:
-    if _restore_note:
-        st.info(_restore_note)
-    with st.expander(
-        "すでにメンバーの方はこちら（ログインして枚数無制限に）",
-        expanded=is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT),
-    ):
-        st.caption(
-            "金持ちのキャッシュフロー（UN）と同じメールアドレス・パスワードでログインすると、"
-            "データが自動で同期され、登録できる枚数の上限がなくなります。"
+            status_line = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT)
+        st.markdown(
+            f'<div class="account-line">{html.escape(status_line)} ・ '
+            f'<span class="un-email">{safe_email_html(logged_email)}</span> ・ UN自動同期中</div>',
+            unsafe_allow_html=True,
         )
-        fix_auth_autocomplete()
-        t_in, t_up = st.tabs(["メンバーログイン", "新規アカウント作成"])
-        with t_in:
-            render_member_login_form("pro_un_login_form")
+    elif st.session_state.get("pro_free_email"):
+        st.markdown(
+            f'<div class="account-line">{html.escape(monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT))} ・ '
+            f'<span class="un-email">{safe_email_html(st.session_state["pro_free_email"])}</span>'
+            ' ・ 仮登録中（ログインするとクラウドに保存）</div>',
+            unsafe_allow_html=True,
+        )
 
-        with t_up:
-            with st.form("pro_un_signup_form"):
-                s_mail = st.text_input("メールアドレス", placeholder="example@gmail.com", key="pro_su_mail")
-                s_pw = st.text_input("パスワード（6文字以上）", type="password", key="pro_su_pw")
-                s_pw2 = st.text_input("パスワード（確認用）", type="password", key="pro_su_pw2")
-                pro_signup_submitted = st.form_submit_button("アカウントを作成する", width="stretch")
-            if pro_signup_submitted:
-                if "@" not in s_mail or "." not in s_mail:
-                    st.warning("正しいメールアドレスを入力してください。")
-                elif len(s_pw) < 6:
+    st.link_button("金持ちのキャッシュフロー（UN）を開く", un_url, width="stretch")
+
+    if logged_in:
+        with st.expander(
+            "アカウント管理・プラン変更 / ログアウト",
+            expanded=(
+                not st.session_state["is_pro"]
+                and is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT)
+            ),
+        ):
+            if not st.session_state["is_pro"]:
+                st.caption("UN メンバーシップ（年額 8,800円・2ヶ月分お得 ／ 月額 880円・税込）")
+                st.caption(
+                    "1つの契約で「レシー撮る（枚数無制限）」と「UN｜金持ちのキャッシュフロー」の両方が使えます。"
+                )
+                yearly_url = build_checkout_url(
+                    get_secret("STRIPE_URL_YEARLY", get_secret("STRIPE_URL")), logged_email
+                )
+                monthly_url = build_checkout_url(get_secret("STRIPE_URL_MONTHLY"), logged_email)
+                c_y, c_m = st.columns(2)
+                if yearly_url:
+                    c_y.link_button("年額 8,800円（2ヶ月分お得）", yearly_url, width="stretch")
+                if monthly_url:
+                    c_m.link_button("月額 880円", monthly_url, width="stretch")
+                if st.button("決済完了後にステータスを更新する", width="stretch"):
+                    ok, plan_label, msg, kind = verify_email_subscription(logged_email)
+                    if ok:
+                        st.session_state["is_pro"] = True
+                        st.session_state["pro_email"] = logged_email
+                        st.session_state["pro_plan_label"] = plan_label
+                        st.session_state["pro_membership_kind"] = kind
+                        st.session_state["last_status"] = ("success", msg)
+                        st.rerun()
+                    else:
+                        st.info(msg)
+            else:
+                kind = st.session_state.get("pro_membership_kind", "")
+                if kind and kind != MEMBERSHIP_STRIPE:
+                    # モニター特別枠など Stripe で決済していない枠には請求管理リンクを出さない
+                    st.caption(membership_portal_note(kind) or "現在の枠では Stripe 決済は不要です。")
+                else:
+                    portal_url = get_secret("STRIPE_PORTAL_URL")
+                    if portal_url:
+                        st.caption("お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちら")
+                        st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
+
+            st.markdown("**パスワード変更**")
+            fix_auth_autocomplete()
+            with st.form("pro_pw_change_form"):
+                _pro_new_pw = st.text_input("新しいパスワード（6文字以上）", type="password", key="pro_new_pw")
+                _pro_new_pw2 = st.text_input("新しいパスワード（確認用）", type="password", key="pro_new_pw2")
+                _pro_pw_submit = st.form_submit_button("パスワードを変更する", width="stretch")
+            if _pro_pw_submit:
+                if len(str(_pro_new_pw or "")) < 6:
                     st.warning("パスワードは6文字以上で設定してください。")
-                elif s_pw != s_pw2:
+                elif _pro_new_pw != _pro_new_pw2:
                     st.warning("確認用パスワードが一致していません。")
                 else:
-                    register_free_lead(normalize_email(s_mail))
-                    with st.spinner("アカウントを作成しています…"):
-                        try:
-                            res = un_auth_request(
-                                signup_endpoint(),
-                                {"email": normalize_email(s_mail), "password": s_pw},
-                            )
-                            token = res.get("access_token", "")
-                            if token:
-                                em = normalize_email(s_mail)
-                                start_un_login(em, token, res.get("refresh_token", ""))
-                                ok, plan_label, _, kind = verify_email_subscription(em)
-                                st.session_state["is_pro"] = ok
-                                st.session_state["pro_email"] = em if ok else ""
-                                st.session_state["pro_plan_label"] = plan_label if ok else ""
-                                st.session_state["pro_membership_kind"] = kind if ok else ""
-                                st.session_state["last_status"] = ("success", "アカウントを作成しました。")
-                                st.rerun()
-                            else:
-                                st.success("登録が完了しました。ログインタブからログインしてください。")
-                        except Exception as exc:
-                            st.error(f"登録できませんでした：{auth_error_hint(exc)}")
+                    try:
+                        un_change_password(st.session_state.get("un_access_token", ""), _pro_new_pw)
+                        st.success("パスワードを変更しました。次回からは新しいパスワードでログインしてください。")
+                    except Exception as exc:
+                        st.error(f"変更できませんでした：{auth_error_hint(exc)}")
 
-        st.caption("メンバーシップのお申し込み（1つの契約で、レシー撮るの枚数無制限と UN の全機能が使えます）")
-        yearly_url = build_checkout_url(get_secret("STRIPE_URL_YEARLY", get_secret("STRIPE_URL")))
-        monthly_url = build_checkout_url(get_secret("STRIPE_URL_MONTHLY"))
-        c1, c2 = st.columns(2)
-        if yearly_url:
-            c1.link_button("年額 8,800円（2ヶ月分お得）", yearly_url, width="stretch")
-        if monthly_url:
-            c2.link_button("月額 880円", monthly_url, width="stretch")
+            render_legal_toggle("pro_legal_account")
 
-        render_legal_toggle("pro_legal_checkout")
+            if st.button("ログアウトする", width="stretch"):
+                clear_un_login_state()
+                st.session_state["last_status"] = ("warning", "ログアウトしました。")
+                st.rerun()
+    else:
+        if _restore_note:
+            st.info(_restore_note)
+        with st.expander(
+            "すでにメンバーの方はこちら（ログインして枚数無制限に）",
+            expanded=is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT),
+        ):
+            st.caption(
+                "金持ちのキャッシュフロー（UN）と同じメールアドレス・パスワードでログインすると、"
+                "データが自動で同期され、登録できる枚数の上限がなくなります。"
+            )
+            fix_auth_autocomplete()
+            t_in, t_up = st.tabs(["メンバーログイン", "新規アカウント作成"])
+            with t_in:
+                render_member_login_form("pro_un_login_form")
 
-        valid_codes = get_valid_passcodes()
-        if valid_codes:
-            entered_code = st.text_input("招待パスコード", type="password", key="unlock_code_input")
-            if st.button("パスコードを有効化", width="stretch"):
-                if entered_code.strip() in valid_codes:
-                    st.session_state["is_pro"] = True
-                    st.session_state["pro_plan_label"] = "Pro版有効中（パスコード認証）"
-                    st.session_state["pro_membership_kind"] = MEMBERSHIP_PASSCODE
-                    st.session_state["last_status"] = ("success", "Pro版を有効化しました。")
-                    st.rerun()
-                else:
-                    st.error("パスコードが一致しません。")
+            with t_up:
+                with st.form("pro_un_signup_form"):
+                    s_mail = st.text_input("メールアドレス", placeholder="example@gmail.com", key="pro_su_mail")
+                    s_pw = st.text_input("パスワード（6文字以上）", type="password", key="pro_su_pw")
+                    s_pw2 = st.text_input("パスワード（確認用）", type="password", key="pro_su_pw2")
+                    pro_signup_submitted = st.form_submit_button("アカウントを作成する", width="stretch")
+                if pro_signup_submitted:
+                    if "@" not in s_mail or "." not in s_mail:
+                        st.warning("正しいメールアドレスを入力してください。")
+                    elif len(s_pw) < 6:
+                        st.warning("パスワードは6文字以上で設定してください。")
+                    elif s_pw != s_pw2:
+                        st.warning("確認用パスワードが一致していません。")
+                    else:
+                        register_free_lead(normalize_email(s_mail))
+                        with st.spinner("アカウントを作成しています…"):
+                            try:
+                                res = un_auth_request(
+                                    signup_endpoint(),
+                                    {"email": normalize_email(s_mail), "password": s_pw},
+                                )
+                                token = res.get("access_token", "")
+                                if token:
+                                    em = normalize_email(s_mail)
+                                    start_un_login(em, token, res.get("refresh_token", ""))
+                                    ok, plan_label, _, kind = verify_email_subscription(em)
+                                    st.session_state["is_pro"] = ok
+                                    st.session_state["pro_email"] = em if ok else ""
+                                    st.session_state["pro_plan_label"] = plan_label if ok else ""
+                                    st.session_state["pro_membership_kind"] = kind if ok else ""
+                                    st.session_state["last_status"] = ("success", "アカウントを作成しました。")
+                                    st.rerun()
+                                else:
+                                    st.success("登録が完了しました。ログインタブからログインしてください。")
+                            except Exception as exc:
+                                st.error(f"登録できませんでした：{auth_error_hint(exc)}")
+
+            st.caption("メンバーシップのお申し込み（1つの契約で、レシー撮るの枚数無制限と UN の全機能が使えます）")
+            yearly_url = build_checkout_url(get_secret("STRIPE_URL_YEARLY", get_secret("STRIPE_URL")))
+            monthly_url = build_checkout_url(get_secret("STRIPE_URL_MONTHLY"))
+            c1, c2 = st.columns(2)
+            if yearly_url:
+                c1.link_button("年額 8,800円（2ヶ月分お得）", yearly_url, width="stretch")
+            if monthly_url:
+                c2.link_button("月額 880円", monthly_url, width="stretch")
+
+            render_legal_toggle("pro_legal_checkout")
+
+            valid_codes = get_valid_passcodes()
+            if valid_codes:
+                entered_code = st.text_input("招待パスコード", type="password", key="unlock_code_input")
+                if st.button("パスコードを有効化", width="stretch"):
+                    if entered_code.strip() in valid_codes:
+                        st.session_state["is_pro"] = True
+                        st.session_state["pro_plan_label"] = "Pro版有効中（パスコード認証）"
+                        st.session_state["pro_membership_kind"] = MEMBERSHIP_PASSCODE
+                        st.session_state["last_status"] = ("success", "Pro版を有効化しました。")
+                        st.rerun()
+                    else:
+                        st.error("パスコードが一致しません。")
