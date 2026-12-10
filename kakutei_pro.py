@@ -168,7 +168,7 @@ _PRO_THEME_CSS = """
         background: transparent !important;
         padding: 0 !important;
         min-height: 0 !important;
-        width: fit-content !important;
+        width: 100% !important;
         max-width: 100% !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn] {
@@ -190,6 +190,34 @@ _PRO_THEME_CSS = """
     }
     [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after {
         content: "画像・PDFを選択";
+    }
+    /* --- メイン画面のアクション統一（撮影・画像選択・出力） ---
+       高さ 3.2rem・角丸 14px・全幅にそろえる。撮影＝1次（濃い塗り）、
+       画像・PDFを選択＝2次（白＋線）。ウィジェットのボタンは JS が
+       付けた data-pro-btn 属性で見分ける。 */
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"],
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"] {
+        width: 100% !important;
+        min-height: 3.2rem !important;
+        border-radius: 14px !important;
+        box-shadow: none !important;
+        justify-content: center;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"] {
+        background: #211D19 !important;
+        border: 1px solid #211D19 !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after {
+        color: #FBF9F5 !important;
+        font-weight: 600;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"] {
+        background: #FFFFFF !important;
+        border: 1px solid #D8D2C4 !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after {
+        color: #221E19 !important;
+        font-weight: 600;
     }
 
     /* --- 会員バッジ（上品なゴールド） --- */
@@ -476,6 +504,7 @@ _PRO_THEME_CSS = """
     /* --- メニュー（セクション一覧）: 大きな行で押しやすく --- */
     .st-key-pro_menu [data-testid="stButton"] button {
         min-height: 3.6rem;
+        border-radius: 14px !important;
         font-size: 1.05rem;
         justify-content: flex-start;
         text-align: left;
@@ -483,6 +512,51 @@ _PRO_THEME_CSS = """
         background: #FFFFFF;
         border: 1px solid #E3DCCE !important;
         color: #221E19;
+        box-shadow: none;
+    }
+    /* --- 段階ラベル（1 撮影 / 2 状態 / 3 出力）: 流れを読むための最小限 --- */
+    .pro-step-label {
+        font-size: var(--un-fs-note);
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        color: #655C50;
+        margin: 0 2px 2px;
+    }
+    .st-key-pro_status_zone .pro-step-label {
+        margin-bottom: 4px;
+    }
+    .pro-status-usage {
+        font-size: var(--un-fs-body);
+        font-weight: 600;
+        color: #221E19;
+        line-height: 1.6;
+        margin-bottom: 2px;
+    }
+    /* --- メイン画面のボタン統一（st.button 側） ---
+       出力＝1次（濃い塗り）、状態ゾーンの再試行と各セクションの
+       「メインに戻る」＝2次（白＋線）。高さ 3.2rem・角丸 14px で
+       アップローダのボタンとそろえる。 */
+    .st-key-pro_goto_export button {
+        min-height: 3.2rem;
+        border-radius: 14px !important;
+        background: #211D19 !important;
+        border: 1px solid #211D19 !important;
+        color: #FBF9F5 !important;
+        box-shadow: none;
+    }
+    .st-key-pro_goto_export button:hover {
+        background: #332C26 !important;
+        border-color: #332C26 !important;
+        color: #FBF9F5 !important;
+    }
+    .st-key-pro_status_zone button,
+    .st-key-pro_referral_back button,
+    .st-key-pro_account_back button {
+        min-height: 3.2rem;
+        border-radius: 14px !important;
+        background: #FFFFFF !important;
+        border: 1px solid #D8D2C4 !important;
+        color: #221E19 !important;
         box-shadow: none;
     }
     /* --- 友達紹介（招待リンク） --- */
@@ -2586,24 +2660,39 @@ def _retry_ocr_failed() -> None:
 
 
 def render_status_zone() -> None:
-    """撮影ブロックと「出力」ボタンの間にある状態ゾーン。
+    """撮影ブロックと「出力」ボタンの間にある状態ゾーン（カード）。
 
-    読み取りの完了件数と失敗分をここに集約する。混雑（503 等）も
+    今月の登録件数・残りと、読み取りの処理状態を1枚のカードに集約する
+    （以前は件数だけ撮影ブロックの上にキャプションで出していた）。
+    読み取りの完了件数と失敗分もここに出す。混雑（503 等）も
     エラーボックスにはせず、このゾーンの状態として出す。失敗した
     ファイルは保持してあり、ここのボタンから再試行できる。
     """
     status = st.session_state.get("ocr_status") or {}
     failed = st.session_state.get("ocr_failed") or []
     total = len(st.session_state["records"])
-    if not status and not failed and total == 0:
-        return
+    used = monthly_used()
     with st.container(key="pro_status_zone"):
+        st.markdown(
+            '<div class="pro-step-label">2 状態</div>', unsafe_allow_html=True
+        )
+        if st.session_state["is_pro"]:
+            usage_text = (
+                f"今月登録 {used} 件 ・ 枚数無制限 ・ 登録済み {total} 件"
+            )
+        else:
+            remaining = max(FREE_MONTHLY_LIMIT - used, 0)
+            usage_text = (
+                f"今月登録 {used} 件 ・ 残り {remaining} 件 ・ 登録済み {total} 件"
+            )
+        st.markdown(
+            f'<div class="pro-status-usage">{html.escape(usage_text)}</div>',
+            unsafe_allow_html=True,
+        )
         if status.get("ok"):
             st.markdown(f"**読み取り完了：{status['ok']} 件を登録しました**")
             if status.get("detail"):
                 st.caption(status["detail"])
-        elif not failed:
-            st.markdown(f"**登録済み {total} 件**")
         if failed:
             names = "、".join(entry["prep"]["name"] for entry in failed[:5])
             if len(failed) > 5:
@@ -2686,6 +2775,27 @@ with st.container(key="pro_topbar"):
 if logged_in and st.session_state.get("pro_invite_open"):
     render_referral_section()
 
+# ☰ メニューは画面を切り替えず、上部バーのすぐ下にパネルとして開く。
+# 開いている間も今いるセクションはそのまま下に残り、もう一度 ☰ を
+# 押せばパネルだけが閉じてメイン画面に戻る。行を選ぶとそのセクション
+# へ移動してパネルは閉じる。出力へはメイン画面の撮影ブロック下の
+# 「3 出力」ボタンを基本の動線にする（メニューの行には入れない）。
+if st.session_state.get("pro_menu_open"):
+    with st.container(key="pro_menu"):
+        if st.button("登録", key="pro_menu_input", width="stretch"):
+            st.session_state["pro_section"] = "input"
+            st.session_state["pro_menu_open"] = False
+            st.rerun()
+        if logged_in:
+            if st.button("友達紹介", key="pro_menu_referral", width="stretch"):
+                st.session_state["pro_section"] = "referral"
+                st.session_state["pro_menu_open"] = False
+                st.rerun()
+        if st.button("アカウント・設定", key="pro_menu_account", width="stretch"):
+            st.session_state["pro_section"] = "account"
+            st.session_state["pro_menu_open"] = False
+            st.rerun()
+
 if logged_in:
     # ログイン後のメインでは大きなヒーローカードは出さない（上部バーの
     # ブランド名と重複し、撮影ブロックと「出力」ボタンを画面外へ押し出すため）。
@@ -2719,40 +2829,13 @@ if _claim_note:
     else:
         st.info(_text)
 
-# セクションは ☰ メニューで切り替える。メイン（登録）画面には撮影の
-# 核心だけを置き、友達紹介・アカウントまわりはメニューの先に分ける。
-# 出力へはメイン画面の撮影ブロック下の「出力」ボタンを基本の動線にする
-# （メニューの行には入れない）。メニューが開いている間は大きな行の
-# 一覧だけを出し、行を選ぶとそのセクションへ移動してメニューを閉じる
-# （☰ をもう一度押しても閉じる）。
+# セクションは上部バーの下に開く ☰ パネル（上のブロック）で切り替える。
+# パネルが開いていても、今いるセクションはそのまま下に表示され続ける。
 _section = st.session_state.get("pro_section", "input")
-_show_menu = bool(st.session_state.get("pro_menu_open"))
-if _show_menu:
-    with st.container(key="pro_menu"):
-        if st.button("登録", key="pro_menu_input", width="stretch"):
-            st.session_state["pro_section"] = "input"
-            st.session_state["pro_menu_open"] = False
-            st.rerun()
-        if logged_in:
-            if st.button("友達紹介", key="pro_menu_referral", width="stretch"):
-                st.session_state["pro_section"] = "referral"
-                st.session_state["pro_menu_open"] = False
-                st.rerun()
-        if st.button("アカウント・設定", key="pro_menu_account", width="stretch"):
-            st.session_state["pro_section"] = "account"
-            st.session_state["pro_menu_open"] = False
-            st.rerun()
 
-if not _show_menu and _section == "input":
+if _section == "input":
     allowed = st.session_state["is_pro"] or not is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT)
-    st.caption(
-        f"今月登録 {used_this_month} 件 ・ 登録済み {total_records} 件"
-        + (
-            "（UN メンバーは枚数無制限）"
-            if st.session_state["is_pro"]
-            else f"（無料は月 {FREE_MONTHLY_LIMIT} 件まで・毎月1日（日本時間）にリセット）"
-        )
-    )
+    # 今月の件数・残りは状態ゾーンのカードに集約した（render_status_zone）。
     if not logged_in:
         # C2: 確認前は「仮登録」であることと、ログインした時点で同期されることを明示する
         st.caption(
@@ -2769,6 +2852,9 @@ if not _show_menu and _section == "input":
         st.warning(monthly_limit_reached_text(FREE_MONTHLY_LIMIT))
 
     else:
+        st.markdown(
+            '<div class="pro-step-label">1 撮影</div>', unsafe_allow_html=True
+        )
         render_keep_images_toggle()
 
         apply_camera_capture_preference()
@@ -2870,12 +2956,12 @@ if not _show_menu and _section == "input":
             st.error(text)
 
 # メイン画面の基本動線：撮影ブロック（＋結果表示）の下から出力へ進む
-if not _show_menu and _section == "input":
-    if st.button("出力", key="pro_goto_export", width="stretch"):
+if _section == "input":
+    if st.button("3 出力", key="pro_goto_export", width="stretch"):
         st.session_state["pro_section"] = "export"
         st.rerun()
 
-if not _show_menu and _section == "export":
+if _section == "export":
     if not st.session_state["records"]:
         render_keep_images_status()
         st.info("データがありません。")
@@ -3057,15 +3143,19 @@ if not _show_menu and _section == "export":
 # ==========================================
 # 友達紹介セクション（メニューから開く。ログイン中の人だけ）
 # ==========================================
-if not _show_menu and _section == "referral" and logged_in:
+if _section == "referral" and logged_in:
     render_referral_section()
+
+    if st.button("メインに戻る", key="pro_referral_back", width="stretch"):
+        st.session_state["pro_section"] = "input"
+        st.rerun()
 
 # ==========================================
 # アカウント・設定セクション（メニューから開く）
 # UN のご案内・ステータス行・契約管理・ログインはこちらに寄せる
 # （メイン画面には撮影の核心だけを残す）。
 # ==========================================
-if not _show_menu and _section == "account":
+if _section == "account":
     un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
 
     st.markdown(
@@ -3243,3 +3333,7 @@ if not _show_menu and _section == "account":
                         st.rerun()
                     else:
                         st.error("パスコードが一致しません。")
+
+    if st.button("メインに戻る", key="pro_account_back", width="stretch"):
+        st.session_state["pro_section"] = "input"
+        st.rerun()
