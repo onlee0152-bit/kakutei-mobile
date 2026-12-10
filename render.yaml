@@ -1,12 +1,13 @@
-# Render Blueprint — UN（金持ちのキャッシュフロー）だけを常時起動で置く
+# Render Blueprint — UN と レシー撮る（Pro）の 2 サービスを常時起動で置く
 #
 # ねらい:
-#   - 有料メンバーが使う UN だけを Render（$7/月）に置き、12時間・15分の自動スリープをなくす。
-#   - 無料お試しの入口「レシー撮る」は Streamlit Community Cloud（$0）のまま。
-#     Pro は 12 時間アクセスがないと眠るので、必要なら外部から起こす（README 参照）。
+#   - UN は 2026-12-09 に Render へ移行済み。
+#   - レシー撮るも 2026-12-10 の Kim の決定で Render へ移行する（当初は
+#     Streamlit Community Cloud に残す方針だったが変更）。12時間・15分の
+#     自動スリープをなくし、テスター・本番とも同じ基盤にそろえる。
 #
-# 使い方: Render の「New +」→「Blueprint」→ このリポジトリを選ぶ。
-#         `un-cashflow` 1 サービスだけが作られる。
+# 使い方: 既存 Blueprint `kakutei-mobile` を Sync すると `reshitoru`
+#         サービスが追加される。
 services:
   - type: web
     name: un-cashflow
@@ -31,9 +32,34 @@ services:
       # 例: https://un-cashflow.onrender.com
       - key: UN_APP_URL
         sync: false
-      # Pro は Streamlit Community Cloud のまま。UN から Pro へ案内するときの URL。
+      # Pro（レシー撮る）の公開 URL。Render 移行後は reshitoru サービスの URL。
+      # Blueprint Sync 後、UN サービス側の環境変数も同じ値にそろえる。
       - key: PRO_APP_URL
-        value: https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app/
+        value: https://reshitoru.onrender.com/
+  # レシー撮る（確定申告 Pro）。2026-12-10 追加。
+  # 画像処理（レシート一括 OCR）のピークを考え、UN と同じ Standard にする。
+  - type: web
+    name: reshitoru
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: standard
+    region: singapore
+    healthCheckPath: /_stcore/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: APP_FILE
+        value: kakutei_pro.py
+      - key: THEME_FILE
+        value: deploy/themes/pro.toml
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - fromGroup: kakutei-common
+      # 相互リンク用。UN は Render の URL、Pro 自身はこのサービスの URL。
+      - key: UN_APP_URL
+        value: https://un-cashflow.onrender.com
+      - key: PRO_APP_URL
+        sync: false
 
 # 2 サービス共通だった秘密情報。UN だけでも同じキーを使う（Pro と同じ Supabase /
 # Stripe を見るため、値は Streamlit Cloud の Secrets と同じものを入れる）。
