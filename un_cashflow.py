@@ -3077,17 +3077,6 @@ if not df_all.empty:
         )
         prev_delta = savings_available - _prev_net
 
-st.markdown(
-    member_hero(
-        savings_available,
-        is_member=is_member,
-        prev_delta=prev_delta,
-        current_cash=current_cash,
-        fixed_expense=monthly_fixed_expense,
-    ),
-    unsafe_allow_html=True,
-)
-
 # タブの選択を st.session_state に覚えさせ、st.rerun() の後も
 # 作業中のタブ（記録・明細）にそのまま留まるようにする。
 # ラベルは件数を含めない（件数が変わると選択が失われるため）。
@@ -3122,6 +3111,19 @@ tab_dash, tab_capture, tab_import, tab_data, tab_settings = _tabs[:5]
 # タブ1：流れ（ダッシュボード）
 # ==========================================
 with tab_dash:
+    # ヒーローカード（貯蓄できるお金）は「流れ」タブだけに表示する。
+    # 以前はタブの外に置かれていたため全タブの最上部に出て、撮影タブでは
+    # レシート撮影がファーストビューから押し出されていた（2026-12-09 指摘）。
+    st.markdown(
+        member_hero(
+            savings_available,
+            is_member=is_member,
+            prev_delta=prev_delta,
+            current_cash=current_cash,
+            fixed_expense=monthly_fixed_expense,
+        ),
+        unsafe_allow_html=True,
+    )
     runway_str = f"{runway_months:.1f} ヶ月" if monthly_total_out > 0 else "—"
     ret_str = f"{retention_rate:.1f}%" if total_in > 0 else "—"
     preview_class = "" if is_member else " preview"
@@ -4004,11 +4006,12 @@ with tab_import:
                     }
                     _apply_fixed_items(fixed_items + [new_item], f"「{item_name}」を追加しました。")
 
-        st.caption(
-            "同じ金額を毎月「入金」「出金」としても記録している場合は、二重計上を避けるためどちらか一方にしてください。"
-            "電気・ガス・食費のように毎月変わる生活費は、「撮影」または「記録・取込」で実額を入れると、"
-            "そのままスコアと Runway に反映されます。"
-        )
+        st.caption("同じ金額を「入金」「出金」の両方に入れている場合は、どちらか一方だけにしてください。")
+        with st.expander("二重計上について"):
+            st.caption(
+                "電気・ガス・食費のように毎月変わる生活費は、「撮影」または「記録・取込」で実額を入れると、"
+                "そのままスコアと Runway に反映されます。"
+            )
 
         st.markdown("")
         st.markdown('<div class="section-title">4. スタート時の手元資金</div>', unsafe_allow_html=True)
