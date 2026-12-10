@@ -30,6 +30,7 @@ from un_common import (
     build_detail_csv,
     build_recover_endpoint,
     build_share_button,
+    build_summary_csv,
     classify_cf_attribute,
     clean_text,
     classify_membership,
@@ -141,8 +142,15 @@ _PRO_THEME_CSS = """
         display: none !important;
     }
     .block-container {
-        padding-top: 1.2rem !important;
-        padding-bottom: 1.5rem !important;
+        padding-top: 0.4rem !important;
+        padding-bottom: 2.5rem !important;
+    }
+    /* 縦のリズム：主要ブロックの間隔を画面全体で均一に広げ、
+       下部に要素が詰まって見えないようにする（上部の余白は padding で削る）。
+       個別マージンは最小限にして、この gap に寄せる。 */
+    .block-container > [data-testid="stVerticalBlock"],
+    .block-container > div > [data-testid="stVerticalBlock"] {
+        gap: 1.45rem !important;
     }
     /* 文字サイズは un_common.base_css() の基準（16px / 14px / 13px / 44px）に
        一本化したので、ここでは個別に指定しない。 */
@@ -223,9 +231,9 @@ _PRO_THEME_CSS = """
     .pro-hero {
         background: #FFFFFF;
         color: #221E19;
-        padding: 24px 22px 20px;
+        padding: 20px 22px 18px;
         border-radius: 26px;
-        margin-bottom: 16px;
+        margin-bottom: 0;
         border: 1px solid #EAE5DC;
         box-shadow: 0 10px 26px rgba(36, 31, 26, 0.05);
     }
@@ -252,7 +260,7 @@ _PRO_THEME_CSS = """
         letter-spacing: 0.01em;
     }
     .pro-status {
-        margin-top: 14px;
+        margin-top: 10px;
         display: inline-flex;
         align-items: center;
         gap: 8px;
@@ -402,7 +410,7 @@ _PRO_THEME_CSS = """
         border: 1px solid #e7dcc8;
         border-radius: 22px;
         padding: 24px 24px 22px;
-        margin: 34px 0 14px;
+        margin: 6px 0 2px;
         box-shadow: 0 10px 26px rgba(46, 40, 36, 0.06);
     }
     .pro-spotlight-kicker {
@@ -424,6 +432,14 @@ _PRO_THEME_CSS = """
         color: #6b6259;
         line-height: 1.9;
         margin-top: 8px;
+    }
+    /* --- メニュー（セクション一覧）: 大きな行で押しやすく --- */
+    .st-key-pro_menu [data-testid="stButton"] button {
+        min-height: 3.6rem;
+        font-size: 1.05rem;
+        justify-content: flex-start;
+        text-align: left;
+        margin-bottom: 0.5rem;
     }
     /* --- 友達紹介（招待リンク） --- */
     .referral-copy {
@@ -2000,6 +2016,8 @@ def init_session():
         "export_signature": "",
         "cam_key": 0,
         "up_key": 0,
+        "pro_section": "input",
+        "pro_menu_open": False,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -2231,18 +2249,24 @@ def rebuild_export_files():
         return
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
-    excel_name = f"kakutei_shinkoku_{stamp}.xlsx"
-    excel_bytes = build_excel_bytes(records)
-    st.session_state["excel_bytes"] = excel_bytes
-    st.session_state["excel_name"] = excel_name
-    # 単体の書き出しは明細CSV（Excel は ZIP の中にだけ入る）。
+    # 書き出しは CSV に統一したため、Excel はもう作らない
+    # （build_excel_bytes は互換のため関数だけ残す）。
+    st.session_state["excel_bytes"] = None
+    st.session_state["excel_name"] = ""
     st.session_state["detail_csv_bytes"] = build_detail_csv(records)
     st.session_state["detail_csv_name"] = f"kakutei_meisai_{stamp}.csv"
 
     if st.session_state["keep_images"] and st.session_state["saved_images"]:
         zbuf = io.BytesIO()
         with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_STORED) as zf:
-            zf.writestr(excel_name, excel_bytes)
+            # ZIP の中も CSV に統一（明細＋勘定科目別集計＋画像）。
+            zf.writestr(
+                st.session_state["detail_csv_name"],
+                st.session_state["detail_csv_bytes"],
+            )
+            zf.writestr(
+                f"kakutei_shuukei_{stamp}.csv", build_summary_csv(records)
+            )
             for fname, img_bytes in st.session_state["saved_images"].items():
                 zf.writestr(f"receipts/{fname}", img_bytes)
         st.session_state["zip_bytes"] = zbuf.getvalue()
@@ -2256,7 +2280,11 @@ def rebuild_export_files():
 
 
 def render_keep_images_toggle():
-    """画像同梱の設定。出力タブの中（ダウンロードの直前）に置く。"""
+    """画像同梱の設定。登録（撮影）タブの撮影UIの上に置く。
+
+    画像は撮影した時点でしか保持できないため、設定は撮影前に見える場所に置く。
+    出力タブでは render_keep_images_status() で状態表示だけを行う。
+    """
     keep_val = st.toggle(
         "画像もZIPに同梱する",
         value=st.session_state["keep_images"],
@@ -2268,6 +2296,19 @@ def render_keep_images_toggle():
         if not keep_val:
             st.session_state["saved_images"] = {}
         st.session_state["export_dirty"] = True
+
+
+def render_keep_images_status():
+    """出力タブ用：画像同梱の現在状態だけを表示する（設定は登録タブで行う）。"""
+    if st.session_state["keep_images"]:
+        st.caption("画像同梱：オン（設定は「登録」タブ）")
+    else:
+        st.caption("画像同梱：オフ（設定は「登録」タブ）")
+        if st.session_state["records"]:
+            st.caption(
+                "今回の画像は保存されていません。"
+                "次回は「登録」タブで「画像もZIPに同梱する」をオンにしてから撮影してください。"
+            )
 
 
 def _store_hints_from_records() -> dict:
@@ -2467,11 +2508,16 @@ if _claim_note:
     else:
         st.info(_text)
 
-# 招待ボタン（ログイン中の人だけ・タブの上の右端に常設）。
-# 以前は友達紹介が画面の一番下にしかなく、気づかれにくかった。
-# ボタンのすぐ下に、既存の紹介セクションをそのまま開く（内容は下部と共通）。
+# 上部バー：左に「☰ メニュー」、右に「招待」（ログイン中の人だけ）。
+# メイン画面の上部は本当に必要なものだけに絞る（装飾やバナーは足さない）。
+# 招待ボタンのすぐ下に、既存の紹介セクションをそのまま開く（内容は下部と共通）。
+_menu_col, _top_spacer, _invite_col = st.columns([1, 3, 1])
+if _menu_col.button("☰ メニュー", key="pro_top_menu", width="stretch"):
+    st.session_state["pro_menu_open"] = not st.session_state.get(
+        "pro_menu_open", False
+    )
+    st.rerun()
 if logged_in:
-    _invite_spacer, _invite_col = st.columns([4, 1])
     if _invite_col.button("招待", key="pro_top_invite", width="stretch"):
         st.session_state["pro_invite_open"] = not st.session_state.get(
             "pro_invite_open", False
@@ -2480,14 +2526,24 @@ if logged_in:
     if st.session_state.get("pro_invite_open"):
         render_referral_section()
 
-try:
-    tab_input, tab_export = st.tabs(
-        ["登録", "出力"], key="pro_view", default="登録", on_change="rerun"
-    )
-except TypeError:  # 古い Streamlit では選択の記憶なしで動かす
-    tab_input, tab_export = st.tabs([f"登録 ({total_records})", "出力"])
+# セクションはメニューで切り替える（旧 st.tabs は廃止）。
+# メニューが開いている間はセクション一覧（大きな行）だけを出し、
+# 行を選ぶとそのセクションへ移動してメニューを閉じる。
+# 閉じている間は現在のセクションだけを描く。
+_show_menu = bool(st.session_state.get("pro_menu_open"))
+_section = st.session_state.get("pro_section", "input")
+if _show_menu:
+    with st.container(key="pro_menu"):
+        if st.button("登録", key="pro_menu_input", width="stretch"):
+            st.session_state["pro_section"] = "input"
+            st.session_state["pro_menu_open"] = False
+            st.rerun()
+        if st.button("出力", key="pro_menu_export", width="stretch"):
+            st.session_state["pro_section"] = "export"
+            st.session_state["pro_menu_open"] = False
+            st.rerun()
 
-with tab_input:
+if not _show_menu and _section == "input":
     allowed = st.session_state["is_pro"] or not is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT)
     st.caption(
         f"今月登録 {used_this_month} 件 ・ 登録済み {total_records} 件"
@@ -2513,6 +2569,8 @@ with tab_input:
         st.warning(monthly_limit_reached_text(FREE_MONTHLY_LIMIT))
 
     else:
+        render_keep_images_toggle()
+
         apply_camera_capture_preference()
 
         cam_file = st.file_uploader(
@@ -2630,7 +2688,7 @@ with tab_input:
 
         if not st.session_state["keep_images"]:
             st.caption(
-                "画像も一緒にZIPへ保存したいときは、先に「出力」タブで「画像もZIPに同梱する」をオンにしてください。"
+                "画像も一緒にZIPへ保存したいときは、上の「画像もZIPに同梱する」をオンにしてから撮影してください。"
             )
 
     if st.session_state["last_status"]:
@@ -2642,9 +2700,9 @@ with tab_input:
         else:
             st.error(text)
 
-with tab_export:
+if not _show_menu and _section == "export":
     if not st.session_state["records"]:
-        render_keep_images_toggle()
+        render_keep_images_status()
         st.info("データがありません。")
     else:
         visible_records = [
@@ -2724,16 +2782,16 @@ with tab_export:
 
             rebuild_export_files()
 
-        # 画像同梱の設定は、出力ボタンのすぐ上に置く（最初の画面を混ぜない）。
+        # 画像同梱の設定は登録タブに移したため、ここでは状態表示だけ。
         st.markdown("")
-        render_keep_images_toggle()
+        render_keep_images_status()
 
         current_signature = records_signature(st.session_state["records"])
         if (
             st.session_state["export_dirty"]
             or st.session_state.get("export_signature") != current_signature
             or (
-                st.session_state["excel_bytes"] is None
+                st.session_state["detail_csv_bytes"] is None
                 and st.session_state["zip_bytes"] is None
             )
         ):
@@ -2743,8 +2801,8 @@ with tab_export:
         # st.download_button は iPhone のアプリ内ブラウザ等で「○○で開く」
         # 画面へ遷移して戻れなくなるため使わない（2026-12-10 実機確認）。
         # 非対応環境では JS 側で隠れる。6MB 超は描画されない。
-        # 画像同梱がオンなら ZIP、オフなら明細CSV（単体の Excel 書き出しは
-        # CSV に切り替えた。Excel は ZIP の中にだけ入る）。
+        # 画像同梱がオンなら ZIP、オフなら明細CSV（書き出しは CSV に統一。
+        # ZIP の中も明細CSV＋集計CSV＋画像で、Excel は入れない）。
         if st.session_state["keep_images"] and st.session_state["zip_bytes"]:
             _share_html = build_share_button(
                 st.session_state["zip_bytes"],

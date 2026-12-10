@@ -1305,7 +1305,7 @@ def build_recover_endpoint(redirect_to: str) -> str:
 # レシー撮るの明細一覧（Excel の1枚目「経費明細一覧」）と同じ列。
 # 単体の書き出しはダウンロードボタン（iPhone で戻れない画面へ遷移）を
 # やめ、この CSV を「共有・保存」ボタンで渡す（2026-12-10）。
-# Excel は ZIP の中にだけ入る。
+# ZIP の中にも、この明細CSVと勘定科目別集計CSVが入る（Excel は入れない）。
 DETAIL_CSV_COLUMNS = [
     "日付", "取引先・店名", "勘定科目", "税込金額", "税率(%)",
     "消費税額", "インボイス番号", "支払方法", "摘要・品目", "画像ファイル名",
@@ -1335,6 +1335,39 @@ def build_detail_csv(records: list) -> bytes:
                 value = ""
             row.append(value)
         writer.writerow(row)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+SUMMARY_CSV_COLUMNS = ["勘定科目", "税込金額"]
+
+
+def build_summary_csv(records: list) -> bytes:
+    """レコードを勘定科目別集計CSV（UTF-8 BOM付き）で返す。
+
+    Excel の2枚目「勘定科目別集計」と同じ列・集計（科目ごとに税込金額を
+    合計し、金額の大きい順）。ZIP の中に明細CSVと一緒に入る。
+    税込金額は明細CSVと同じく整数にそろえる（読めない値は 0）。
+    """
+    totals: dict = {}
+    order: list = []
+    for rec in records or []:
+        category = rec.get("勘定科目", "")
+        if category is None:
+            category = ""
+        try:
+            amount = int(float(rec.get("税込金額", "")))
+        except (TypeError, ValueError):
+            amount = 0
+        if category not in totals:
+            totals[category] = 0
+            order.append(category)
+        totals[category] += amount
+    ranked = sorted(order, key=lambda c: -totals[c])
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(SUMMARY_CSV_COLUMNS)
+    for category in ranked:
+        writer.writerow([category, totals[category]])
     return buf.getvalue().encode("utf-8-sig")
 
 
