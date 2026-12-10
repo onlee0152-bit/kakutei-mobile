@@ -2,6 +2,12 @@
 # 画面の配色は各アプリの CSS が上書きするので、ここは「入力欄・スライダー・
 # チェックなど Streamlit 標準部品」の基準色だけを、Pro（昼・生成り）に合わせる。
 # UN（夜・ネイビー×ゴールド）は un_cashflow.py 側の CSS で濃い面に上書きする。
+# Streamlit 標準のツールバーは最小表示にする（ログイン処理中に上部へ
+# 標準メニューがちらつくのを、アプリ側 CSS より前の段階から抑える）。
+# 標準ヘッダー類そのものは各アプリの CSS でも display:none にしている。
+[client]
+toolbarMode = "minimal"
+
 [theme]
 base = "light"
 primaryColor = "#C8A96B"
