@@ -36,6 +36,10 @@ KEYS = [
     "TEST_EMAILS",
     "UN_APP_URL",
     "PRO_APP_URL",
+    # 2026-12-10 追加: Pro のアクセスコード（kakutei_pro.py が st.secrets から読む）
+    "PRO_PASSCODES",
+    "PRO_PASSCODE",
+    "ACCESS_CODE",
 ]
 
 SECRETS = Path(__file__).resolve().parent.parent / ".streamlit" / "secrets.toml"
