@@ -774,9 +774,10 @@ _PRO_THEME_CSS = """
         gap: 0.85rem !important;
     }
     /* --- メニュー: 左からかぶさるドロワー（本文を押し下げない） ---
-       ☰ を押すと画面左に固定されたドロワーが本文の上に重なって開く。
-       上部バーはドロワーより手前に残し、☰ の再押下でも閉じられるように
-       する（ドロワー内にも「✕ 閉じる」の行がある）。
+       メニューボタン（2本線）を押すと画面左に固定されたドロワーが
+       本文の上に重なって開く。上部バーはドロワーより手前に残し、
+       ボタンの再押下（開いている間は×表示）で閉じられる。
+       ドロワー内に閉じる行は置かない（戻る導線を増やさない）。
        背景側は半透明の幕で覆って触れないようにし、開いている間は
        背後のスクロールを止める（:has が使えるブラウザのみ）。 */
     .st-key-pro_topbar {
@@ -821,15 +822,32 @@ _PRO_THEME_CSS = """
         color: #221E19;
         box-shadow: none;
     }
-    /* ドロワー最下部の「閉じる」行だけ静かな見た目にする */
-    .st-key-pro_menu .st-key-pro_menu_close button {
-        min-height: 2.6rem;
-        background: transparent !important;
-        border: none !important;
-        color: #655C50;
-        font-size: 0.95rem;
-        margin-top: 0.6rem;
+    /* メニューボタンは2本線をCSSで描く（3本線より少し大きく）。
+       ラベル文字は読み上げ用に残し、画面には出さない。
+       ドロワーが開いている間は2本線が×に変わり、再押下で閉じる
+       ことが分かる（開状態のCSSは描画時に足す）。 */
+    .st-key-pro_top_menu button {
+        position: relative;
+        min-height: 44px !important;
     }
+    .st-key-pro_top_menu button p {
+        font-size: 0 !important;
+        line-height: 0 !important;
+    }
+    .st-key-pro_top_menu button::before,
+    .st-key-pro_top_menu button::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        width: 24px;
+        height: 3px;
+        border-radius: 2px;
+        background: #221E19;
+        transform: translateX(-50%);
+        transition: transform 0.18s ease, top 0.18s ease;
+    }
+    .st-key-pro_top_menu button::before { top: calc(50% - 6px); }
+    .st-key-pro_top_menu button::after { top: calc(50% + 3px); }
     /* --- 段階ラベル（1 撮影 / 2 状態 / 3 出力） ---
        番号は小さな円形バッジにし、ラベルの右へ細い線を伸ばして
        3段の流れが一目で読めるようにする。数字はボタンの外に置く。 */
@@ -3884,14 +3902,53 @@ else:
     status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ メール登録済み")
     status_badge = ""
 
-# 上部バー（1行だけ）：左に「☰」、真ん中にアプリ名（小さく）、右に「招待」。
-# どちらも小さなボタンに絞る（全幅にはしない）。招待パネルはこのバーの
-# すぐ下に開く（内容は友達紹介セクションと共通）。
+
+def _drawer_outside_tap() -> None:
+    """ドロワーの外側タップで閉じられるようにする。
+
+    幕（body::after）の上をタップしたら、メニューボタンを押したことに
+    して閉じる。ドロワー内と上部バーのタップでは閉じない。
+    """
+    components.html(
+        """
+        <script>
+        (function() {
+            const doc = (window.parent && window.parent.document) || document;
+            if (doc.documentElement.dataset.pro_menuOutsideTap) return;
+            doc.documentElement.dataset.pro_menuOutsideTap = "1";
+            doc.addEventListener("click", function(event) {
+                if (!doc.querySelector(".st-key-pro_menu")) return;
+                if (event.target.closest(".st-key-pro_menu")) return;
+                if (event.target.closest(".st-key-pro_topbar")) return;
+                const btn = doc.querySelector(".st-key-pro_top_menu button");
+                if (btn) btn.click();
+            }, true);
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+# 上部バー（1行だけ）：左にメニュー（2本線）、真ん中にロゴ、右に「招待」。
+# 招待パネルはこのバーのすぐ下に開く（内容は友達紹介セクションと共通）。
+# ドロワーが開いている間は「招待」を出さない（ドロワーと競合させない）。
+_menu_open = bool(st.session_state.get("pro_menu_open"))
+if _menu_open:
+    # 開いている間は2本線を×にして、再押下で閉じる役割を示す
+    st.markdown(
+        "<style>"
+        ".st-key-pro_top_menu button::before{top:calc(50% - 2px);"
+        "transform:translateX(-50%) rotate(45deg)}"
+        ".st-key-pro_top_menu button::after{top:calc(50% - 2px);"
+        "transform:translateX(-50%) rotate(-45deg)}"
+        "</style>",
+        unsafe_allow_html=True,
+    )
 with st.container(key="pro_topbar"):
     _menu_col, _brand_col, _invite_col = st.columns(
         [1, 3, 1.5], vertical_alignment="center"
     )
-    if _menu_col.button("☰", key="pro_top_menu", width="stretch"):
+    if _menu_col.button("メニュー", key="pro_top_menu", width="stretch"):
         _opening = not st.session_state.get("pro_menu_open", False)
         st.session_state["pro_menu_open"] = _opening
         if _opening:
@@ -3906,7 +3963,7 @@ with st.container(key="pro_topbar"):
         ),
         unsafe_allow_html=True,
     )
-    if logged_in:
+    if logged_in and not _menu_open:
         if _invite_col.button("招待", key="pro_top_invite", width="stretch"):
             st.session_state["pro_invite_open"] = not st.session_state.get(
                 "pro_invite_open", False
@@ -3915,14 +3972,15 @@ with st.container(key="pro_topbar"):
 if logged_in and st.session_state.get("pro_invite_open"):
     render_referral_section()
 
-# ☰ メニューは左からかぶさるドロワー（_PRO_THEME_CSS で .st-key-pro_menu
+# メニューは左からかぶさるドロワー（_PRO_THEME_CSS で .st-key-pro_menu
 # を position: fixed にして本文の上に重ねる。本文は押し下げない）。
-# 行を選ぶとそのセクションへ移動してドロワーは閉じる。「✕ 閉じる」は
-# ドロワー最下部に置き、今の画面のままドロワーだけを閉じる
-# （on_click で状態だけ切り替え、余分な再実行を挟まない）。
+# 行を選ぶとそのセクションへ移動してドロワーは閉じる。閉じるだけなら
+# メニューボタン（×表示）の再押下か、ドロワー外タップで足りるため、
+# ドロワー内に「閉じる」行は置かない。
 # 出力へはメイン画面の撮影ブロック下の「出力」ボタンを基本の動線に
 # する（ドロワーの行には入れない）。
 if st.session_state.get("pro_menu_open"):
+    _drawer_outside_tap()
     with st.container(key="pro_menu"):
         if st.button("メイン登録", key="pro_menu_input", width="stretch"):
             st.session_state["pro_section"] = "input"
@@ -3952,12 +4010,6 @@ if st.session_state.get("pro_menu_open"):
             "UN | 金持ちのキャッシュフローを開く",
             get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL,
             width="stretch",
-        )
-        st.button(
-            "✕ 閉じる",
-            key="pro_menu_close",
-            width="stretch",
-            on_click=lambda: st.session_state.__setitem__("pro_menu_open", False),
         )
 
 if logged_in:

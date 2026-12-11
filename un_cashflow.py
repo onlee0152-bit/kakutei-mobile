@@ -1071,7 +1071,7 @@ _UN_THEME_CSS = """
     /* 登録画面の下部に置く説明ブロックとの間隔 */
     .un-signup-intro { margin-top: 26px; }
 
-    /* --- 上部バー（1行：左に☰・真ん中にブランド・右に招待） ---
+    /* --- 上部バー（1行：左にメニュー（2本線）・真ん中にブランド・右に招待） ---
        レシー撮ると同じシェル。ボタンは小さなクロムとして統一体系の
        例外にする（高さ 38px・折り返し禁止で「招待」が切れない）。 */
     .st-key-un_topbar {
@@ -1108,9 +1108,10 @@ _UN_THEME_CSS = """
     }
 
     /* --- メニュー: 左からかぶさるドロワー（本文を押し下げない） ---
-       レシー撮ると同じ方式。☰ を押すと画面左に固定されたドロワーが
-       本文の上に重なって開く。上部バーはドロワーより手前に残し、
-       ☰ の再押下でも閉じられる。背景は半透明の幕で覆って触れない
+       レシー撮ると同じ方式。メニューボタン（2本線）を押すと画面左に
+       固定されたドロワーが本文の上に重なって開く。上部バーはドロワー
+       より手前に残し、再押下（開いている間は×表示）で閉じられる。
+       ドロワー内に閉じる行は置かない。背景は半透明の幕で覆って触れない
        ようにし、開いている間は背後のスクロールを止める
        （:has が使えるブラウザのみ）。 */
     body:has(.st-key-un_menu)::after {
@@ -1159,15 +1160,31 @@ _UN_THEME_CSS = """
         border-color: #C8A96B !important;
         color: #1A1408 !important;
     }
-    /* ドロワー最下部の「閉じる」行だけ静かな見た目にする */
-    .st-key-un_menu .st-key-un_menu_close button {
-        min-height: 2.6rem !important;
-        background: transparent !important;
-        border: none !important;
-        color: var(--text-muted) !important;
-        font-size: 0.95rem !important;
-        margin-top: 0.6rem;
+    /* メニューボタンは2本線をCSSで描く（3本線より少し大きく）。
+       ラベル文字は読み上げ用に残し、画面には出さない。
+       ドロワーが開いている間は2本線が×に変わる（描画時にCSSを足す）。 */
+    .st-key-un_top_menu button {
+        position: relative;
+        min-height: 44px !important;
     }
+    .st-key-un_top_menu button p {
+        font-size: 0 !important;
+        line-height: 0 !important;
+    }
+    .st-key-un_top_menu button::before,
+    .st-key-un_top_menu button::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        width: 24px;
+        height: 3px;
+        border-radius: 2px;
+        background: var(--text-main, #F3EAD8);
+        transform: translateX(-50%);
+        transition: transform 0.18s ease, top 0.18s ease;
+    }
+    .st-key-un_top_menu button::before { top: calc(50% - 6px); }
+    .st-key-un_top_menu button::after { top: calc(50% + 3px); }
 
     @media (max-width: 520px) {
         .kpi-grid { grid-template-columns: 1fr; }
@@ -3918,7 +3935,7 @@ if not df_all.empty:
 
 # セクションの選択を st.session_state["un_view"] に覚えさせ、st.rerun() の
 # 後も作業中のセクション（記録・明細）にそのまま留まるようにする。
-# ナビはレシー撮ると同じシェル：上部バー（左☰・ブランド・右「招待」）＋
+# ナビはレシー撮ると同じシェル：上部バー（左メニュー・ブランド・右「招待」）＋
 # 左からかぶさるドロワー。旧・下タブの5つ（流れ／撮影／記録・取込／
 # 明細／設定）は、メイン／撮影／記録・取込／明細／友達紹介／
 # アカウント・設定 の6行に漏れなく対応させる（設定の中にあった友達紹介を
@@ -3962,15 +3979,53 @@ if st.session_state.get("un_view") not in view_labels:
     st.session_state["un_view"] = VIEW_DASH
 _section = st.session_state["un_view"]
 
-# 上部バー（1行だけ）：左に「☰」、真ん中にブランド（小さく）、右に「招待」。
-# どちらも小さなボタンに絞る（全幅にはしない）。招待パネルはこのバーの
-# すぐ下に開く（内容は友達紹介セクションと共通）。
+
+def _drawer_outside_tap() -> None:
+    """ドロワーの外側タップで閉じられるようにする。
+
+    幕（body::after）の上をタップしたら、メニューボタンを押したことに
+    して閉じる。ドロワー内と上部バーのタップでは閉じない。
+    """
+    components.html(
+        """
+        <script>
+        (function() {
+            const doc = (window.parent && window.parent.document) || document;
+            if (doc.documentElement.dataset.un_menuOutsideTap) return;
+            doc.documentElement.dataset.un_menuOutsideTap = "1";
+            doc.addEventListener("click", function(event) {
+                if (!doc.querySelector(".st-key-un_menu")) return;
+                if (event.target.closest(".st-key-un_menu")) return;
+                if (event.target.closest(".st-key-un_topbar")) return;
+                const btn = doc.querySelector(".st-key-un_top_menu button");
+                if (btn) btn.click();
+            }, true);
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+# 上部バー（1行だけ）：左にメニュー（2本線）、真ん中にブランド、右に「招待」。
+# 招待パネルはこのバーのすぐ下に開く（内容は友達紹介セクションと共通）。
+# ドロワーが開いている間は「招待」を出さない。
 # ここはログイン画面を st.stop() で抜けた後にしか来ないため、常に出してよい。
+_menu_open = bool(st.session_state.get("un_menu_open"))
+if _menu_open:
+    st.markdown(
+        "<style>"
+        ".st-key-un_top_menu button::before{top:calc(50% - 2px);"
+        "transform:translateX(-50%) rotate(45deg)}"
+        ".st-key-un_top_menu button::after{top:calc(50% - 2px);"
+        "transform:translateX(-50%) rotate(-45deg)}"
+        "</style>",
+        unsafe_allow_html=True,
+    )
 with st.container(key="un_topbar"):
     _menu_col, _brand_col, _invite_col = st.columns(
         [1, 3, 1.5], vertical_alignment="center"
     )
-    if _menu_col.button("☰", key="un_top_menu", width="stretch"):
+    if _menu_col.button("メニュー", key="un_top_menu", width="stretch"):
         _opening = not st.session_state.get("un_menu_open", False)
         st.session_state["un_menu_open"] = _opening
         if _opening:
@@ -3980,7 +4035,9 @@ with st.container(key="un_topbar"):
     _brand_col.markdown(
         '<div class="un-topbar-brand">UN</div>', unsafe_allow_html=True
     )
-    if _invite_col.button("招待", key="un_top_invite", width="stretch"):
+    if not _menu_open and _invite_col.button(
+        "招待", key="un_top_invite", width="stretch"
+    ):
         st.session_state["un_invite_open"] = not st.session_state.get(
             "un_invite_open", False
         )
@@ -3988,13 +4045,13 @@ with st.container(key="un_topbar"):
 if st.session_state.get("un_invite_open"):
     render_referral_card()
 
-# ☰ メニューは左からかぶさるドロワー（_UN_THEME_CSS で .st-key-un_menu
+# メニューは左からかぶさるドロワー（_UN_THEME_CSS で .st-key-un_menu
 # を position: fixed にして本文の上に重ねる。本文は押し下げない）。
-# 行を選ぶとそのセクションへ移動してドロワーは閉じる。「✕ 閉じる」は
-# ドロワー最下部に置き、今の画面のままドロワーだけを閉じる
-# （on_click で状態だけ切り替え、余分な再実行を挟まない）。
+# 行を選ぶとそのセクションへ移動してドロワーは閉じる。閉じるだけなら
+# メニューボタン（×表示）の再押下で足りるため、閉じる行は置かない。
 # いまいるセクションの行はゴールド（primary）で示す。
 if st.session_state.get("un_menu_open"):
+    _drawer_outside_tap()
     with st.container(key="un_menu"):
         for _label, _key in [
             (VIEW_DASH, "un_menu_dash"),
@@ -4013,12 +4070,6 @@ if st.session_state.get("un_menu_open"):
                 st.session_state["un_view"] = _label
                 st.session_state["un_menu_open"] = False
                 st.rerun()
-        st.button(
-            "✕ 閉じる",
-            key="un_menu_close",
-            width="stretch",
-            on_click=lambda: st.session_state.__setitem__("un_menu_open", False),
-        )
 
 # ==========================================
 # メイン：流れ（ダッシュボード）
