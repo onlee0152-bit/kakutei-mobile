@@ -655,7 +655,7 @@ _PRO_THEME_CSS = """
         margin-top: 2px;
     }
 
-    /* --- ドロワー下部の UN 案内（アカウント・設定ボタンの下） ---
+    /* --- ドロワー最下部の UN 案内 ---
        アカウント設定画面には置かず、メニューの中だけで控えめに見せる。 */
     .pro-spotlight {
         background: #FFF6E6;
@@ -776,7 +776,7 @@ _PRO_THEME_CSS = """
     /* --- メニュー: 左からかぶさるドロワー（本文を押し下げない） ---
        メニューボタン（2本線）を押すと画面左に固定されたドロワーが
        本文の上に重なって開く。上部バーはドロワーより手前に残し、
-       ボタンの再押下（開いている間は×表示）で閉じられる。
+       ボタンの再押下で閉じられる。
        ドロワー内に閉じる行は置かない（戻る導線を増やさない）。
        背景側は半透明の幕で覆って触れないようにし、開いている間は
        背後のスクロールを止める（:has が使えるブラウザのみ）。 */
@@ -807,9 +807,17 @@ _PRO_THEME_CSS = """
         background: #FBF9F5;
         border-right: 1px solid #E7E2D9;
         box-shadow: 8px 0 32px rgba(36, 31, 26, 0.18);
-        padding: 84px 16px 24px;
+        padding: 116px 16px 24px;
         overflow-y: auto;
     }
+    .st-key-pro_menu { box-sizing: border-box; }
+    .st-key-pro_menu > [data-testid="stVerticalBlock"] {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+    }
+    /* UN案内はドロワーの一番下に置く */
+    .st-key-pro_menu_un { margin-top: auto; }
     .st-key-pro_menu [data-testid="stButton"] button {
         min-height: 3.35rem;
         border-radius: 14px !important;
@@ -824,8 +832,7 @@ _PRO_THEME_CSS = """
     }
     /* メニューボタンは2本線をCSSで描く（3本線より少し大きく）。
        ラベル文字は読み上げ用に残し、画面には出さない。
-       ドロワーが開いている間は2本線が×に変わり、再押下で閉じる
-       ことが分かる（開状態のCSSは描画時に足す）。 */
+       開閉どちらでも2本線のまま（×には変えない）。 */
     .st-key-pro_top_menu button {
         position: relative;
         min-height: 44px !important;
@@ -844,10 +851,11 @@ _PRO_THEME_CSS = """
         border-radius: 2px;
         background: #221E19;
         transform: translateX(-50%);
-        transition: transform 0.18s ease, top 0.18s ease;
     }
     .st-key-pro_top_menu button::before { top: calc(50% - 6px); }
     .st-key-pro_top_menu button::after { top: calc(50% + 3px); }
+    /* 開いていても閉じていても常に2本線だけ（×には変えない）。
+       開閉はこのボタンの再押下とドロワー外タップで行う。 */
     /* --- 段階ラベル（1 撮影 / 2 状態 / 3 出力） ---
        番号は小さな円形バッジにし、ラベルの右へ細い線を伸ばして
        3段の流れが一目で読めるようにする。数字はボタンの外に置く。 */
@@ -939,7 +947,7 @@ _PRO_THEME_CSS = """
     }
     /* --- メイン画面のボタン統一（st.button 側） ---
        出力＝1次（濃い塗り）、状態ゾーンの再試行と各セクションの
-       「メインに戻る」＝2次（白＋線）。高さ 3.5rem・角丸 14px で
+       「メイン登録」＝2次（白＋線）。高さ 3.5rem・角丸 14px で
        アップローダのボタンとそろえる。 */
     .st-key-pro_goto_export button {
         min-height: 3.25rem;
@@ -3933,17 +3941,6 @@ def _drawer_outside_tap() -> None:
 # 招待パネルはこのバーのすぐ下に開く（内容は友達紹介セクションと共通）。
 # ドロワーが開いている間は「招待」を出さない（ドロワーと競合させない）。
 _menu_open = bool(st.session_state.get("pro_menu_open"))
-if _menu_open:
-    # 開いている間は2本線を×にして、再押下で閉じる役割を示す
-    st.markdown(
-        "<style>"
-        ".st-key-pro_top_menu button::before{top:calc(50% - 2px);"
-        "transform:translateX(-50%) rotate(45deg)}"
-        ".st-key-pro_top_menu button::after{top:calc(50% - 2px);"
-        "transform:translateX(-50%) rotate(-45deg)}"
-        "</style>",
-        unsafe_allow_html=True,
-    )
 with st.container(key="pro_topbar"):
     _menu_col, _brand_col, _invite_col = st.columns(
         [1, 3, 1.5], vertical_alignment="center"
@@ -3975,7 +3972,7 @@ if logged_in and st.session_state.get("pro_invite_open"):
 # メニューは左からかぶさるドロワー（_PRO_THEME_CSS で .st-key-pro_menu
 # を position: fixed にして本文の上に重ねる。本文は押し下げない）。
 # 行を選ぶとそのセクションへ移動してドロワーは閉じる。閉じるだけなら
-# メニューボタン（×表示）の再押下か、ドロワー外タップで足りるため、
+# メニューボタンの再押下か、ドロワー外タップで足りるため、
 # ドロワー内に「閉じる」行は置かない。
 # 出力へはメイン画面の撮影ブロック下の「出力」ボタンを基本の動線に
 # する（ドロワーの行には入れない）。
@@ -3996,21 +3993,22 @@ if st.session_state.get("pro_menu_open"):
             st.session_state["pro_menu_open"] = False
             st.rerun()
         # UN（金持ちのキャッシュフロー）の案内はアカウント設定画面ではなく、
-        # ドロワーのアカウント・設定ボタンの下に置く（設定はすぐ開けるように）。
-        st.markdown(
-            """
-            <div class="pro-spotlight">
-              <div class="pro-spotlight-kicker">UN | 金持ちのキャッシュフロー</div>
-              <div class="pro-spotlight-copy">撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わります。</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        st.link_button(
-            "UN | 金持ちのキャッシュフローを開く",
-            get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL,
-            width="stretch",
-        )
+        # ドロワーの一番下に置く（margin-top:auto で最下部に寄せる）。
+        with st.container(key="pro_menu_un"):
+            st.markdown(
+                """
+                <div class="pro-spotlight">
+                  <div class="pro-spotlight-kicker">UN | 金持ちのキャッシュフロー</div>
+                  <div class="pro-spotlight-copy">撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わります。</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            st.link_button(
+                "UN | 金持ちのキャッシュフローを開く",
+                get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL,
+                width="stretch",
+            )
 
 if logged_in:
     # ログイン後のメインでは大きなヒーローカードは出さない（上部バーの
@@ -4342,8 +4340,8 @@ if _section == "export":
             st.session_state["last_status"] = ("warning", "クリアしました。")
             st.rerun()
 
-    # 出力セクションから撮影（登録）へ戻る動線
-    if st.button("撮影に戻る", key="pro_back_to_input", width="stretch"):
+    # 出力セクションからメインへ戻る動線（表記は「メイン登録」に統一）
+    if st.button("メイン登録", key="pro_back_to_input", width="stretch"):
         st.session_state["pro_section"] = "input"
         st.rerun()
 
@@ -4353,7 +4351,7 @@ if _section == "export":
 if _section == "referral" and logged_in:
     render_referral_section()
 
-    if st.button("メインに戻る", key="pro_referral_back", width="stretch"):
+    if st.button("メイン登録", key="pro_referral_back", width="stretch"):
         st.session_state["pro_section"] = "input"
         st.rerun()
 
@@ -4556,6 +4554,6 @@ if _section == "account":
                     else:
                         st.error("パスコードが一致しません。")
 
-    if st.button("メインに戻る", key="pro_account_back", width="stretch"):
+    if st.button("メイン登録", key="pro_account_back", width="stretch"):
         st.session_state["pro_section"] = "input"
         st.rerun()
