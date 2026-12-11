@@ -101,3 +101,41 @@ class RefreshFromCookieTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShellIframePersistenceTest(unittest.TestCase):
+    """ホーム画面シェル（別ドメイン iframe）でもログインが戻ること。
+
+    シェル内では Cookie が第三者扱いで保存できないことがあるため、
+    localStorage ミラーと SameSite=None; Secure が必須。
+    """
+
+    def test_storage_mirror_wins_over_stale_cookie(self):
+        from un_session import merge_cookie_snapshots
+
+        merged = merge_cookie_snapshots(
+            {"pro_login": "old", "pro_free": "t:abc"},
+            {"pro_login": "new"},
+        )
+        self.assertEqual("new", merged["pro_login"])
+        self.assertEqual("t:abc", merged["pro_free"])
+
+    def test_cookie_is_cross_site_capable(self):
+        source = (REPO / "un_session.py").read_text(encoding="utf-8")
+        self.assertNotIn('same_site="lax"', source)
+        self.assertEqual(2, source.count('same_site="none"'))
+        self.assertEqual(2, source.count("secure=True"))
+
+    def test_storage_component_frontend_exists(self):
+        index = REPO / "components" / "session_storage" / "index.html"
+        html = index.read_text(encoding="utf-8")
+        self.assertIn("localStorage", html)
+        self.assertIn("streamlit:componentReady", html)
+        self.assertIn("streamlit:setComponentValue", html)
+
+    def test_transient_refresh_failure_does_not_clear_login(self):
+        # 401 でも、一時的な通信失敗（error/none）ではログイン状態を消さない
+        for name in ("kakutei_pro.py", "un_cashflow.py"):
+            source = (REPO / name).read_text(encoding="utf-8")
+            self.assertIn('refresh_status in ("ok", "expired")', source, name)
+            self.assertIn("is_expired_refresh_error", source, name)
