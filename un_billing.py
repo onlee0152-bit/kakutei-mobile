@@ -1,7 +1,8 @@
 """アプリ別に異なる有料プラン（レシー撮る / UN）。
 
-- レシー撮る: 無料プラン（月300件）常設＋有料転換で月1,000件。無料体験は無く、
-  有料プラン申込時に即時課金。解約はいつでも申請でき、期間末に効力が生じる。
+- レシー撮る: FREE（月300件）常設＋Standard転換で月1,000件。無料体験は無く、
+  Standard申込時に即時課金。月額Standardは最低3か月分の課金で、解約申請は
+  いつでもできるが、開始後3か月以内の申請は3か月目の期間末に効力が生じる。
 - UN: 申込時に決済手段を登録し、最初の2ヶ月無料のあと自動課金。
   初回課金日の15日前までの解約で課金なし。
 
@@ -9,7 +10,8 @@
 
 - プラン定義（税込価格）と Checkout Session の組み立て
 - Stripe サブスクリプション状態から会員かどうかを決める規則
-- アプリ別の解約規則（UN: 課金日15日前まで／レシー撮る: いつでも・期間末効力）
+- アプリ別の解約規則（UN: 課金日15日前まで／レシー撮るStandard月額:
+  最低3か月分・いつでも申請可、年額: いつでも・期間末効力）
 - 課金前通知（UN: D-15/D-7、レシー撮る: D-7）の予定計算
 - Streamlit 画面へ出す最終確認・解約 UI（``st`` は呼び出し側から渡す）
 
@@ -40,6 +42,7 @@ APP_UN = "un"
 TRIAL_DAYS = 60  # UN のみ
 RESHITORU_FREE_MONTHLY_LIMIT = 300
 RESHITORU_PAID_MONTHLY_LIMIT = 1_000
+RESHITORU_STANDARD_MINIMUM_MONTHS = 3
 CANCELLATION_DEADLINE_DAYS = 15  # UN のみ
 CHARGE_REMINDER_DAYS = 7
 
@@ -66,10 +69,15 @@ class BillingPlan:
     amount_jpy: int
     trial_days: int = 0
     monthly_receipt_limit: Optional[int] = None  # None は件数上限なし（UN）
+    minimum_months: int = 0  # レシー撮るStandard月額のみ3か月
 
     @property
     def has_trial(self) -> bool:
         return self.trial_days > 0
+
+    @property
+    def plan_name(self) -> str:
+        return "Standard" if self.app == APP_RESHITORU else "有料プラン"
 
     @property
     def interval_label(self) -> str:
@@ -85,6 +93,8 @@ class BillingPlan:
 
     @property
     def product_name(self) -> str:
+        if self.app == APP_RESHITORU:
+            return f"{self.app_name} {self.plan_name}（{self.plan_label}）"
         return f"{self.app_name} {self.plan_label}"
 
     @property
@@ -97,6 +107,7 @@ PLANS: Mapping[tuple[str, str], BillingPlan] = {
     (APP_RESHITORU, "month"): BillingPlan(
         APP_RESHITORU, "レシー撮る", "month", 500,
         monthly_receipt_limit=RESHITORU_PAID_MONTHLY_LIMIT,
+        minimum_months=RESHITORU_STANDARD_MINIMUM_MONTHS,
     ),
     (APP_RESHITORU, "year"): BillingPlan(
         APP_RESHITORU, "レシー撮る", "year", 5_000,
@@ -275,6 +286,7 @@ class BillingSubscription:
     interval: str = ""
     amount_jpy: int = 0
     status: str = ""
+    started_at: Optional[datetime] = None
     current_period_start: Optional[datetime] = None
     current_period_end: Optional[datetime] = None
     trial_start: Optional[datetime] = None
@@ -315,8 +327,24 @@ class BillingSubscription:
         return self.current_period_end
 
     @property
+    def minimum_term_end(self) -> Optional[datetime]:
+        """レシー撮るStandard月額の最低3か月分が終わる期間末日。"""
+        plan = self.plan
+        if (
+            self.app != APP_RESHITORU
+            or self.interval != "month"
+            or self.started_at is None
+            or plan is None
+            or plan.minimum_months <= 0
+        ):
+            return None
+        return add_calendar_interval(
+            self.started_at, "month", plan.minimum_months
+        )
+
+    @property
     def cancellation_deadline(self) -> Optional[datetime]:
-        """UN の解約期限。レシー撮るはいつでも解約できるため期限なし。"""
+        """UN の解約期限。レシー撮るはいつでも申請できるため期限なし。"""
         if self.app == APP_RESHITORU:
             return None
         charge_at = self.next_charge_at
@@ -376,6 +404,12 @@ def subscription_snapshot(
         interval=subscription_interval(subscription),
         amount_jpy=subscription_amount_jpy(subscription),
         status=_text(_get(subscription, "status")).lower(),
+        started_at=(
+            parse_stripe_datetime(metadata.get("subscription_started_at"))
+            or parse_stripe_datetime(_get(subscription, "start_date"))
+            or parse_stripe_datetime(_get(subscription, "created"))
+            or parse_stripe_datetime(_get(subscription, "billing_cycle_anchor"))
+        ),
         current_period_start=period_value("current_period_start"),
         current_period_end=period_value("current_period_end"),
         trial_start=parse_stripe_datetime(_get(subscription, "trial_start")),
@@ -597,7 +631,11 @@ def build_checkout_params(
         "billing_terms": (
             "trial_60d_cancel_deadline_15d"
             if plan.has_trial
-            else "paid_1000_per_month_cancel_at_period_end"
+            else (
+                "standard_monthly_minimum_3_months_cancel_anytime"
+                if plan.minimum_months
+                else "standard_yearly_cancel_at_period_end"
+            )
         ),
     }
     if _text(user_id):
@@ -681,10 +719,10 @@ def confirmation_lines(
     renewal = "毎月" if plan.interval == "month" else "毎年"
     if plan.app == APP_RESHITORU:
         lines = [
-            f"プラン：{plan.app_name} {plan.price_label}",
+            f"プラン：{plan.app_name} {plan.plan_name} {plan.price_label}",
             (
-                f"無料プランは月{RESHITORU_FREE_MONTHLY_LIMIT}件まで（決済手段の登録は不要）。"
-                f"有料プランでは月{RESHITORU_PAID_MONTHLY_LIMIT:,}件まで読み取れます。"
+                f"FREEは月{RESHITORU_FREE_MONTHLY_LIMIT}件まで（決済手段の登録は不要）。"
+                f"Standardでは月{RESHITORU_PAID_MONTHLY_LIMIT:,}件まで読み取れます。"
             ),
             "無料体験はありません。お申し込み時に、クレジットカード等の決済手段を登録していただきます。",
         ]
@@ -696,12 +734,20 @@ def confirmation_lines(
             lines.append(
                 f"初回料金 {plan.amount_jpy:,}円（税込）は、お申し込み時に課金されます。"
             )
-        lines.extend(
-            [
-                f"以後は{renewal}、同じ料金で自動更新・自動課金されます。",
-                "解約はいつでも申請できます。解約の効力は、支払い済み期間の末日に生じます。",
-                f"当社は更新課金日の{CHARGE_REMINDER_DAYS}日前に、課金予定をお知らせします。",
-            ]
+        lines.append(f"以後は{renewal}、同じ料金で自動更新・自動課金されます。")
+        if plan.minimum_months:
+            lines.append(
+                f"Standard月額プランは最低{plan.minimum_months}か月分の課金となります。"
+                "解約はいつでも申請できますが、契約開始から3か月以内に申請した場合は、"
+                "3か月目の期間末日に解約の効力が生じ、それまでの更新課金が行われます。"
+                "3か月経過後の解約は、支払い済み期間の末日に効力が生じます。"
+            )
+        else:
+            lines.append(
+                "解約はいつでも申請できます。解約の効力は、支払い済み期間の末日に生じます。"
+            )
+        lines.append(
+            f"当社は更新課金日の{CHARGE_REMINDER_DAYS}日前に、課金予定をお知らせします。"
         )
         return tuple(lines)
 
@@ -755,6 +801,8 @@ class CancellationDecision:
     effective_at: datetime
     next_charge_will_occur: bool
     app: str = ""
+    interval: str = ""
+    minimum_term_end: Optional[datetime] = None
 
     @property
     def before_deadline(self) -> bool:
@@ -762,6 +810,13 @@ class CancellationDecision:
 
     def message(self) -> str:
         if self.app == APP_RESHITORU:
+            if self.minimum_term_end is not None and self.next_charge_will_occur:
+                return (
+                    "Standard月額プランは最低3か月分の課金となります。"
+                    f"解約申請を受け付け、{format_jst_date(self.effective_at)}"
+                    "（3か月目の期間末日）に解約の効力が生じます。"
+                    "それまでの更新課金は行われ、効力発生まではご利用いただけます。"
+                )
             return (
                 f"{format_jst_date(self.next_charge_at)} の更新課金は行われず、"
                 f"{format_jst_date(self.effective_at)}（支払い済み期間の末日）に"
@@ -788,7 +843,10 @@ def cancellation_decision(
 ) -> CancellationDecision:
     """解約申請時刻から、Stripe へ設定すべき解約方法を決める。
 
-    - レシー撮る: いつでも ``cancel_at_period_end``（期間末に効力、次回課金なし）
+    - レシー撮るStandard月額: 解約申請はいつでも可能。効力日は
+      ``max(現在の期間末, 契約開始後3か月目の期間末)``。最低期間内なら
+      その日を ``cancel_at`` にし、それまでの更新課金は実行する
+    - レシー撮るStandard年額: いつでも ``cancel_at_period_end``
     - UN・課金日の15日前（期限ちょうどを含む）まで: ``cancel_at_period_end``
       （無料期間中なら trial_end、課金後なら current_period_end で終了し、
       次回課金は発生しない）
@@ -803,16 +861,26 @@ def cancellation_decision(
     if subscription.interval not in ("month", "year"):
         raise ValueError("請求間隔を取得できないため、解約効力日を計算できません。")
     if subscription.app == APP_RESHITORU:
-        # レシー撮る: いつでも解約申請でき、支払い済み期間末に効力が生じる。
-        # deadline は「期限なし」を表すため期間末（charge_at）そのものにする。
+        minimum_term_end = subscription.minimum_term_end
+        effective_at = max(charge_at, minimum_term_end or charge_at)
+        # past_due 等で期間末が過去日になっている場合は、Stripe に過去日を
+        # cancel_at として渡せないため、次の期間末まで進める。
+        while effective_at <= requested:
+            effective_at = add_calendar_interval(
+                effective_at, subscription.interval
+            )
+        next_charge_will_occur = effective_at > charge_at
         return CancellationDecision(
-            action="cancel_at_period_end",
+            action="cancel_at" if next_charge_will_occur else "cancel_at_period_end",
             requested_at=requested,
             next_charge_at=charge_at,
-            deadline=charge_at,
-            effective_at=charge_at,
-            next_charge_will_occur=False,
+            # deadline は「申請期限なし」を表すため、最低期間末（年額は期間末）。
+            deadline=minimum_term_end or charge_at,
+            effective_at=effective_at,
+            next_charge_will_occur=next_charge_will_occur,
             app=subscription.app,
+            interval=subscription.interval,
+            minimum_term_end=minimum_term_end,
         )
     deadline = charge_at - timedelta(days=CANCELLATION_DEADLINE_DAYS)
     if requested <= deadline:
@@ -824,6 +892,7 @@ def cancellation_decision(
             effective_at=charge_at,
             next_charge_will_occur=False,
             app=subscription.app,
+            interval=subscription.interval,
         )
     # すでに課金日を過ぎた past_due 等では、過去日を cancel_at にできない。
     # その場合は申請時点から1期間後を効力日として扱う。
@@ -837,6 +906,7 @@ def cancellation_decision(
         effective_at=effective_at,
         next_charge_will_occur=True,
         app=subscription.app,
+        interval=subscription.interval,
     )
 
 
@@ -1032,14 +1102,14 @@ def membership_status_label(subscription: Optional[BillingSubscription], app: st
     """画面表示用の会員状態ラベル。"""
     plan_name = "レシー撮る" if normalize_app(app) == APP_RESHITORU else "UN"
     if subscription is None or not subscription.is_member:
-        return "無料プラン"
+        return "FREE" if normalize_app(app) == APP_RESHITORU else "無料プラン"
     if subscription.status == "trialing" and normalize_app(app) != APP_RESHITORU:
         return f"{plan_name} メンバーシップ無料期間中（{subscription.plan_label}）"
     if subscription.is_grace:
         return f"{plan_name} メンバーシップお支払い確認中（猶予期間・{subscription.plan_label}）"
     if normalize_app(app) == APP_RESHITORU:
         return (
-            f"{plan_name} 有料プラン有効中"
+            f"{plan_name} Standard有効中"
             f"（{subscription.plan_label}・月{RESHITORU_PAID_MONTHLY_LIMIT:,}件まで）"
         )
     return f"{plan_name} メンバーシップ有効中（{subscription.plan_label}）"
@@ -1067,9 +1137,9 @@ def render_checkout_offer(
         st.markdown(f"**{title}**")
     if is_reshitoru:
         st.markdown(
-            f"無料プラン：月{RESHITORU_FREE_MONTHLY_LIMIT}件まで"
+            f"FREE：月{RESHITORU_FREE_MONTHLY_LIMIT}件まで"
             "（決済手段の登録は不要）　／　"
-            f"有料プラン：月{RESHITORU_PAID_MONTHLY_LIMIT:,}件まで"
+            f"Standard：月{RESHITORU_PAID_MONTHLY_LIMIT:,}件まで"
             f"（月額 {get_plan(app, 'month').amount_jpy:,}円・"
             f"年額 {get_plan(app, 'year').amount_jpy:,}円／税込）"
         )
@@ -1093,7 +1163,7 @@ def render_checkout_offer(
         st.markdown(f"- {line}")
     confirmed = st.checkbox(
         (
-            "上記の料金・月1,000件までの上限・自動更新・解約条件を確認しました"
+            "上記の料金・月1,000件までの上限・自動更新・最低課金期間を含む解約条件を確認しました"
             if is_reshitoru
             else "上記の料金・無料期間・自動課金・解約期限を確認しました"
         ),
@@ -1103,7 +1173,7 @@ def render_checkout_offer(
     can_start = bool(confirmed and email and api_key and stripe_module is not None)
     if st.button(
         (
-            "決済手段を登録して有料プランをはじめる"
+            "決済手段を登録してStandardをはじめる"
             if is_reshitoru
             else "決済手段を登録して2ヶ月無料ではじめる"
         ),
@@ -1171,10 +1241,23 @@ def render_cancellation_controls(
         )
     if charge_at is not None:
         if subscription.app == APP_RESHITORU:
-            st.caption(
-                f"次回更新課金予定日：{format_jst_date(charge_at)}"
-                " ／ 解約はいつでも申請でき、支払い済み期間の末日に効力が生じます。"
-            )
+            if subscription.interval == "month":
+                minimum_end = subscription.minimum_term_end
+                minimum_note = (
+                    f" ／ 最低3か月分の課金期間は {format_jst_date(minimum_end)} までです。"
+                    if minimum_end is not None
+                    else " ／ Standard月額プランは最低3か月分の課金となります。"
+                )
+                st.caption(
+                    f"次回更新課金予定日：{format_jst_date(charge_at)}"
+                    + minimum_note
+                    + " 解約はいつでも申請できます。"
+                )
+            else:
+                st.caption(
+                    f"次回更新課金予定日：{format_jst_date(charge_at)}"
+                    " ／ 解約はいつでも申請でき、支払い済み期間の末日に効力が生じます。"
+                )
         else:
             st.caption(
                 f"次回課金予定日：{format_jst_date(charge_at)}"

@@ -897,15 +897,15 @@ st.markdown(
 )
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
-# 無料プランは「月（JST）300件」まで（un_referral.FREE_MONTHLY_LIMIT）。
-# 有料プランは月1,000件まで（PAID_MONTHLY_LIMIT）。無料体験は無い（2026-12-11 決定）。
+# FREEは「月（JST）300件」まで（un_referral.FREE_MONTHLY_LIMIT）。
+# Standardは月1,000件まで（PAID_MONTHLY_LIMIT）。無料体験は無い（2026-12-11 決定）。
 # 以前の「1日10件」だと月末にまとめて撮る人が初日に壁に当たるため、同じ月間総量を
 # 月単位（毎月1日・日本時間にリセット）に変えた（2026-12-10 決定）。
 FREE_TRIAL_LIMIT = FREE_MONTHLY_LIMIT  # 旧名（通算ではなく「今月」の上限）
 
 
 def current_monthly_limit() -> int:
-    """今月の読み取り上限。無料プランは月300件、有料会員は月1,000件。"""
+    """今月の読み取り上限。FREEは月300件、Standardは月1,000件。"""
     return PAID_MONTHLY_LIMIT if st.session_state.get("is_pro") else FREE_MONTHLY_LIMIT
 
 
@@ -1310,7 +1310,7 @@ def handle_free_signup(email_raw: str, password: str) -> None:
                 remember_free_email(email)
                 st.session_state["last_status"] = (
                     "success",
-                    "このメールアドレスは登録済みでした。無料プランをそのまま使えます。"
+                    "このメールアドレスは登録済みでした。FREEをそのまま使えます。"
                     "（ログインすると、明細がクラウドに保存されます）",
                 )
                 st.rerun()
@@ -1318,7 +1318,7 @@ def handle_free_signup(email_raw: str, password: str) -> None:
                 remember_free_email(email)
                 st.session_state["last_status"] = (
                     "warning",
-                    "確認メールの送信が混み合っています。無料プランはそのままお使いいただけます。",
+                    "確認メールの送信が混み合っています。FREEはそのままお使いいただけます。",
                 )
                 st.rerun()
             st.error(f"登録できませんでした：{auth_error_hint(message)}")
@@ -1594,7 +1594,7 @@ def verify_email_subscription(email: str, trial_ends_at: str = "") -> tuple[bool
         )
     if api_error:
         return False, "", api_error, kind
-    return False, "", "このアカウントは現在「無料プラン」です。", kind
+    return False, "", "このアカウントは現在「FREE」です。", kind
 
 
 def record_to_transaction(record: dict, email: str, row_hash: str = "") -> dict:
@@ -2171,7 +2171,7 @@ def render_free_entry() -> None:
             <div class="step-sub">CSV・画像ZIP</div>
           </div>
         </div>
-        <div class="free-note">メールで登録すると、次回からも続けられます。クレジットカードは不要です。無料プランは月{FREE_MONTHLY_LIMIT}件まで、毎月1日（日本時間）にリセットされます。</div>
+        <div class="free-note">メールで登録すると、次回からも続けられます。クレジットカードは不要です。FREEは月{FREE_MONTHLY_LIMIT}件まで、毎月1日（日本時間）にリセットされます。</div>
         """,
         unsafe_allow_html=True,
     )
@@ -2244,13 +2244,13 @@ def render_free_entry() -> None:
 
     un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
     st.markdown(
-        f'<div class="free-foot">無料プラン：月{FREE_MONTHLY_LIMIT}件まで'
-        f'　／　<strong>有料プラン：月{PAID_MONTHLY_LIMIT:,}件まで</strong>'
+        f'<div class="free-foot">FREE：月{FREE_MONTHLY_LIMIT}件まで'
+        f'　／　<strong>Standard：月{PAID_MONTHLY_LIMIT:,}件まで</strong>'
         "（月額 500円／年額 5,000円・税込）。</div>",
         unsafe_allow_html=True,
     )
     _help_expander(
-        "有料プランについて",
+        "Standardについて",
         "アカウント登録後、アカウント・設定から決済手段を登録してお申し込みいただけます。"
         "「金持ちのキャッシュフロー（UN）」は別プランです。",
     )
@@ -2344,7 +2344,7 @@ if (
         # 描画がやり直されても消えないよう、案内は session_state に残す
         st.session_state["_pro_login_note"] = (
             "前回のログインの有効期限が切れました。画面下の「メンバーログイン」から、"
-            "もう一度ログインしてください（無料プランはそのまま使えます）。"
+            "もう一度ログインしてください（FREEはそのまま使えます）。"
         )
     elif _restore_status == "error":
         st.session_state["_pro_login_note"] = (
@@ -2838,14 +2838,16 @@ def render_status_zone() -> None:
     with st.container(key="pro_status_zone"):
         limit = current_monthly_limit()
         remaining = max(limit - used, 0)
+        plan_name = "Standard" if st.session_state.get("is_pro") else "FREE"
         usage_text = (
-            f"今月登録 {used}/{limit:,} 件 ・ 残り {remaining} 件 ・ 登録済み {total} 件"
+            f"{plan_name} ・ 今月登録 {used}/{limit:,} 件 ・ "
+            f"残り {remaining} 件 ・ 登録済み {total} 件"
         )
         st.markdown(
             f'<div class="pro-status-usage">{html.escape(usage_text)}</div>',
             unsafe_allow_html=True,
         )
-        # 今月の使用量を細いバーで見せる（無料 n/300・有料 n/1,000 とも）。
+        # 今月の使用量を細いバーで見せる（FREE n/300・Standard n/1,000 とも）。
         # 上限に近づいたら色を変えて、残りが少ないことが伝わるようにする。
         pct = min(used / limit, 1.0) * 100 if limit else 0
         width = max(pct, 2.0) if used > 0 else 0.0
@@ -3386,7 +3388,7 @@ if _section == "account":
                     app_url=pro_app_url(),
                     get_secret=get_secret,
                     key_prefix="pro_billing",
-                    title=f"レシー撮る 有料プラン（月{PAID_MONTHLY_LIMIT:,}件まで）",
+                    title=f"レシー撮る Standard（月{PAID_MONTHLY_LIMIT:,}件まで）",
                 )
                 if st.button("登録完了後にステータスを更新する", width="stretch"):
                     ok, plan_label, msg, kind = verify_email_subscription(logged_email)
@@ -3451,7 +3453,7 @@ if _section == "account":
             "すでにアカウントをお持ちの方はこちら（ログイン）",
             expanded=is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT),
         ):
-            st.caption("ログインすると、データがクラウドに同期されます。有料プランの方は月1,000件まで読み取れます。")
+            st.caption("ログインすると、データがクラウドに同期されます。Standardの方は月1,000件まで読み取れます。")
             fix_auth_autocomplete()
             t_in, t_up = st.tabs(["メンバーログイン", "新規アカウント作成"])
             with t_in:
@@ -3494,7 +3496,7 @@ if _section == "account":
                             except Exception as exc:
                                 st.error(f"登録できませんでした：{auth_error_hint(exc)}")
 
-            st.caption("有料プランはログイン後、アカウント・設定から申し込めます。")
+            st.caption("Standardはログイン後、アカウント・設定から申し込めます。")
 
             render_legal_toggle("pro_legal_checkout")
 
