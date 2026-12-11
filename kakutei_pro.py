@@ -111,9 +111,19 @@ try:
 except ImportError:
     stripe = None
 
+def _page_icon():
+    """レシー撮るのアイコン画像。読めなければ文字アイコンにフォールバック。"""
+    try:
+        return Image.open(
+            Path(__file__).resolve().parent / "assets" / "reshitoru-icon-512.png"
+        )
+    except Exception:
+        return "レ"
+
+
 st.set_page_config(
     page_title="レシー撮る",
-    page_icon="UN",
+    page_icon=_page_icon(),
     layout="centered",
     initial_sidebar_state="collapsed",
 )
