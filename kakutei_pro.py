@@ -68,6 +68,7 @@ from un_referral import (
     CARD_BODY,
     CARD_TITLE,
     FREE_MONTHLY_LIMIT,
+    PAID_MONTHLY_LIMIT,
     ReferralUnavailable,
     bump_monthly_usage,
     claim as claim_referral,
@@ -633,7 +634,7 @@ _PRO_THEME_CSS = """
         line-height: 1.6;
         margin: 0;
     }
-    /* --- 今月の使用量バー（無料枠のみ。会員は無制限なので出さない） --- */
+    /* --- 今月の使用量バー（無料 n/300・有料 n/1,000） --- */
     .pro-usage-bar {
         height: 6px;
         border-radius: 999px;
@@ -896,10 +897,23 @@ st.markdown(
 )
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
-# 無料お試しは「月（JST）300件」まで（un_referral.FREE_MONTHLY_LIMIT）。
+# 無料プランは「月（JST）300件」まで（un_referral.FREE_MONTHLY_LIMIT）。
+# 有料プランは月1,000件まで（PAID_MONTHLY_LIMIT）。無料体験は無い（2026-12-11 決定）。
 # 以前の「1日10件」だと月末にまとめて撮る人が初日に壁に当たるため、同じ月間総量を
 # 月単位（毎月1日・日本時間にリセット）に変えた（2026-12-10 決定）。
 FREE_TRIAL_LIMIT = FREE_MONTHLY_LIMIT  # 旧名（通算ではなく「今月」の上限）
+
+
+def current_monthly_limit() -> int:
+    """今月の読み取り上限。無料プランは月300件、有料会員は月1,000件。"""
+    return PAID_MONTHLY_LIMIT if st.session_state.get("is_pro") else FREE_MONTHLY_LIMIT
+
+
+def monthly_limit_message() -> str:
+    """上限到達時の案内（無料／有料で文面を分ける）。"""
+    return monthly_limit_reached_text(
+        current_monthly_limit(), paid=bool(st.session_state.get("is_pro"))
+    )
 WARN_LIMIT_TEXT_ONLY = 300
 WARN_LIMIT_WITH_IMAGES = 150
 # UN（金持ちのキャッシュフロー）。メンバーは UN の中で撮影できるので、このアプリへの
@@ -1296,7 +1310,7 @@ def handle_free_signup(email_raw: str, password: str) -> None:
                 remember_free_email(email)
                 st.session_state["last_status"] = (
                     "success",
-                    "このメールアドレスは登録済みでした。無料お試しをそのまま使えます。"
+                    "このメールアドレスは登録済みでした。無料プランをそのまま使えます。"
                     "（ログインすると、明細がクラウドに保存されます）",
                 )
                 st.rerun()
@@ -1304,7 +1318,7 @@ def handle_free_signup(email_raw: str, password: str) -> None:
                 remember_free_email(email)
                 st.session_state["last_status"] = (
                     "warning",
-                    "確認メールの送信が混み合っています。無料お試しはそのままお使いいただけます。",
+                    "確認メールの送信が混み合っています。無料プランはそのままお使いいただけます。",
                 )
                 st.rerun()
             st.error(f"登録できませんでした：{auth_error_hint(message)}")
@@ -1580,7 +1594,7 @@ def verify_email_subscription(email: str, trial_ends_at: str = "") -> tuple[bool
         )
     if api_error:
         return False, "", api_error, kind
-    return False, "", "このアカウントは現在「無料お試し枠」です。", kind
+    return False, "", "このアカウントは現在「無料プラン」です。", kind
 
 
 def record_to_transaction(record: dict, email: str, row_hash: str = "") -> dict:
@@ -2157,7 +2171,7 @@ def render_free_entry() -> None:
             <div class="step-sub">CSV・画像ZIP</div>
           </div>
         </div>
-        <div class="free-note">メールで登録すると、次回からも続けられます。クレジットカードは不要です。無料お試しは月{FREE_MONTHLY_LIMIT}件まで、毎月1日（日本時間）にリセットされます。</div>
+        <div class="free-note">メールで登録すると、次回からも続けられます。クレジットカードは不要です。無料プランは月{FREE_MONTHLY_LIMIT}件まで、毎月1日（日本時間）にリセットされます。</div>
         """,
         unsafe_allow_html=True,
     )
@@ -2230,8 +2244,9 @@ def render_free_entry() -> None:
 
     un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
     st.markdown(
-        '<div class="free-foot"><strong>有料プランなら枚数無制限</strong>'
-        "（月額 500円／年額 5,000円・税込、最初の2ヶ月無料）。</div>",
+        f'<div class="free-foot">無料プラン：月{FREE_MONTHLY_LIMIT}件まで'
+        f'　／　<strong>有料プラン：月{PAID_MONTHLY_LIMIT:,}件まで</strong>'
+        "（月額 500円／年額 5,000円・税込）。</div>",
         unsafe_allow_html=True,
     )
     _help_expander(
@@ -2329,7 +2344,7 @@ if (
         # 描画がやり直されても消えないよう、案内は session_state に残す
         st.session_state["_pro_login_note"] = (
             "前回のログインの有効期限が切れました。画面下の「メンバーログイン」から、"
-            "もう一度ログインしてください（無料お試しはそのまま使えます）。"
+            "もう一度ログインしてください（無料プランはそのまま使えます）。"
         )
     elif _restore_status == "error":
         st.session_state["_pro_login_note"] = (
@@ -2776,17 +2791,16 @@ def _retry_ocr_failed() -> None:
         return
     targets = []
     reserved = monthly_used()
+    limit = current_monthly_limit()
     for entry in entries:
-        if not st.session_state["is_pro"] and is_monthly_limit_reached(
-            reserved, FREE_MONTHLY_LIMIT
-        ):
+        if is_monthly_limit_reached(reserved, limit):
             break
-        reserved += 1  # 試す分だけ無料枠を数える（逐次版の判定に合わせる）
+        reserved += 1  # 試す分だけ今月の枠を数える（逐次版の判定に合わせる）
         targets.append(entry["prep"])
     if not targets:
         st.session_state["last_status"] = (
             "warning",
-            monthly_limit_reached_text(FREE_MONTHLY_LIMIT),
+            monthly_limit_message(),
         )
         return
     results = _analyze_uploads_parallel(targets)
@@ -2822,34 +2836,29 @@ def render_status_zone() -> None:
     # 段階ラベルは全段階ともブロックの外（上）にそろえる
     st.markdown(_step_label(2, "状態"), unsafe_allow_html=True)
     with st.container(key="pro_status_zone"):
-        if st.session_state["is_pro"]:
-            usage_text = (
-                f"今月登録 {used} 件 ・ 枚数無制限 ・ 登録済み {total} 件"
-            )
-        else:
-            remaining = max(FREE_MONTHLY_LIMIT - used, 0)
-            usage_text = (
-                f"今月登録 {used} 件 ・ 残り {remaining} 件 ・ 登録済み {total} 件"
-            )
+        limit = current_monthly_limit()
+        remaining = max(limit - used, 0)
+        usage_text = (
+            f"今月登録 {used}/{limit:,} 件 ・ 残り {remaining} 件 ・ 登録済み {total} 件"
+        )
         st.markdown(
             f'<div class="pro-status-usage">{html.escape(usage_text)}</div>',
             unsafe_allow_html=True,
         )
-        if not st.session_state["is_pro"]:
-            # 無料枠の今月の使用量を細いバーで見せる（会員は無制限なので無し）。
-            # 上限に近づいたら色を変えて、残りが少ないことが伝わるようにする。
-            pct = min(used / FREE_MONTHLY_LIMIT, 1.0) * 100 if FREE_MONTHLY_LIMIT else 0
-            width = max(pct, 2.0) if used > 0 else 0.0
-            fill_class = "pro-usage-bar-fill is-near" if pct >= 90 else "pro-usage-bar-fill"
-            st.markdown(
-                f'<div class="pro-usage-bar" role="progressbar" '
-                f'aria-valuenow="{used}" aria-valuemin="0" '
-                f'aria-valuemax="{FREE_MONTHLY_LIMIT}" '
-                f'aria-label="今月の無料枠の使用量">'
-                f'<div class="{fill_class}" style="width: {width:.1f}%"></div>'
-                f"</div>",
-                unsafe_allow_html=True,
-            )
+        # 今月の使用量を細いバーで見せる（無料 n/300・有料 n/1,000 とも）。
+        # 上限に近づいたら色を変えて、残りが少ないことが伝わるようにする。
+        pct = min(used / limit, 1.0) * 100 if limit else 0
+        width = max(pct, 2.0) if used > 0 else 0.0
+        fill_class = "pro-usage-bar-fill is-near" if pct >= 90 else "pro-usage-bar-fill"
+        st.markdown(
+            f'<div class="pro-usage-bar" role="progressbar" '
+            f'aria-valuenow="{used}" aria-valuemin="0" '
+            f'aria-valuemax="{limit}" '
+            f'aria-label="今月の使用量">'
+            f'<div class="{fill_class}" style="width: {width:.1f}%"></div>'
+            f"</div>",
+            unsafe_allow_html=True,
+        )
         if status.get("ok"):
             st.markdown(f"**読み取り完了：{status['ok']} 件を登録しました**")
             if status.get("detail"):
@@ -3001,7 +3010,7 @@ if _claim_note:
 _section = st.session_state.get("pro_section", "input")
 
 if _section == "input":
-    allowed = st.session_state["is_pro"] or not is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT)
+    allowed = not is_monthly_limit_reached(used_this_month, current_monthly_limit())
     # 今月の件数・残りは状態ゾーンのカードに集約した（render_status_zone）。
     if not logged_in:
         # C2: 確認前は「仮登録」であることと、ログインした時点で同期されることを明示する
@@ -3018,7 +3027,7 @@ if _section == "input":
     if total_records >= warn_threshold:
         st.warning(f"現在 {total_records} 件登録されています。出力タブから保存してください。")
     if not allowed:
-        st.warning(monthly_limit_reached_text(FREE_MONTHLY_LIMIT))
+        st.warning(monthly_limit_message())
 
     else:
         st.markdown(_step_label(1, "撮影"), unsafe_allow_html=True)
@@ -3078,9 +3087,7 @@ if _section == "input":
                 f_digest = hashlib.sha256(raw_check).hexdigest()
                 if f_digest in st.session_state["processed_hashes"]:
                     continue
-                if not st.session_state["is_pro"] and is_monthly_limit_reached(
-                    reserved, FREE_MONTHLY_LIMIT
-                ):
+                if is_monthly_limit_reached(reserved, current_monthly_limit()):
                     limit_hit = True
                     attempted = True
                     break
@@ -3098,12 +3105,12 @@ if _section == "input":
                 if limit_hit:
                     st.session_state["last_status"] = (
                         "warning",
-                        monthly_limit_reached_text(FREE_MONTHLY_LIMIT),
+                        monthly_limit_message(),
                     )
             elif limit_hit:
                 st.session_state["last_status"] = (
                     "warning",
-                    monthly_limit_reached_text(FREE_MONTHLY_LIMIT),
+                    monthly_limit_message(),
                 )
             if attempted:
                 # 失敗してもアップローダを空にする（同じファイルの無限再解析を防ぐ）
@@ -3379,7 +3386,7 @@ if _section == "account":
                     app_url=pro_app_url(),
                     get_secret=get_secret,
                     key_prefix="pro_billing",
-                    title="レシー撮る 有料プラン（枚数無制限）",
+                    title=f"レシー撮る 有料プラン（月{PAID_MONTHLY_LIMIT:,}件まで）",
                 )
                 if st.button("登録完了後にステータスを更新する", width="stretch"):
                     ok, plan_label, msg, kind = verify_email_subscription(logged_email)
@@ -3441,10 +3448,10 @@ if _section == "account":
         if _restore_note:
             st.info(_restore_note)
         with st.expander(
-            "すでにメンバーの方はこちら（ログインして枚数無制限に）",
+            "すでにアカウントをお持ちの方はこちら（ログイン）",
             expanded=is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT),
         ):
-            st.caption("UNと同じアカウントでログインすると、データが同期され枚数上限がなくなります。")
+            st.caption("ログインすると、データがクラウドに同期されます。有料プランの方は月1,000件まで読み取れます。")
             fix_auth_autocomplete()
             t_in, t_up = st.tabs(["メンバーログイン", "新規アカウント作成"])
             with t_in:

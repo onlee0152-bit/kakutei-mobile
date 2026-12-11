@@ -163,6 +163,9 @@ def is_daily_limit_reached(used, limit: int = FREE_DAILY_LIMIT) -> bool:
 # 日割り（1日10件）だと月末に領収書の山をまとめて撮る人が初日に壁に当たるため、
 # 同じ月間総量（10件×30日）を「月300件・毎月1日（日本時間）にリセット」に変えた。
 FREE_MONTHLY_LIMIT = 300
+# レシー撮る有料プランの上限（2026-12-11 決定）。無料体験は無く、
+# 有料転換で月300件 → 月1,000件になる。
+PAID_MONTHLY_LIMIT = 1000
 
 
 def month_key(now=None) -> str:
@@ -219,17 +222,25 @@ def count_registered_this_month(created_values, now=None) -> int:
 
 
 def monthly_status_text(used, limit: int = FREE_MONTHLY_LIMIT, suffix: str = "") -> str:
-    return f"無料お試し 今月残り {monthly_remaining(used, limit)}/{int(limit)} 件{suffix}"
+    return f"無料プラン 今月残り {monthly_remaining(used, limit)}/{int(limit)} 件{suffix}"
 
 
 def monthly_free_badge_text(limit: int = FREE_MONTHLY_LIMIT) -> str:
-    return f"無料お試し ・ 月{int(limit)}件まで"
+    return f"無料プラン ・ 月{int(limit)}件まで"
 
 
-def monthly_limit_reached_text(limit: int = FREE_MONTHLY_LIMIT) -> str:
+def monthly_limit_reached_text(
+    limit: int = FREE_MONTHLY_LIMIT, *, paid: bool = False
+) -> str:
+    if paid:
+        return (
+            f"今月の有料プラン上限（月{int(limit):,}件）に達しました。"
+            "毎月1日（日本時間）にリセットされ、また読み取れるようになります。"
+        )
     return (
-        f"今月の無料お試し（月{int(limit)}件）に達しました。毎月1日（日本時間）にリセットされ、"
-        "また無料で使えます。続けるには、UN メンバーシップをご登録ください。"
+        f"今月の無料プラン（月{int(limit)}件）に達しました。毎月1日（日本時間）にリセットされ、"
+        f"また無料で使えます。今月さらに登録するには、有料プラン"
+        f"（月{PAID_MONTHLY_LIMIT:,}件まで・月額500円）をご検討ください。"
     )
 
 
