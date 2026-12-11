@@ -1054,6 +1054,18 @@ textarea,
 [data-baseweb="select"] > div {
     min-height: var(--un-tap) !important;
 }
+/* パスワード表示切替（目のアイコン）は指で確実に押せる大きさにし、
+   入力欄や装飾にクリックを遮られないようにする（2026-12-11 iPhone 実画面） */
+button[aria-label="Show password"],
+button[aria-label="Hide password"] {
+    min-width: 44px !important;
+    min-height: 44px !important;
+    pointer-events: auto !important;
+    position: relative;
+    z-index: 2;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
 [data-baseweb="select"] div[role="button"],
 [data-baseweb="menu"] li,
 [role="option"] {

@@ -2570,6 +2570,10 @@ def fix_auth_autocomplete():
     key で欄を見分けて、ログイン欄には current-password / username、
     新規登録欄とパスワード変更欄には new-password / username を付ける。
     relax_text_input_autofill() は認証フォーム内を触らないため競合しない。
+
+    あわせて、パスワード表示切替（目のアイコン）が iPhone で反応しない
+    問題（2026-12-11 実画面）への対処として、目アイコンのタップを
+    自前で受けて入力欄の type を切り替える JS も注入する。
     """
     components.html(
         """
@@ -2605,6 +2609,56 @@ def fix_auth_autocomplete():
                     }
                 });
             }
+            function installPasswordToggleFix() {
+                const doc = (window.parent && window.parent.document) || document;
+                if (!doc || !doc.body || doc.body._pwVisibilityToggleFix) return;
+                doc.body._pwVisibilityToggleFix = true;
+                let touchStart = null;
+                doc.addEventListener("touchstart", function(event) {
+                    const t = event.changedTouches && event.changedTouches[0];
+                    touchStart = t ? { x: t.clientX, y: t.clientY } : null;
+                }, true);
+                function onToggle(event) {
+                    const target = event.target;
+                    const button = target && target.closest
+                        ? target.closest('button[aria-label="Show password"], button[aria-label="Hide password"]')
+                        : null;
+                    if (!button) return;
+                    if (event.type === "touchend" && touchStart) {
+                        const t = event.changedTouches && event.changedTouches[0];
+                        if (t && Math.hypot(t.clientX - touchStart.x, t.clientY - touchStart.y) > 12) {
+                            return;  // スクロール操作なので切り替えない
+                        }
+                    }
+                    // Streamlit 標準の切替は mousedown の preventDefault と
+                    // click の組み合わせで、iPhone（ホーム画面シェルの iframe
+                    // 経由）では click が届かず反応しないことがある
+                    // （2026-12-11 実画面）。ここで確実に切り替え、標準側の
+                    // ハンドラへは渡さない（二重切替の防止）。
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+                    const now = Date.now();
+                    if (button._pwToggleAt && now - button._pwToggleAt < 600) return;
+                    button._pwToggleAt = now;
+                    const root = button.closest('[data-testid="stTextInput"]') || button.parentElement;
+                    const input = root ? root.querySelector("input") : null;
+                    if (!input) return;
+                    const show = input.type === "password";
+                    input.type = show ? "text" : "password";
+                    button.setAttribute("aria-label", show ? "Hide password" : "Show password");
+                    button.setAttribute("aria-pressed", show ? "true" : "false");
+                    button.querySelectorAll("*").forEach(function(node) {
+                        const text = (node.textContent || "").trim();
+                        if (text === "visibility" || text === "visibility_off") {
+                            node.textContent = show ? "visibility_off" : "visibility";
+                        }
+                    });
+                }
+                doc.addEventListener("touchend", onToggle, true);
+                doc.addEventListener("click", onToggle, true);
+            }
+            installPasswordToggleFix();
             fixAuthAutocomplete();
             [100, 300, 700, 1500].forEach(function(ms) {
                 setTimeout(fixAuthAutocomplete, ms);
