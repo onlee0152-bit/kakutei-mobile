@@ -617,33 +617,43 @@ _PRO_THEME_CSS = """
     /* --- ドロワー下部の UN 案内（アカウント・設定ボタンの下） ---
        アカウント設定画面には置かず、メニューの中だけで控えめに見せる。 */
     .pro-spotlight {
-        background: #fffdf9;
-        border: 1px solid #e7dcc8;
+        background: #FFF6E6;
+        border: 1px solid #D9C49A;
         border-radius: 14px;
-        padding: 12px 14px 10px;
+        padding: 14px 14px 12px;
         margin: 14px 0 8px;
     }
     .pro-spotlight-kicker {
-        font-size: var(--un-fs-note);
-        letter-spacing: 0.14em;
-        color: #8C6B3B;
-        margin-bottom: 4px;
+        font-size: var(--un-fs-body);
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        color: #5C3F14 !important;
+        margin-bottom: 6px;
     }
     .pro-spotlight-copy {
-        font-size: var(--un-fs-caption);
-        color: #4E463C;
-        line-height: 1.6;
+        font-size: var(--un-fs-note);
+        font-weight: 600;
+        color: #2A251F !important;
+        line-height: 1.65;
     }
     .st-key-pro_menu [data-testid="stLinkButton"] a {
         min-height: 3.35rem;
         border-radius: 14px !important;
-        font-size: var(--un-fs-body);
+        /* ボタン文字は折り返さず1行に収める */
+        font-size: 0.95rem;
+        white-space: nowrap;
+        font-weight: 700;
         justify-content: flex-start;
         text-align: left;
         background: #FFFFFF;
-        border: 1px solid #E3DCCE !important;
-        color: #221E19;
+        border: 1px solid #C9BBA0 !important;
+        color: #221E19 !important;
         box-shadow: none;
+    }
+    .st-key-pro_menu [data-testid="stLinkButton"] a p {
+        color: #221E19 !important;
+        font-weight: 700;
+        white-space: nowrap;
     }
     /* --- 上部バー（1行：左にアプリ名・右に招待の小さなボタン） --- */
     .st-key-pro_topbar [data-testid="stHorizontalBlock"] {
@@ -706,7 +716,7 @@ _PRO_THEME_CSS = """
        処理状態）を上下へ均等に分散させる。固定高さにはせず、
        失敗時の再試行ボタンなど内容が増えれば自然に伸びる。 */
     .st-key-pro_status_zone {
-        --pro-status-min-h: clamp(136px, 21dvh, 180px);
+        --pro-status-min-h: clamp(208px, 27dvh, 248px);
         background: #FFFFFF;
         border: 1px solid #EAE5DC;
         border-radius: 18px;
@@ -814,12 +824,38 @@ _PRO_THEME_CSS = """
         align-items: center;
         justify-content: center;
     }
-    .pro-status-usage {
-        font-size: var(--un-fs-body);
-        font-weight: 600;
-        color: #221E19;
-        line-height: 1.75;
+    /* 状態カードの項目は1項目1行の縦並び（左ラベル・右値）。
+       横並びの「・」区切りだと項目の境目が読み取りにくいため。 */
+    .pro-status-rows {
         margin: 0;
+    }
+    .pro-status-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 8px 0;
+        border-bottom: 1px solid #F0EAE0;
+        font-size: var(--un-fs-body);
+        line-height: 1.5;
+    }
+    .pro-status-row:last-child {
+        border-bottom: none;
+        padding-bottom: 2px;
+    }
+    .pro-status-row:first-child {
+        padding-top: 0;
+    }
+    .pro-status-label {
+        color: #655C50;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    .pro-status-value {
+        color: #221E19;
+        font-weight: 700;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
     }
     /* --- 今月の使用量バー（無料 n/300・有料 n/1,000） --- */
     .pro-usage-bar {
@@ -2978,7 +3014,7 @@ def render_free_entry() -> None:
         "新規登録時にStandardを選ぶと、メール確認とログインのあとに"
         "お申し込み前の最終確認へ進みます。FREEで登録した方も、"
         "アカウント・設定からいつでもお申し込みいただけます。"
-        "「金持ちのキャッシュフロー（UN）」は別プランです。",
+        "「UN | 金持ちのキャッシュフロー」は別プランです。",
     )
     valid_codes = get_valid_passcodes()
     if valid_codes:
@@ -3660,12 +3696,22 @@ def render_status_zone() -> None:
         limit = current_monthly_limit()
         remaining = max(limit - used, 0)
         plan_name = "Standard" if st.session_state.get("is_pro") else "FREE"
-        usage_text = (
-            f"{plan_name} ・ 今月登録 {used}/{limit:,} 件 ・ "
-            f"残り {remaining} 件 ・ 登録済み {total} 件"
+        # 項目ごとに1行ずつ縦に並べる（左ラベル・右値）
+        rows = [
+            ("プラン", plan_name),
+            ("今月登録", f"{used} / {limit:,} 件"),
+            ("残り", f"{remaining:,} 件"),
+            ("登録済み", f"{total} 件"),
+        ]
+        rows_html = "".join(
+            '<div class="pro-status-row">'
+            f'<span class="pro-status-label">{html.escape(label)}</span>'
+            f'<span class="pro-status-value">{html.escape(value)}</span>'
+            "</div>"
+            for label, value in rows
         )
         st.markdown(
-            f'<div class="pro-status-usage">{html.escape(usage_text)}</div>',
+            f'<div class="pro-status-rows">{rows_html}</div>',
             unsafe_allow_html=True,
         )
         # 今月の使用量を細いバーで見せる（FREE n/300・Standard n/1,000 とも）。
@@ -3802,14 +3848,14 @@ if st.session_state.get("pro_menu_open"):
         st.markdown(
             """
             <div class="pro-spotlight">
-              <div class="pro-spotlight-kicker">UN — 金持ちのキャッシュフロー</div>
+              <div class="pro-spotlight-kicker">UN | 金持ちのキャッシュフロー</div>
               <div class="pro-spotlight-copy">撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わります。</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
         st.link_button(
-            "金持ちのキャッシュフロー（UN）を開く",
+            "UN | 金持ちのキャッシュフローを開く",
             get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL,
             width="stretch",
         )
