@@ -1132,14 +1132,14 @@ _UN_THEME_CSS = """
         border-color: #C8A96B !important;
         color: #1A1408 !important;
     }
-    /* ドロワー先頭の「閉じる」行だけ静かな見た目にする */
+    /* ドロワー最下部の「閉じる」行だけ静かな見た目にする */
     .st-key-un_menu .st-key-un_menu_close button {
         min-height: 2.6rem !important;
         background: transparent !important;
         border: none !important;
         color: var(--text-muted) !important;
         font-size: 0.95rem !important;
-        margin-bottom: 0.6rem;
+        margin-top: 0.6rem;
     }
 
     @media (max-width: 520px) {
@@ -3904,14 +3904,12 @@ if st.session_state.get("un_invite_open"):
 
 # ☰ メニューは左からかぶさるドロワー（_UN_THEME_CSS で .st-key-un_menu
 # を position: fixed にして本文の上に重ねる。本文は押し下げない）。
-# 先頭の「✕ 閉じる」か、上部バーの ☰ の再押下で閉じる。行を選ぶと
-# そのセクションへ移動してドロワーは閉じる。いまいるセクションの行は
-# ゴールド（primary）で示す。
+# 行を選ぶとそのセクションへ移動してドロワーは閉じる。「✕ 閉じる」は
+# ドロワー最下部に置き、今の画面のままドロワーだけを閉じる
+# （on_click で状態だけ切り替え、余分な再実行を挟まない）。
+# いまいるセクションの行はゴールド（primary）で示す。
 if st.session_state.get("un_menu_open"):
     with st.container(key="un_menu"):
-        if st.button("✕ 閉じる", key="un_menu_close", width="stretch"):
-            st.session_state["un_menu_open"] = False
-            st.rerun()
         for _label, _key in [
             (VIEW_DASH, "un_menu_dash"),
             (VIEW_CAPTURE, "un_menu_capture"),
@@ -3929,6 +3927,12 @@ if st.session_state.get("un_menu_open"):
                 st.session_state["un_view"] = _label
                 st.session_state["un_menu_open"] = False
                 st.rerun()
+        st.button(
+            "✕ 閉じる",
+            key="un_menu_close",
+            width="stretch",
+            on_click=lambda: st.session_state.__setitem__("un_menu_open", False),
+        )
 
 # ==========================================
 # メイン：流れ（ダッシュボード）

@@ -589,34 +589,36 @@ _PRO_THEME_CSS = """
         margin-top: 2px;
     }
 
-    /* --- 画面下のスポットライト（金持ちのキャッシュフロー） --- */
+    /* --- ドロワー下部の UN 案内（アカウント・設定ボタンの下） ---
+       アカウント設定画面には置かず、メニューの中だけで控えめに見せる。 */
     .pro-spotlight {
         background: #fffdf9;
         border: 1px solid #e7dcc8;
-        border-radius: 22px;
-        padding: 20px 20px 18px;
-        margin: 6px 0 2px;
-        box-shadow: 0 2px 8px rgba(46, 40, 36, 0.03);
+        border-radius: 14px;
+        padding: 12px 14px 10px;
+        margin: 14px 0 8px;
     }
     .pro-spotlight-kicker {
-        font-family: 'Cormorant Garamond', Georgia, serif;
         font-size: var(--un-fs-note);
-        letter-spacing: 0.2em;
+        letter-spacing: 0.14em;
         color: #8C6B3B;
-        text-transform: uppercase;
-        margin-bottom: 8px;
-    }
-    .pro-spotlight-title {
-        font-size: var(--un-fs-heading);
-        font-weight: 700;
-        color: #2e2925;
-        line-height: 1.6;
+        margin-bottom: 4px;
     }
     .pro-spotlight-copy {
-        font-size: var(--un-fs-body);
+        font-size: var(--un-fs-caption);
         color: #4E463C;
-        line-height: 1.9;
-        margin-top: 8px;
+        line-height: 1.6;
+    }
+    .st-key-pro_menu [data-testid="stLinkButton"] a {
+        min-height: 3.35rem;
+        border-radius: 14px !important;
+        font-size: var(--un-fs-body);
+        justify-content: flex-start;
+        text-align: left;
+        background: #FFFFFF;
+        border: 1px solid #E3DCCE !important;
+        color: #221E19;
+        box-shadow: none;
     }
     /* --- 上部バー（1行：左にアプリ名・右に招待の小さなボタン） --- */
     .st-key-pro_topbar [data-testid="stHorizontalBlock"] {
@@ -707,14 +709,14 @@ _PRO_THEME_CSS = """
         color: #221E19;
         box-shadow: none;
     }
-    /* ドロワー先頭の「閉じる」行だけ静かな見た目にする */
+    /* ドロワー最下部の「閉じる」行だけ静かな見た目にする */
     .st-key-pro_menu .st-key-pro_menu_close button {
         min-height: 2.6rem;
         background: transparent !important;
         border: none !important;
         color: #655C50;
         font-size: 0.95rem;
-        margin-bottom: 0.6rem;
+        margin-top: 0.6rem;
     }
     /* --- 段階ラベル（1 撮影 / 2 状態 / 3 出力） ---
        番号は小さな円形バッジにし、ラベルの右へ細い線を伸ばして
@@ -3700,15 +3702,13 @@ if logged_in and st.session_state.get("pro_invite_open"):
 
 # ☰ メニューは左からかぶさるドロワー（_PRO_THEME_CSS で .st-key-pro_menu
 # を position: fixed にして本文の上に重ねる。本文は押し下げない）。
-# 先頭の「✕ 閉じる」か、上部バーの ☰ の再押下で閉じる。行を選ぶと
-# そのセクションへ移動してドロワーは閉じる。出力へはメイン画面の
-# 撮影ブロック下の「出力」ボタンを基本の動線にする（ドロワーの行には
-# 入れない）。
+# 行を選ぶとそのセクションへ移動してドロワーは閉じる。「✕ 閉じる」は
+# ドロワー最下部に置き、今の画面のままドロワーだけを閉じる
+# （on_click で状態だけ切り替え、余分な再実行を挟まない）。
+# 出力へはメイン画面の撮影ブロック下の「出力」ボタンを基本の動線に
+# する（ドロワーの行には入れない）。
 if st.session_state.get("pro_menu_open"):
     with st.container(key="pro_menu"):
-        if st.button("✕ 閉じる", key="pro_menu_close", width="stretch"):
-            st.session_state["pro_menu_open"] = False
-            st.rerun()
         if st.button("メイン登録", key="pro_menu_input", width="stretch"):
             st.session_state["pro_section"] = "input"
             st.session_state["pro_menu_open"] = False
@@ -3722,6 +3722,28 @@ if st.session_state.get("pro_menu_open"):
             st.session_state["pro_section"] = "account"
             st.session_state["pro_menu_open"] = False
             st.rerun()
+        # UN（金持ちのキャッシュフロー）の案内はアカウント設定画面ではなく、
+        # ドロワーのアカウント・設定ボタンの下に置く（設定はすぐ開けるように）。
+        st.markdown(
+            """
+            <div class="pro-spotlight">
+              <div class="pro-spotlight-kicker">UN — 金持ちのキャッシュフロー</div>
+              <div class="pro-spotlight-copy">撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わります。</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.link_button(
+            "金持ちのキャッシュフロー（UN）を開く",
+            get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL,
+            width="stretch",
+        )
+        st.button(
+            "✕ 閉じる",
+            key="pro_menu_close",
+            width="stretch",
+            on_click=lambda: st.session_state.__setitem__("pro_menu_open", False),
+        )
 
 if logged_in:
     # ログイン後のメインでは大きなヒーローカードは出さない（上部バーの
@@ -4071,23 +4093,11 @@ if _section == "referral" and logged_in:
 
 # ==========================================
 # アカウント・設定セクション（メニューから開く）
-# UN のご案内・ステータス行・契約管理・ログインはこちらに寄せる
-# （メイン画面には撮影の核心だけを残す）。
+# ステータス行・契約管理・ログインはこちらに寄せる。UN の案内は
+# ドロワー（アカウント・設定ボタンの下）へ移し、ここには置かない
+# （開いたらすぐ設定内容が見えるように）。
 # ==========================================
 if _section == "account":
-    un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
-
-    st.markdown(
-    """
-    <div class="pro-spotlight">
-      <div class="pro-spotlight-kicker">UN — 金持ちのキャッシュフロー</div>
-      <div class="pro-spotlight-title">レシートを撮るだけで終わらせない。</div>
-      <div class="pro-spotlight-copy">「金持ちのキャッシュフロー（UN）」を使うと、撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わり、金銭感覚が劇的に向上します。</div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-    )
-
     if logged_in:
         if st.session_state["is_pro"]:
             status_line = status_text
@@ -4105,8 +4115,6 @@ if _section == "account":
             ' ・ メール確認後にログインするとクラウドに保存</div>',
             unsafe_allow_html=True,
         )
-
-    st.link_button("金持ちのキャッシュフロー（UN）を開く", un_url, width="stretch")
 
     if logged_in:
         with st.expander(
