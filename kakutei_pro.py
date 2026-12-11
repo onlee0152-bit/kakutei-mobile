@@ -543,9 +543,8 @@ _PRO_THEME_CSS = """
     [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p {
         color: #FBF9F5 !important;
     }
-    /* 入口のログイン／新規登録は、選択中を濃い塗りで一目で分かるようにする。
+    /* 新規登録のプラン選択は、選択中を濃い塗りで一目で分かるようにする。
        Streamlit 1.68 の segmented control は選択ボタンに data-selected が付く。 */
-    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"],
     .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"],
     .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"] {
         min-height: 44px !important;
@@ -557,8 +556,6 @@ _PRO_THEME_CSS = """
         font-weight: 600 !important;
         box-shadow: none !important;
     }
-    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected],
-    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-pressed="true"],
     .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected],
     .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-pressed="true"],
     .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected],
@@ -571,17 +568,38 @@ _PRO_THEME_CSS = """
         position: relative;
         z-index: 1;
     }
-    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"] *,
     .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"] *,
     .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"] * {
         color: inherit !important;
         font-weight: inherit !important;
     }
-    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible,
     .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible,
     .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible {
         outline: 2px solid #B08D57 !important;
         outline-offset: 2px !important;
+    }
+
+    /* --- 入口（ログイン主役＋新規会員登録ボタン） --- */
+    .pro-entry-heading {
+        font-size: 1.15rem;
+        font-weight: 800;
+        color: #211D19;
+        margin: 4px 0 10px;
+    }
+    .pro-entry-divider {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 18px 0 12px;
+        color: #655C50;
+        font-size: var(--un-fs-note, 0.85rem);
+        font-weight: 600;
+    }
+    .pro-entry-divider::before,
+    .pro-entry-divider::after {
+        content: "";
+        flex: 1;
+        border-top: 1px solid #D8D2C4;
     }
 
     /* --- 新規登録時の FREE / Standard 比較カード（選択中を強調） --- */
@@ -1837,11 +1855,7 @@ def render_email_confirmation_pending() -> None:
         clear_pending_email_confirmation()
         if st.session_state.get("un_access_token"):
             clear_un_login_state()
-        st.session_state["_pro_auth_mode_last"] = "ログイン"
-        try:
-            st.session_state["pro_auth_mode"] = "ログイン"
-        except Exception:
-            pass
+        st.session_state["_pro_entry_view"] = "login"
         st.rerun()
 
     render_legal_toggle("pro_legal_confirmation")
@@ -2586,8 +2600,20 @@ def fix_auth_autocomplete() -> None:
                 const doc = (window.parent && window.parent.document) || document;
                 doc.querySelectorAll("input").forEach(function(el) {
                     const ac = RULES[keyOf(el)];
-                    if (ac && el.getAttribute("autocomplete") !== ac) {
+                    if (!ac) return;
+                    if (el.getAttribute("autocomplete") !== ac) {
                         el.setAttribute("autocomplete", ac);
+                    }
+                    // iPhone のパスワード自動入力（Face ID）が欄の役割を
+                    // 認識しやすいよう、name と入力補助属性もそろえる。
+                    if (ac === "username") {
+                        if (el.getAttribute("name") !== "username") el.setAttribute("name", "username");
+                        el.setAttribute("inputmode", "email");
+                        el.setAttribute("autocapitalize", "none");
+                        el.setAttribute("autocorrect", "off");
+                        el.setAttribute("spellcheck", "false");
+                    } else {
+                        if (el.getAttribute("name") !== "password") el.setAttribute("name", "password");
                     }
                 });
             }
@@ -2919,35 +2945,38 @@ def render_free_entry() -> None:
         else '<div class="pro-photo-brand">確定申告 × UN</div>'
         '<div class="pro-photo-title">レシー撮る</div>'
     )
+    # 注意: この HTML は行頭インデントなしで書く。空行（ロゴのみで
+    # _entry_title が空のとき）のあとに4スペース以上インデントした行が
+    # 続くと Markdown のコードブロック扱いになり、生タグが画面に出る
+    # （2026-12-11 実画面）。
     st.markdown(
-        f"""
-        {_entry_logo}
-        <div class="pro-photo-hero">
-          <div class="pro-photo-badge">{html.escape(monthly_free_badge_text(FREE_MONTHLY_LIMIT))}</div>
-          <div class="pro-photo-body">
-            {_entry_title}
-            <div class="pro-photo-sub">レシートを撮るだけ、確定申告。<br>日付・店名・金額まで、その場で明細になります。</div>
-          </div>
-        </div>
-        <div class="step-grid">
-          <div class="step-card">
-            <div class="step-num">1</div>
-            <div class="step-title">撮る</div>
-            <div class="step-sub">カメラを向けるだけ</div>
-          </div>
-          <div class="step-card">
-            <div class="step-num">2</div>
-            <div class="step-title">読み取る</div>
-            <div class="step-sub">日付・店名・金額を</div>
-          </div>
-          <div class="step-card">
-            <div class="step-num">3</div>
-            <div class="step-title">書き出す</div>
-            <div class="step-sub">CSV・画像ZIP</div>
-          </div>
-        </div>
-        <div class="free-note">登録後、確認メールのリンクを開くと使い始められます。FREEはクレジットカード不要で月{FREE_MONTHLY_LIMIT}件まで（毎月1日・日本時間にリセット）。Standardを選んだ方は、確認とログインのあと最終確認へ進みます。</div>
-        """,
+        f"""{_entry_logo}
+<div class="pro-photo-hero">
+<div class="pro-photo-badge">{html.escape(monthly_free_badge_text(FREE_MONTHLY_LIMIT))}</div>
+<div class="pro-photo-body">
+{_entry_title}
+<div class="pro-photo-sub">レシートを撮るだけ、確定申告。<br>日付・店名・金額まで、その場で明細になります。</div>
+</div>
+</div>
+<div class="step-grid">
+<div class="step-card">
+<div class="step-num">1</div>
+<div class="step-title">撮る</div>
+<div class="step-sub">カメラを向けるだけ</div>
+</div>
+<div class="step-card">
+<div class="step-num">2</div>
+<div class="step-title">読み取る</div>
+<div class="step-sub">日付・店名・金額を</div>
+</div>
+<div class="step-card">
+<div class="step-num">3</div>
+<div class="step-title">書き出す</div>
+<div class="step-sub">CSV・画像ZIP</div>
+</div>
+</div>
+<div class="free-note">登録後、確認メールのリンクを開くと使い始められます。FREEはクレジットカード不要で月{FREE_MONTHLY_LIMIT}件まで（毎月1日・日本時間にリセット）。Standardを選んだ方は、確認とログインのあと最終確認へ進みます。</div>
+""",
         unsafe_allow_html=True,
     )
 
@@ -2961,43 +2990,22 @@ def render_free_entry() -> None:
     if vnote:
         st.success(vnote)
 
-    # ログイン／新規登録の切り替え（フォームの真上に出す）。
-    # 以前は新規登録フォームが常に出て、ログインは画面一番下の expander の
-    # 中だったため、登録済みの人が来るたびに下までスクロールしていた。
-    # 選んだ方のフォームだけを出すようにする。
-    # 既定の選択: このブラウザに登録の記憶（FREE_COOKIE）があれば「ログイン」。
-    # ログイン Cookie が失効・通信エラーで戻ってきた人と、メール確認リンクから
-    # 戻ってきた人も「ログイン」。それ以外（初めての人）は「新規登録」。
+    # 入口はログイン主役（2026-12-11 Kim 指示）。戻ってきた人がすぐ入れるよう
+    # メールアドレス・パスワード・ログインボタン・「パスワードを忘れた方」を
+    # 最初の画面に出し、新規会員登録は「FREE 月300件まで 新規会員登録」
+    # ボタンから開く別画面にする（登録フォームと FREE / Standard 選択は
+    # その画面の中で従来どおり）。
     saved_free_email = normalize_email(
         st.session_state.get("_pro_free_cookie_email")
         or st.session_state.get("pro_free_email")
         or ""
     )
-    returning = bool(
-        saved_free_email
-        or vnote
-        or st.session_state.get("_pro_boot_restore_status") in ("expired", "error")
-    )
-    default_auth_mode = "ログイン" if returning else "新規登録"
-    selected_auth_mode = st.segmented_control(
-        "ログイン / 新規登録",
-        ["ログイン", "新規登録"],
-        default=default_auth_mode,
-        key="pro_auth_mode",
-        label_visibility="collapsed",
-        width="stretch",
-    )
-    if selected_auth_mode:
-        st.session_state["_pro_auth_mode_last"] = selected_auth_mode
-    auth_mode = (
-        selected_auth_mode
-        or st.session_state.get("_pro_auth_mode_last")
-        or default_auth_mode
-    )
-
-    if auth_mode == "ログイン":
-        render_member_login_form("pro_gate_login_form", prefill_email=saved_free_email)
-    else:
+    entry_view = st.session_state.get("_pro_entry_view", "login")
+    if entry_view == "signup":
+        st.markdown(
+            '<div class="pro-entry-heading">新規会員登録</div>',
+            unsafe_allow_html=True,
+        )
         signup_plan = render_signup_plan_choice("pro_signup_plan")
         with st.form("pro_free_form", border=False):
             free_mail = st.text_input(
@@ -3017,6 +3025,22 @@ def render_free_entry() -> None:
             "ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります。"
             "不要なときは配信停止できます。"
         )
+        if st.button("ログインへ戻る", key="pro_entry_back_to_login", width="stretch"):
+            st.session_state["_pro_entry_view"] = "login"
+            st.rerun()
+    else:
+        render_member_login_form("pro_gate_login_form", prefill_email=saved_free_email)
+        st.markdown(
+            '<div class="pro-entry-divider"><span>はじめての方</span></div>',
+            unsafe_allow_html=True,
+        )
+        if st.button(
+            f"FREE 月{FREE_MONTHLY_LIMIT}件まで 新規会員登録",
+            key="pro_entry_open_signup",
+            width="stretch",
+        ):
+            st.session_state["_pro_entry_view"] = "signup"
+            st.rerun()
 
     un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
     st.markdown(

@@ -1028,21 +1028,27 @@ _UN_THEME_CSS = """
         outline: 2px solid var(--gold-bright) !important;
         outline-offset: 2px !important;
     }
-    /* 入口タブは未選択を静かにし、選択中だけゴールドの塗りで示す。 */
-    .st-key-un_auth_tabs [role="tablist"] {
-        gap: 6px;
-        padding: 6px;
-        border-color: rgba(200, 169, 107, 0.28);
+    /* 入口（ログイン主役＋新規会員登録ボタン） */
+    .un-entry-heading {
+        font-size: 1.15rem;
+        font-weight: 800;
+        color: var(--text-main, #F3EAD8);
+        margin: 4px 0 10px;
     }
-    .st-key-un_auth_tabs [data-testid="stTab"] {
-        flex: 1 1 0;
-        justify-content: center;
-        border: 1px solid transparent !important;
+    .un-entry-divider {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 18px 0 12px;
+        color: var(--text-muted);
+        font-size: 0.85rem;
+        font-weight: 600;
     }
-    .st-key-un_auth_tabs [data-testid="stTab"][aria-selected="false"] {
-        background: rgba(10, 19, 28, 0.36) !important;
-        border-color: rgba(200, 169, 107, 0.18) !important;
-        color: var(--text-muted) !important;
+    .un-entry-divider::before,
+    .un-entry-divider::after {
+        content: "";
+        flex: 1;
+        border-top: 1px solid rgba(200, 169, 107, 0.28);
     }
 
     /* --- 上部バー（1行：左に☰・真ん中にブランド・右に招待） ---
@@ -1970,6 +1976,7 @@ def render_email_confirmation_pending() -> None:
         clear_pending_email_confirmation()
         if st.session_state.get("access_token"):
             clear_login_state()
+        st.session_state["_un_entry_view"] = "login"
         st.rerun()
 
     with st.expander("利用規約・プライバシー・解約条件"):
@@ -2619,8 +2626,20 @@ def fix_auth_autocomplete():
                 const doc = (window.parent && window.parent.document) || document;
                 doc.querySelectorAll("input").forEach(function(el) {
                     const ac = RULES[keyOf(el)];
-                    if (ac && el.getAttribute("autocomplete") !== ac) {
+                    if (!ac) return;
+                    if (el.getAttribute("autocomplete") !== ac) {
                         el.setAttribute("autocomplete", ac);
+                    }
+                    // iPhone のパスワード自動入力（Face ID）が欄の役割を
+                    // 認識しやすいよう、name と入力補助属性もそろえる。
+                    if (ac === "username") {
+                        if (el.getAttribute("name") !== "username") el.setAttribute("name", "username");
+                        el.setAttribute("inputmode", "email");
+                        el.setAttribute("autocapitalize", "none");
+                        el.setAttribute("autocorrect", "off");
+                        el.setAttribute("spellcheck", "false");
+                    } else {
+                        if (el.getAttribute("name") !== "password") el.setAttribute("name", "password");
                     }
                 });
             }
@@ -3304,11 +3323,10 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
     _login_note = st.session_state.get("_un_login_note", "")
     if _login_note:
         st.info(_login_note)
-    tab_login, tab_signup = st.tabs(
-        ["ログイン", "はじめての方（新規登録）"], key="un_auth_tabs"
-    )
-
-    with tab_login:
+    # 入口はログイン主役（レシー撮ると同じ原則）。新規登録はボタンから
+    # 開く別画面にする。
+    _un_entry_view = st.session_state.get("_un_entry_view", "login")
+    if _un_entry_view != "signup":
         with st.form("login_form"):
             # key は fix_auth_autocomplete() が DOM でログイン欄を見分けるために付ける
             email_in = st.text_input(
@@ -3361,7 +3379,11 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
             st.error(f"ログインできませんでした：{_hint}")
             st.caption(f"サーバーの応答: {_login_error}")
 
-    with tab_signup:
+    else:
+        st.markdown(
+            '<div class="un-entry-heading">新規会員登録</div>',
+            unsafe_allow_html=True,
+        )
         st.caption("レシー撮ると共通のアカウントです。確認メールのリンクを開くと使い始められます。")
         with st.form("signup_form"):
             new_email = st.text_input("メールアドレス", placeholder="example@gmail.com", key="su_email")
@@ -3392,6 +3414,20 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                             )
                             st.rerun()
                         st.error(f"登録できませんでした：{auth_error_hint(exc)}")
+    if _un_entry_view == "signup":
+        if st.button("ログインへ戻る", key="un_entry_back_to_login", width="stretch"):
+            st.session_state["_un_entry_view"] = "login"
+            st.rerun()
+    else:
+        st.markdown(
+            '<div class="un-entry-divider"><span>はじめての方</span></div>',
+            unsafe_allow_html=True,
+        )
+        if st.button(
+            "新規会員登録", key="un_entry_open_signup", width="stretch"
+        ):
+            st.session_state["_un_entry_view"] = "signup"
+            st.rerun()
     with st.expander("パスワードを忘れた方"):
         st.caption(
             "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
