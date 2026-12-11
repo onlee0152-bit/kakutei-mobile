@@ -62,6 +62,39 @@ services:
       - key: PRO_APP_URL
         sync: false
 
+  # 課金前通知の日次送信（2026-12-11 追加）。毎日 09:00 JST（00:00 UTC）。
+  # UN: D-15（解約期限）/ D-7、レシー撮る: D-7 リマインダー。
+  # Blueprint Sync でこの Cron Job が作成される（実行時間分の課金あり。
+  # 料金は Render の Cron Jobs 料金を確認すること）。
+  # 事前に必要な設定:
+  #   1. Supabase SQL Editor で deploy/billing_notices.sql を実行
+  #   2. この Cron Job の Environment に SUPABASE_SERVICE_ROLE_KEY と
+  #      NOTICE_SMTP_PASSWORD を入力（sync: false のため手入力）
+  - type: cron
+    name: billing-notices
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: singapore
+    schedule: "0 0 * * *"
+    dockerCommand: python3 billing_notices.py
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - fromGroup: kakutei-common
+      - key: UN_APP_URL
+        value: https://un-cashflow.onrender.com
+      - key: PRO_APP_URL
+        value: https://reshitoru.onrender.com/
+      # 送信記録テーブル書き込み用（管理キー）。ウェブサービスには渡さず
+      # この Cron Job だけに入れる。Supabase Dashboard > Settings > API Keys。
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # support@onleeone.com の SMTP パスワード。Supabase Auth のカスタム
+      # SMTP 認証情報はアプリ側から読めないため別途必要。
+      - key: NOTICE_SMTP_PASSWORD
+        sync: false
+
 # 2 サービス共通だった秘密情報。UN だけでも同じキーを使う（Pro と同じ Supabase /
 # Stripe を見るため、値は Streamlit Cloud の Secrets と同じものを入れる）。
 # `sync: false` のキーは、Blueprint 適用後に Render ダッシュボードの

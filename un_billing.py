@@ -19,8 +19,8 @@ Stripe SDK 自体は import しない。既存コードと同じく、呼び出�
 ``stripe`` モジュールと Secrets から読んだキーを渡す。これにより単体テストでは
 偽の Stripe オブジェクトだけを使い、実 API へは一切接続しない。
 
-通知の「送信」はここでは実装しない。送信チャネル（メール / LINE 等）が未決定の
-ため、対象抽出と ``BillingNotifier`` インターフェースだけを用意する。
+通知の「送信」は ``billing_notices.py`` が担う（メール送信・重複防止・日次
+ジョブ）。ここでは対象抽出と ``BillingNotifier`` インターフェースを用意する。
 """
 from __future__ import annotations
 
@@ -966,6 +966,10 @@ class BillingNotice:
     app: str = ""
     interval: str = ""
     amount_jpy: int = 0
+    # 文面用。status="trialing" なら初回課金の案内、レシー撮る月額は
+    # minimum_term_end まで解約しても更新課金が続く旨を書く。
+    status: str = ""
+    minimum_term_end: Optional[datetime] = None
 
     @property
     def title(self) -> str:
@@ -975,7 +979,7 @@ class BillingNotice:
 
 
 class BillingNotifier(Protocol):
-    """通知送信の差し込み口。実送信はチャネル決定後に実装する。"""
+    """通知送信の差し込み口。実送信は billing_notices.SmtpNotifier。"""
 
     def send(self, notice: BillingNotice) -> None:
         ...
@@ -1044,6 +1048,8 @@ def _make_notice(
         interval=subscription.interval,
         amount_jpy=subscription.amount_jpy
         or (subscription.plan.amount_jpy if subscription.plan else 0),
+        status=subscription.status,
+        minimum_term_end=subscription.minimum_term_end,
     )
 
 
