@@ -262,32 +262,43 @@ _PRO_THEME_CSS = """
         width: 100% !important;
         max-width: 100% !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn] {
+    [data-testid="stFileUploader"] button[data-pro-btn],
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *),
+    [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
         font-size: 0 !important;
         line-height: 0 !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn] > *,
     [data-testid="stFileUploader"] button[data-pro-btn] svg,
-    [data-testid="stFileUploader"] button[data-pro-btn] span {
+    [data-testid="stFileUploader"] button[data-pro-btn] span,
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) > *,
+    [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) > * {
         display: none !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn]::after {
+    [data-testid="stFileUploader"] button[data-pro-btn]::after,
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after,
+    [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after {
         display: inline-block;
         font-size: var(--un-fs-body) !important;
         line-height: 1.4 !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after {
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after,
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after {
         content: "撮影";
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after {
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after,
+    [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after {
         content: "画像・PDFを選択";
     }
     /* --- メイン画面のアクション統一（撮影・画像選択・出力） ---
        高さ 3.5rem・角丸 14px・全幅にそろえる。撮影＝1次（濃い塗り）、
-       画像・PDFを選択＝2次（白＋線）。ウィジェットのボタンは JS が
-       付けた data-pro-btn 属性で見分ける。 */
+       画像・PDFを選択＝2次（白＋線）。ボタンはウィジェット key の
+       st-key- クラスで見分ける（JS の data-pro-btn 付けが遅れても
+       英語の Upload が露出しないよう、CSS だけで完結させる）。 */
     [data-testid="stFileUploader"] button[data-pro-btn="camera"],
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"] {
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"],
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *),
+    [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
         width: 100% !important;
         min-height: 3.25rem !important;
         padding: 0.72rem 1rem !important;
@@ -295,19 +306,27 @@ _PRO_THEME_CSS = """
         box-shadow: none !important;
         justify-content: center;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"] {
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"],
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
         background: #211D19 !important;
         border: 1px solid #211D19 !important;
+        min-height: 3.6rem !important;
+        box-shadow: 0 6px 16px rgba(33, 29, 25, 0.22) !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after {
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after,
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after {
         color: #FBF9F5 !important;
-        font-weight: 600;
+        font-size: 1.06rem !important;
+        font-weight: 700;
+        letter-spacing: 0.04em;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"] {
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"],
+    [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
         background: #FFFFFF !important;
         border: 1px solid #D8D2C4 !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after {
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after,
+    [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after {
         color: #221E19 !important;
         font-weight: 600;
     }
@@ -980,13 +999,16 @@ _PRO_THEME_CSS = """
        「メイン登録」＝2次（白＋線）。高さ 3.5rem・角丸 14px で
        アップローダのボタンとそろえる。 */
     .st-key-pro_goto_export button {
-        min-height: 3.25rem;
+        min-height: 3.6rem;
+        font-size: 1.06rem !important;
+        font-weight: 700 !important;
+        letter-spacing: 0.04em;
         padding: 0.72rem 1rem;
         border-radius: 14px !important;
         background: #211D19 !important;
         border: 1px solid #211D19 !important;
         color: #FBF9F5 !important;
-        box-shadow: none;
+        box-shadow: 0 6px 16px rgba(33, 29, 25, 0.22);
     }
     .st-key-pro_goto_export button:hover {
         background: #332C26 !important;
@@ -1201,6 +1223,26 @@ _PRO_THEME_CSS = """
     [data-testid="stExpander"] p,
     [data-testid="stExpander"] label {
         color: #221E19 !important;
+    }
+    /* 「…について」は説明への入口なので控えめに（Kim 2026-12-11：
+       目立ちすぎる。主要ボタンより一段下の階層にする）。
+       白いカード面と枠を外し、小さめ・薄めの文字だけにする。 */
+    [class*="st-key-help_"] [data-testid="stExpander"] details {
+        background: transparent !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+    }
+    [class*="st-key-help_"] [data-testid="stExpander"] summary {
+        min-height: 2.25rem !important;
+        padding: 0.3rem 0.15rem !important;
+        background: transparent !important;
+    }
+    [class*="st-key-help_"] [data-testid="stExpander"] summary,
+    [class*="st-key-help_"] [data-testid="stExpander"] summary p {
+        font-size: 0.82rem !important;
+        font-weight: 500 !important;
+        color: #7A7163 !important;
     }
     /* flash メッセージは薄い帯にする（大きなブロックにしない） */
     [data-testid="stAlert"] {
@@ -2968,7 +3010,8 @@ def render_referral_section() -> None:
 
 def _help_expander(label: str, text: str) -> None:
     """長い説明は常時出さず、見出しを押したときだけ開く。"""
-    with st.expander(label, expanded=False):
+    key = "help_" + hashlib.md5(label.encode("utf-8")).hexdigest()[:10]
+    with st.expander(label, expanded=False, key=key):
         st.caption(text)
 
 
@@ -3400,10 +3443,12 @@ def apply_camera_capture_preference():
             // ラベルは label_visibility="collapsed" で隠しているため、文字ではなく
             // ウィジェットの key（st-key-...）と aria-label で種類を見分ける。
             function keyOf(box) {
-                const holder = box.parentElement;
-                if (!holder) return "";
-                for (const cls of Array.from(holder.classList)) {
-                    if (cls.indexOf("st-key-") === 0) return cls.slice(7);
+                let holder = box;
+                while (holder) {
+                    for (const cls of Array.from(holder.classList || [])) {
+                        if (cls.indexOf("st-key-") === 0) return cls.slice(7);
+                    }
+                    holder = holder.parentElement;
                 }
                 return "";
             }
@@ -3428,7 +3473,21 @@ def apply_camera_capture_preference():
                     const kind = kindOf(box);
                     if (!kind) return;
                     const inp = box.querySelector('input[type="file"]');
-                    const btn = box.querySelector('button');
+                    // data-pro-btn はアップロードボタンだけに付ける
+                    // （チップの削除ボタンや Add files には付けない）。
+                    let btn = null;
+                    box.querySelectorAll('button').forEach(function(b) {
+                        const a = b.getAttribute('aria-label') || '';
+                        const isChipBtn = b.closest('[data-testid="stFileChips"]') !== null
+                            || a === 'Add files'
+                            || a.indexOf('Remove ') === 0
+                            || a.indexOf('Cancel upload') === 0;
+                        if (isChipBtn) {
+                            if (b.getAttribute('data-pro-btn')) b.removeAttribute('data-pro-btn');
+                        } else if (!btn) {
+                            btn = b;
+                        }
+                    });
                     if (inp) {
                         if (kind === "camera") {
                             inp.setAttribute("accept", "image/*");
@@ -4306,12 +4365,14 @@ if _section == "export":
                 st.session_state["zip_bytes"],
                 st.session_state["zip_name"],
                 "application/zip",
+                label="明細（ZIP）を共有・保存",
             )
         elif st.session_state["detail_csv_bytes"]:
             _share_html = build_share_button(
                 st.session_state["detail_csv_bytes"],
                 st.session_state["detail_csv_name"],
                 "text/csv",
+                label="明細CSVを共有・保存",
             )
         else:
             _share_html = ""
@@ -4320,7 +4381,7 @@ if _section == "export":
         )
         with st.container(key="pro_save_group"):
             if _share_html:
-                components.html(_share_html, height=45)
+                components.html(_share_html, height=54)
             if zip_shown or st.session_state["detail_csv_bytes"]:
                 _help_expander(
                     "保存方法について", ios_download_note(zip_file=zip_shown)
@@ -4333,7 +4394,7 @@ if _section == "export":
         _help_expander(
             "会計ソフト用CSVについて",
             "お使いの会計ソフトを選ぶと、そのソフトの仕訳インポート形式で"
-            "「共有・保存」から保存できます。相手勘定科目は支払方法から自動で入れています"
+            "「会計ソフト用CSVを共有・保存」から保存できます。相手勘定科目は支払方法から自動で入れています"
             "（現金→現金／クレジットカード→未払金／振込→普通預金など）。",
         )
         journal_format = st.radio(
@@ -4352,11 +4413,14 @@ if _section == "export":
             f"{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
         )
         _csv_share_html = build_share_button(
-            journal_csv_bytes, journal_file_name, "text/csv"
+            journal_csv_bytes,
+            journal_file_name,
+            "text/csv",
+            label="会計ソフト用CSVを共有・保存",
         )
         # 「保存方法について」は上の保存ブロックに1つだけ置く（重複させない）
         if _csv_share_html:
-            components.html(_csv_share_html, height=45)
+            components.html(_csv_share_html, height=54)
 
         if st.button("データクリア", width="stretch"):
             st.session_state["records"] = []

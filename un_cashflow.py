@@ -757,7 +757,11 @@ _UN_THEME_CSS = """
     /* アップローダのボタンも他と同じ体系（高さ 3.2rem・角丸 14px・全幅）。
        撮影＝1次（ゴールドの塗り）、選択系＝2次（濃い面＋線）。
        UN は夜テーマなので、2次の「白」はカード面色に置き換える。 */
-    [data-testid="stFileUploader"] button[data-pro-btn] {
+    [data-testid="stFileUploader"] button[data-pro-btn],
+    [class*="st-key-un_cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *),
+    [class*="st-key-un_receipt_upload_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *),
+    [class*="st-key-shot_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *),
+    [class*="st-key-excel_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
         font-size: 0 !important;
         line-height: 0 !important;
         width: 100% !important;
@@ -769,31 +773,48 @@ _UN_THEME_CSS = """
         padding: 10px 18px !important;
         box-shadow: none !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"] {
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"],
+    [class*="st-key-un_cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
         background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
         background-color: var(--gold) !important;
         color: #1A1408 !important;
         border-color: #C8A96B !important;
+        min-height: 3.5rem !important;
+        box-shadow: 0 8px 22px rgba(200, 169, 107, 0.28) !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn] > *,
     [data-testid="stFileUploader"] button[data-pro-btn] svg,
-    [data-testid="stFileUploader"] button[data-pro-btn] span {
+    [data-testid="stFileUploader"] button[data-pro-btn] span,
+    [class*="st-key-un_cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) > *,
+    [class*="st-key-un_receipt_upload_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) > *,
+    [class*="st-key-shot_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) > *,
+    [class*="st-key-excel_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) > * {
         display: none !important;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn]::after {
+    [data-testid="stFileUploader"] button[data-pro-btn]::after,
+    [class*="st-key-un_cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after,
+    [class*="st-key-un_receipt_upload_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after,
+    [class*="st-key-shot_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after,
+    [class*="st-key-excel_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after {
         display: inline-block;
         font-size: var(--un-fs-body) !important;
         line-height: 1.4 !important;
         font-weight: 700;
         color: var(--text-main);
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after {
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after,
+    [class*="st-key-un_cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after {
         content: "撮影";
         color: #1A1408;
+        font-size: 1.06rem !important;
+        letter-spacing: 0.04em;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after { content: "画像・PDFを選択"; }
-    [data-testid="stFileUploader"] button[data-pro-btn="screenshot"]::after { content: "スクショを選択"; }
-    [data-testid="stFileUploader"] button[data-pro-btn="excel"]::after { content: "Excel・CSVを選択"; }
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after,
+    [class*="st-key-un_receipt_upload_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after { content: "画像・PDFを選択"; }
+    [data-testid="stFileUploader"] button[data-pro-btn="screenshot"]::after,
+    [class*="st-key-shot_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after { content: "スクショを選択"; }
+    [data-testid="stFileUploader"] button[data-pro-btn="excel"]::after,
+    [class*="st-key-excel_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after { content: "Excel・CSVを選択"; }
 
     /* --- アップロード済みファイルのチップ（Streamlit 1.68 の stFileChip） ---
        1.68 のチップは面色がテーマ色 bgColor、アイコン箱が bodyText、
@@ -925,6 +946,25 @@ _UN_THEME_CSS = """
     }
     [data-testid="stExpander"] summary p {
         color: var(--text-main) !important;
+    }
+    /* 「…について」は説明への入口なので控えめに（Kim 2026-12-11）。
+       カード面と枠を外し、小さめ・薄めの文字だけにする。 */
+    [class*="st-key-help_"] [data-testid="stExpander"] details {
+        background: transparent !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+    }
+    [class*="st-key-help_"] [data-testid="stExpander"] summary {
+        min-height: 2.25rem !important;
+        padding: 0.3rem 0.15rem !important;
+        background: transparent !important;
+    }
+    [class*="st-key-help_"] [data-testid="stExpander"] summary,
+    [class*="st-key-help_"] [data-testid="stExpander"] summary p {
+        font-size: 0.82rem !important;
+        font-weight: 500 !important;
+        color: var(--text-muted) !important;
     }
     /* チェックボックス／トグルのラベルにも、夜の面で読める色を明示する。
        base_css は文字サイズだけで色は未指定で、テーマ（ライト）の文字色に
@@ -1705,7 +1745,8 @@ def render_referral_copy_button(link: str) -> None:
 
 def _help_expander(label: str, text: str) -> None:
     """長い説明は常時出さず、見出しを押したときだけ開く。"""
-    with st.expander(label, expanded=False):
+    key = "help_" + hashlib.md5(label.encode("utf-8")).hexdigest()[:10]
+    with st.expander(label, expanded=False, key=key):
         st.caption(text)
 
 
@@ -2483,10 +2524,12 @@ def apply_camera_capture_preference():
             // ラベルは label_visibility="collapsed" で隠しているため、文字ではなく
             // ウィジェットの key（st-key-...）と aria-label で種類を見分ける。
             function keyOf(box) {
-                const holder = box.parentElement;
-                if (!holder) return "";
-                for (const cls of Array.from(holder.classList)) {
-                    if (cls.indexOf("st-key-") === 0) return cls.slice(7);
+                let holder = box;
+                while (holder) {
+                    for (const cls of Array.from(holder.classList || [])) {
+                        if (cls.indexOf("st-key-") === 0) return cls.slice(7);
+                    }
+                    holder = holder.parentElement;
                 }
                 return "";
             }
@@ -4829,9 +4872,10 @@ if _section == VIEW_CAPTURE:
                     expense_excel_bytes,
                     excel_name,
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    label="経費Excelを共有・保存",
                 )
                 if _share_html:
-                    components.html(_share_html, height=45)
+                    components.html(_share_html, height=54)
 
             if st.session_state.get("un_keep_images") and saved_images:
                 _help_expander(
@@ -4849,10 +4893,13 @@ if _section == VIEW_CAPTURE:
                     f"kakutei_set_{datetime.now().strftime('%Y%m%d_%H%M')}.zip"
                 )
                 _zip_share_html = build_share_button(
-                    receipt_zip_bytes, receipt_zip_name, "application/zip"
+                    receipt_zip_bytes,
+                    receipt_zip_name,
+                    "application/zip",
+                    label="画像ZIPを共有・保存",
                 )
                 if _zip_share_html:
-                    components.html(_zip_share_html, height=45)
+                    components.html(_zip_share_html, height=54)
 
             un_zip_shown = bool(st.session_state.get("un_keep_images") and saved_images)
             if has_expense or un_zip_shown:
@@ -5097,6 +5144,7 @@ if _section == VIEW_RECORD:
                 "Excel・CSVを選択",
                 type=["xlsx", "csv"],
                 accept_multiple_files=True,
+                key="excel_up_0",
                 label_visibility="collapsed",
             )
             if excel_files and st.button("クラウドへ一括保存する", width="stretch"):
@@ -5283,9 +5331,10 @@ if _section == VIEW_DETAIL:
                 excel_bytes,
                 f"un_cashflow_{datetime.now().strftime('%Y%m%d')}.xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                label="キャッシュフローExcelを共有・保存",
             )
             if _cf_share_html:
-                components.html(_cf_share_html, height=45)
+                components.html(_cf_share_html, height=54)
             _help_expander("保存方法について", ios_download_note())
         else:
             render_upgrade_gate(current_email, "統合キャッシュフロー Excel 出力")

@@ -1519,7 +1519,7 @@ def ios_download_note(zip_file: bool = False) -> str:
 # 無い WebView）だと「○○で開く」だけの文書画面へ遷移して戻れなくなる。
 # Web Share API（navigator.share with files）なら共有シートがその場で
 # 開くので画面が切り替わらない。呼び出し側は返った HTML を
-# components.html(html, height=45) で描く前提。
+# components.html(html, height=54) で描く前提。
 # 対応していない環境（canShare が false）では JS 側でボタン自体を隠す。
 # データは base64 で HTML に埋めるため、大きいファイルは描画しない。
 SHARE_BUTTON_MAX_BYTES = 6 * 1024 * 1024
@@ -1546,10 +1546,11 @@ def build_share_button(
   html, body {{ margin: 0; padding: 0; }}
   #{button_id} {{
     display: block; width: 100%; box-sizing: border-box;
-    padding: 0.45rem 1rem; min-height: 2.5rem;
-    font-size: 1rem; font-family: inherit; line-height: 1.4;
-    color: inherit; background: transparent;
-    border: 1px solid rgba(128, 128, 128, 0.45); border-radius: 0.5rem;
+    padding: 0.6rem 1rem; min-height: 3rem;
+    font-size: 1.02rem; font-weight: 700; font-family: inherit; line-height: 1.4;
+    letter-spacing: 0.02em;
+    color: inherit; background: rgba(128, 128, 128, 0.10);
+    border: 1.5px solid rgba(128, 128, 128, 0.65); border-radius: 0.85rem;
     cursor: pointer;
   }}
   #{button_id}:hover {{ border-color: rgba(128, 128, 128, 0.8); }}
@@ -1567,7 +1568,7 @@ def build_share_button(
   }} catch (e) {{ file = null; }}
   if (!file || !navigator.canShare || !navigator.canShare({{ files: [file] }})) {{
     btn.style.display = "none";
-    // ボタンだけ隠すと components.html の iframe（height=45）が
+    // ボタンだけ隠すと components.html の iframe（height=54）が
     // 空白として残るため、枠ごと畳む（出力ページの大きな余白対策）。
     try {{
       var frame = window.frameElement;
