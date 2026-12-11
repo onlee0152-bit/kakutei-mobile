@@ -459,6 +459,23 @@ class UnCashflowSmokeTest(_AppSmokeBase):
             user_row=user_row,
         )
 
+    def test_entry_is_title_login_and_signup_button_only(self):
+        # 最初の画面はタイトル＋ログイン＋新規会員登録ボタンだけ。
+        # 写真ヒーローと説明は登録画面の中へ移した（2026-12-11 Kim 指示）
+        at = self.run_app("un_cashflow.py", {})
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("金持ちのキャッシュフロー", text)
+        self.assertNotIn("お金の流れと余白を、心地よく整える場所。", text)
+        self.assertIn("新規会員登録", [b.label for b in at.button])
+        self.assertIn("パスワードを忘れた方", [e.label for e in at.expander])
+        _open_un_signup(at)
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("お金の流れと余白を、心地よく整える場所。", text)
+        self.assertIn("ログインへ戻る", [b.label for b in at.button])
+        self.assertNotIn("パスワードを忘れた方", [e.label for e in at.expander])
+
     def test_member_dashboard_and_quiet_contract_area(self):
         at = self._run(MEMBER_EMAIL)
         self.assertEqual([], list(at.exception))
@@ -1219,11 +1236,11 @@ class KakuteiProLoginTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        # 最初の画面は「メールで登録して無料300件」の入口
-        self.assertIn("FREE ・ 月300件まで", text)
-        # 入口のヒーローも新しいサービス名「レシー撮る」で出す
-        self.assertIn("レシー撮る", text)
-        self.assertIn("レシートを撮るだけ、確定申告。", text)
+        # 最初の画面はロゴ＋ログイン＋FREEボタンだけ。ヒーロー・説明は
+        # 新規会員登録画面の中へ移した（2026-12-11 Kim 指示）
+        self.assertNotIn("FREE ・ 月300件まで", text)
+        self.assertNotIn("レシートを撮るだけ、確定申告。", text)
+        self.assertNotIn("カメラを向けるだけ", text)
         self.assertNotIn("撮るだけ確定申告 Pro", text)
         self.assertNotIn("KAKUTEI PRO", text)
         # 入口はログイン主役。新規登録はボタンから開く
@@ -1272,9 +1289,9 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("FREE ・ 月300件まで", text)
-        self.assertIn("確認メールのリンクを開くと使い始められます", text)
-        # 最初の画面はログイン主役。新規登録はボタンだけ置く
+        # 最初の画面はロゴ＋ログイン＋FREEボタンだけ（説明は登録画面へ）
+        self.assertNotIn("FREE ・ 月300件まで", text)
+        self.assertNotIn("確認メールのリンクを開くと使い始められます", text)
         self.assertEqual(
             ["メンバーログイン", "FREE 月300件まで 新規会員登録"],
             [b.label for b in at.button],
@@ -1286,6 +1303,11 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("新規会員登録", text)
+        # 説明（ヒーロー・3ステップ・注記）は登録画面の中にある
+        self.assertIn("FREE ・ 月300件まで", text)
+        self.assertIn("レシートを撮るだけ、確定申告。", text)
+        self.assertIn("カメラを向けるだけ", text)
+        self.assertIn("確認メールのリンクを開くと使い始められます", text)
         self.assertIn("ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります", text)
         self.assertIn("確認メールを送る", [b.label for b in at.button])
         self.assertIn("ログインへ戻る", [b.label for b in at.button])
@@ -1836,6 +1858,11 @@ class ProStatusZoneTest(_AppSmokeBase):
         source = (REPO / "kakutei_pro.py").read_text(encoding="utf-8")
         self.assertIn("--pro-status-min-h: clamp(208px, 27dvh, 248px)", source)
         self.assertIn("justify-content: space-between", source)
+        # メイン画面上部：ロゴ〜STANDARD バー〜①撮影の間隔を少し空ける
+        self.assertIn('class="pro-status pro-status-main"', text)
+        self.assertIn("pro-step-label-first", text)
+        self.assertIn(".pro-status-main {\n        margin-top: 14px;", source)
+        self.assertIn(".pro-step-label-first {\n        margin-top: 1.4rem;", source)
 
         # 有料会員も月1,000件上限の使用量バーを出す（n/1,000）
         state = dict(self.FREE_USER)
