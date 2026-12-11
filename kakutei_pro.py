@@ -197,6 +197,11 @@ _PRO_THEME_CSS = """
     [data-testid="stDecoration"],
     [data-testid="stStatusWidget"],
     [data-testid="stAppDeployButton"],
+    [data-testid="stSidebar"],
+    [data-testid="stSidebarCollapsedControl"],
+    [data-testid="stExpandSidebarButton"],
+    [data-testid="stSidebarCollapseButton"],
+    [data-testid="stSidebarResizer"],
     #MainMenu,
     footer {
         display: none !important;
@@ -398,6 +403,28 @@ _PRO_THEME_CSS = """
     /* メイン画面：トップバーのロゴと STANDARD バーの間を少し空ける */
     .pro-status-main {
         margin-top: 14px;
+    }
+    /* 出力ページ：STANDARDバーとは空け、件数・合計は数字に寄せる */
+    .pro-export-summary {
+        display: flex;
+        gap: 28px;
+        margin-top: 22px;
+        align-items: baseline;
+    }
+    .pro-export-summary .lbl {
+        font-size: var(--un-fs-label);
+        color: #4E463C;
+        margin-right: 6px;
+    }
+    .pro-export-summary .val {
+        font-size: var(--un-fs-subnumber);
+        font-weight: 700;
+        color: #221E19;
+        font-variant-numeric: tabular-nums;
+    }
+    /* 保存ボタンと「保存方法について」は寄せる */
+    [class*="st-key-pro_save_group"] > [data-testid="stVerticalBlock"] {
+        gap: 0.3rem !important;
     }
     .pro-status .un-member-badge {
         flex: 0 0 auto;
@@ -822,7 +849,7 @@ _PRO_THEME_CSS = """
     .st-key-pro_menu_un {
         position: fixed;
         left: 16px;
-        bottom: 24px;
+        bottom: calc(52px + env(safe-area-inset-bottom));
         width: calc(min(82vw, 340px) - 32px);
         z-index: 999991;
     }
@@ -838,32 +865,26 @@ _PRO_THEME_CSS = """
         color: #221E19;
         box-shadow: none;
     }
-    /* メニューボタンは2本線をCSSで描く（3本線より少し大きく）。
-       ラベル文字は読み上げ用に残し、画面には出さない。
-       開閉どちらでも2本線のまま（×には変えない）。 */
+    /* メニューボタンはSVG背景の細い2本線だけ。疑似要素で描くと
+       残留スタイルの回転で×に見える事故があったため、疑似要素は
+       content:none で完全に消し、回転し得ない背景画像で描く。
+       ラベル文字は読み上げ用に残し、画面には出さない。 */
     .st-key-pro_menu_toggle button {
-        position: relative;
         min-height: 44px !important;
-    }
-    .st-key-pro_menu_toggle button p {
-        font-size: 0 !important;
-        line-height: 0 !important;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='14' viewBox='0 0 24 14'%3E%3Crect y='2' width='24' height='2' rx='1' fill='%23221E19'/%3E%3Crect y='10' width='24' height='2' rx='1' fill='%23221E19'/%3E%3C/svg%3E") !important;
+        background-repeat: no-repeat !important;
+        background-position: center !important;
+        background-size: 24px 14px !important;
     }
     .st-key-pro_menu_toggle button::before,
     .st-key-pro_menu_toggle button::after {
-        content: "";
-        position: absolute;
-        left: 50%;
-        width: 24px;
-        height: 2px;
-        border-radius: 1px;
-        background: #221E19;
-        transform: translateX(-50%) rotate(0deg) !important;
+        content: none !important;
+        display: none !important;
     }
-    .st-key-pro_menu_toggle button::before { top: calc(50% - 6px); }
-    .st-key-pro_menu_toggle button::after { top: calc(50% + 3px); }
-    /* 開いていても閉じていても常に2本線だけ（×には変えない）。
-       開閉はこのボタンの再押下とドロワー外タップで行う。 */
+    .st-key-pro_menu_toggle button > *,
+    .st-key-pro_menu_toggle button svg {
+        display: none !important;
+    }
     /* --- 段階ラベル（1 撮影 / 2 状態 / 3 出力） ---
        番号は小さな円形バッジにし、ラベルの右へ細い線を伸ばして
        3段の流れが一目で読めるようにする。数字はボタンの外に置く。 */
@@ -4184,9 +4205,13 @@ if _section == "export":
         ]
         df_view = pd.DataFrame(visible_records)
         sum_amount = int(pd.to_numeric(df_view["税込金額"], errors="coerce").fillna(0).sum())
-        col1, col2 = st.columns(2)
-        col1.metric("件数", f"{len(df_view)}")
-        col2.metric("合計", f"¥{sum_amount:,}")
+        st.markdown(
+            '<div class="pro-export-summary">'
+            f'<span><span class="lbl">件数</span><span class="val">{len(df_view)}</span></span>'
+            f'<span><span class="lbl">合計</span><span class="val">¥{sum_amount:,}</span></span>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
 
         edited = st.data_editor(
             df_view,
@@ -4256,7 +4281,6 @@ if _section == "export":
             rebuild_export_files()
 
         # 画像同梱の設定は登録タブに移したため、ここでは状態表示だけ。
-        st.markdown("")
         render_keep_images_status()
 
         current_signature = records_signature(st.session_state["records"])
@@ -4290,19 +4314,20 @@ if _section == "export":
             )
         else:
             _share_html = ""
-        if _share_html:
-            components.html(_share_html, height=45)
-
         zip_shown = bool(
             st.session_state["keep_images"] and st.session_state["zip_bytes"]
         )
-        if zip_shown or st.session_state["detail_csv_bytes"]:
-            _help_expander("保存方法について", ios_download_note(zip_file=zip_shown))
+        with st.container(key="pro_save_group"):
+            if _share_html:
+                components.html(_share_html, height=45)
+            if zip_shown or st.session_state["detail_csv_bytes"]:
+                _help_expander(
+                    "保存方法について", ios_download_note(zip_file=zip_shown)
+                )
 
         # 会計ソフト向け仕訳CSV（freee / マネーフォワード / 弥生会計）。
         # 明細CSV は人が見る表、こちらは会計ソフトへそのまま取り込むための
         # 仕訳データ。変換ルールは un_receipt 側（公式形式に準拠）。
-        st.markdown("")
         st.markdown("**会計ソフト用CSV（仕訳）**")
         _help_expander(
             "会計ソフト用CSVについて",
@@ -4328,9 +4353,9 @@ if _section == "export":
         _csv_share_html = build_share_button(
             journal_csv_bytes, journal_file_name, "text/csv"
         )
+        # 「保存方法について」は上の保存ブロックに1つだけ置く（重複させない）
         if _csv_share_html:
             components.html(_csv_share_html, height=45)
-        _help_expander("保存方法について", ios_download_note())
 
         if st.button("データクリア", width="stretch"):
             st.session_state["records"] = []

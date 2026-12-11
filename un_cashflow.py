@@ -210,6 +210,11 @@ _UN_THEME_CSS = """
     [data-testid="stDecoration"],
     [data-testid="stStatusWidget"],
     [data-testid="stAppDeployButton"],
+    [data-testid="stSidebar"],
+    [data-testid="stSidebarCollapsedControl"],
+    [data-testid="stExpandSidebarButton"],
+    [data-testid="stSidebarCollapseButton"],
+    [data-testid="stSidebarResizer"],
     #MainMenu,
     footer {
         display: none !important;
@@ -1160,32 +1165,26 @@ _UN_THEME_CSS = """
         border-color: #C8A96B !important;
         color: #1A1408 !important;
     }
-    /* メニューボタンは2本線をCSSで描く（3本線より少し大きく）。
-       ラベル文字は読み上げ用に残し、画面には出さない。
-       開閉どちらでも2本線のまま（×には変えない）。 */
+    /* メニューボタンはSVG背景の細い2本線だけ。疑似要素で描くと
+       残留スタイルの回転で×に見える事故があったため、疑似要素は
+       content:none で完全に消し、回転し得ない背景画像で描く。
+       ラベル文字は読み上げ用に残し、画面には出さない。 */
     .st-key-un_menu_toggle button {
-        position: relative;
         min-height: 44px !important;
-    }
-    .st-key-un_menu_toggle button p {
-        font-size: 0 !important;
-        line-height: 0 !important;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='14' viewBox='0 0 24 14'%3E%3Crect y='2' width='24' height='2' rx='1' fill='%23F3EAD8'/%3E%3Crect y='10' width='24' height='2' rx='1' fill='%23F3EAD8'/%3E%3C/svg%3E") !important;
+        background-repeat: no-repeat !important;
+        background-position: center !important;
+        background-size: 24px 14px !important;
     }
     .st-key-un_menu_toggle button::before,
     .st-key-un_menu_toggle button::after {
-        content: "";
-        position: absolute;
-        left: 50%;
-        width: 24px;
-        height: 2px;
-        border-radius: 1px;
-        background: var(--text-main, #F3EAD8);
-        transform: translateX(-50%) rotate(0deg) !important;
+        content: none !important;
+        display: none !important;
     }
-    .st-key-un_menu_toggle button::before { top: calc(50% - 6px); }
-    .st-key-un_menu_toggle button::after { top: calc(50% + 3px); }
-    /* 開いていても閉じていても常に2本線だけ（×には変えない）。
-       開閉はこのボタンの再押下とドロワー外タップで行う。 */
+    .st-key-un_menu_toggle button > *,
+    .st-key-un_menu_toggle button svg {
+        display: none !important;
+    }
 
     @media (max-width: 520px) {
         .kpi-grid { grid-template-columns: 1fr; }
