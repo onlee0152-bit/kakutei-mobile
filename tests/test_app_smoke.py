@@ -1765,6 +1765,12 @@ class ProStatusZoneTest(_AppSmokeBase):
         self.assertEqual(3, text.count('class="pro-step-num"'))
         self.assertIn('class="pro-usage-bar"', text)
         self.assertNotIn("3 出力", [b.label for b in at.button])
+        # 状態カードは下部の余白を吸収するよう、画面高さに応じた
+        # 最小高さを持ち、内容を上下へ分散させる（固定高さにはしない）。
+        # CSS は画面テキストに含まれないのでソースで確認する。
+        source = (REPO / "kakutei_pro.py").read_text(encoding="utf-8")
+        self.assertIn("--pro-status-min-h: clamp(136px, 21dvh, 180px)", source)
+        self.assertIn("justify-content: space-between", source)
 
         # 有料会員も月1,000件上限の使用量バーを出す（n/1,000）
         state = dict(self.FREE_USER)
