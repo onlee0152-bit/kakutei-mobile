@@ -903,16 +903,19 @@ class ProMenuNavTest(_AppSmokeBase):
         # メニューボタンはCSSで描く2本線（少し大きく44px）。
         # CSSは画面テキストに含まれないためソースで確認する
         source = (REPO / "kakutei_pro.py").read_text(encoding="utf-8")
-        self.assertIn(".st-key-pro_top_menu button::before", source)
-        self.assertIn(".st-key-pro_top_menu button::after", source)
+        self.assertIn(".st-key-pro_menu_toggle button::before", source)
+        self.assertIn(".st-key-pro_menu_toggle button::after", source)
         # 開閉どちらでも常に2本線だけ。×への切替CSSは置かない
         # （条件付き<style>や:hasでの回転は使わない）
         self.assertNotIn(
-            "body:has(.st-key-pro_menu) .st-key-pro_top_menu", source
+            "body:has(.st-key-pro_menu) .st-key-pro_menu_toggle", source
         )
-        self.assertNotIn('".st-key-pro_top_menu button::before{', source)
-        # UN案内はドロワー最下部（margin-top:auto）に置く
-        self.assertIn(".st-key-pro_menu_un { margin-top: auto; }", source)
+        self.assertNotIn('".st-key-pro_menu_toggle button::before{', source)
+        # UN案内はドロワー最下部に固定する（flexのautoは効かないため）
+        self.assertIn(".st-key-pro_menu_un {", source)
+        self.assertIn("bottom: 24px;", source)
+        # 2本線は細く（2px）、回転させない
+        self.assertIn("rotate(0deg) !important", source)
         self.assertIn("min-height: 44px", source)
         # 状態ゾーンのカードに今月の件数・残りが集約されている
         self.assertIn("今月登録", _ui_text(at))
