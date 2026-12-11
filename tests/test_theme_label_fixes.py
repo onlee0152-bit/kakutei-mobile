@@ -139,8 +139,8 @@ class UnDrawerShellTest(unittest.TestCase):
 
     def test_content_padding_is_tight_without_bottom_nav(self):
         block = _rule_block(_source("un_cashflow.py"), ".block-container")
-        self.assertIn("padding-bottom: 1.8rem", block)
-        self.assertIn("padding-top: 0.5rem", block)
+        self.assertIn("max-width: 680px", block)
+        self.assertIn("padding: 0.5rem 1.25rem 1.6rem", block)
 
     def test_deploy_button_stays_hidden(self):
         src = _source("un_cashflow.py")
