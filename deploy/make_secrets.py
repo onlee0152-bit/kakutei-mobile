@@ -22,12 +22,13 @@ KEYS = [
     "SUPABASE_URL",
     "SUPABASE_KEY",
     "STRIPE_SECRET_KEY",
-    "STRIPE_URL",
-    "STRIPE_URL_MONTHLY",
-    "STRIPE_URL_YEARLY",
     "STRIPE_PORTAL_URL",
-    "STRIPE_PRICE_IDS",
-    "STRIPE_PRODUCT_IDS",
+    # 任意: Stripe ダッシュボードで作成済みの Price を使う場合だけ設定する。
+    # 未設定なら un_billing.py が price_data をインライン定義する。
+    "STRIPE_PRICE_RESHITORU_MONTHLY",
+    "STRIPE_PRICE_RESHITORU_YEARLY",
+    "STRIPE_PRICE_UN_MONTHLY",
+    "STRIPE_PRICE_UN_YEARLY",
     "GEMINI_API_KEY",
     "ADMIN_EMAILS",
     "ADMIN_PASSWORD",
