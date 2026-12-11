@@ -255,6 +255,13 @@ def _ui_text(at) -> str:
     return "\n".join(parts)
 
 
+def _open_un_section(at, label: str):
+    """UN の左ドロワー（☰）を開いて行を選び、そのセクションへ移る。"""
+    next(b for b in at.button if b.label == "☰").click().run()
+    next(b for b in at.button if b.label == label).click().run()
+    return at
+
+
 def _main_order(at):
     return [
         (str(getattr(element, "type", type(element).__name__)), getattr(element, "label", None))
@@ -359,11 +366,21 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("納税リザーブ目安", text)
         self.assertIn("安心の余白（Runway）", text)
         self.assertIn("レシートを撮る", [b.label for b in at.button])
-        # 画面下のナビ（記録・取込／明細／設定も残す）
+        # 上部バーは ☰ と招待だけ。旧・下タブは左ドロワーの行に置き換えた
+        self.assertIn("☰", [b.label for b in at.button])
+        self.assertIn("招待", [b.label for b in at.button])
         self.assertEqual(
-            ["流れ", "撮影", "記録・取込", "明細", "設定"],
-            [t.label for t in at.tabs if t.label in ("流れ", "撮影", "記録・取込", "明細", "設定")],
+            [],
+            [t.label for t in at.tabs if t.label in ("流れ", "記録・取込", "明細", "設定")],
         )
+        next(b for b in at.button if b.label == "☰").click().run()
+        self.assertEqual([], list(at.exception))
+        for label in ("メイン", "撮影", "記録・取込", "明細", "友達紹介", "アカウント・設定"):
+            self.assertIn(label, [b.label for b in at.button])
+        # ドロワーが開いていてもメインは隠れない
+        self.assertIn("貯蓄できるお金", _ui_text(at))
+        next(b for b in at.button if b.label == "✕ 閉じる").click().run()
+        self.assertNotIn("アカウント・設定", [b.label for b in at.button])
 
         # UN Score と 2つのRunway（今のまま / 会社を辞めたら）
         self.assertIn("UN SCORE", text)
@@ -377,6 +394,9 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("毎月の支出 ¥165,000/月", text)
 
         # 「記録・取込」に固定収支の項目一覧と追加フォームがある
+        _open_un_section(at, "記録・取込")
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
         self.assertIn("給与（手取り）", text)
         self.assertIn("事務所家賃", text)
         self.assertIn("固定収入（入金）", text)
@@ -389,21 +409,20 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("追加して保存", [button.label for button in at.button])
         self.assertEqual(2, len([b for b in at.button if b.label == "削除"]))
 
-        # 詳細テーブルは折りたたみの中
+        # 月別の詳細テーブルはメインの折りたたみの中
+        _open_un_section(at, "メイン")
         expander_labels = [expander.label for expander in at.expander]
         self.assertIn("月別の詳細データを見る", expander_labels)
         self.assertIn("支出属性の内訳を見る", expander_labels)
-        self.assertIn("ご契約・お支払い情報の確認", expander_labels)
+        self.assertNotIn("ご契約・お支払い情報の確認", expander_labels)
 
-        # 契約管理はタブより下（ページ下部のアカウント欄）
-        order = _main_order(at)
-        tab_index = next(i for i, (kind, _) in enumerate(order) if kind == "tab_container")
-        contract_index = next(
-            i
-            for i, (kind, label) in enumerate(order)
-            if kind == "expander" and label == "ご契約・お支払い情報の確認"
+        # 契約管理はアカウント・設定セクションの中
+        _open_un_section(at, "アカウント・設定")
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn(
+            "ご契約・お支払い情報の確認", [e.label for e in at.expander]
         )
-        self.assertGreater(contract_index, tab_index)
 
         # モニター特別枠（Stripe 契約なし）には請求管理リンクを出さない
         self.assertNotIn("契約管理・停止画面を開く", text)
@@ -423,7 +442,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertEqual("撮影", at.session_state["un_view"])
 
     def test_add_fixed_expense_item_saves_and_lists(self):
-        at = self._run(MEMBER_EMAIL)
+        at = _open_un_section(self._run(MEMBER_EMAIL), "記録・取込")
         next(s for s in at.selectbox if s.label == "種別").set_value("固定費（家賃・通信費等）")
         next(f for f in at.text_input if f.label == "項目名").set_value("通信費")
         next(n for n in at.number_input if n.label == "月額・円").set_value(8000)
@@ -440,7 +459,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("合計 ¥98,000/月", text)
 
     def test_add_fixed_income_item_keeps_monthly_total_in_sync(self):
-        at = self._run(MEMBER_EMAIL)
+        at = _open_un_section(self._run(MEMBER_EMAIL), "記録・取込")
         next(s for s in at.selectbox if s.label == "種別").set_value("固定収入（手取り）")
         next(f for f in at.text_input if f.label == "項目名").set_value("家賃収入")
         next(n for n in at.number_input if n.label == "月額・円").set_value(120000)
@@ -449,10 +468,11 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         self.assertIn("「家賃収入」を追加しました。", _ui_text(at))
         self.assertEqual(at.session_state["monthly_fixed_income"], 370000)
+        _open_un_section(at, "メイン")
         self.assertIn("毎月の固定収入 ¥370,000・固定費 ¥90,000", _ui_text(at))
 
     def test_delete_fixed_item_updates_totals(self):
-        at = self._run(MEMBER_EMAIL)
+        at = _open_un_section(self._run(MEMBER_EMAIL), "記録・取込")
         delete_buttons = [b for b in at.button if b.label == "削除"]
         self.assertEqual(2, len(delete_buttons))
         # 2つ目＝固定支出（事務所家賃）を削除
@@ -466,15 +486,16 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         text = _ui_text(at)
         self.assertIn("まだ登録はありません。", text)
         self.assertIn("合計 ¥0/月", text)
-        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥0", text)
+        _open_un_section(at, "メイン")
+        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥0", _ui_text(at))
         self.assertEqual(at.session_state["monthly_fixed_income"], 250000)
 
     def test_legacy_monthly_fixed_income_is_shown_as_item(self):
         at = self._run(MEMBER_EMAIL, user_row=LEGACY_USER_ROW)
         self.assertEqual([], list(at.exception))
-        text = _ui_text(at)
-        self.assertIn("固定収入（手取り）", text)
-        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥0", text)
+        self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥0", _ui_text(at))
+        _open_un_section(at, "記録・取込")
+        self.assertIn("固定収入（手取り）", _ui_text(at))
         self.assertEqual(
             ["legacy_income"], [item["id"] for item in at.session_state["fixed_items"]]
         )
@@ -823,10 +844,14 @@ class ProMenuNavTest(_AppSmokeBase):
 
 
 class UnIntegratedProTest(_AppSmokeBase):
-    """UN の中に一体型で入った「撮影（レシー撮る）」タブ。"""
+    """UN の中に一体型で入った「撮影（レシー撮る）」セクション。"""
 
     def _run(self, email=MEMBER_EMAIL, user_row=None, extra=None):
-        state = {"user_email": email, "access_token": "test-access-token"}
+        state = {
+            "user_email": email,
+            "access_token": "test-access-token",
+            "un_view": "撮影",
+        }
         state.update(extra or {})
         return self.run_app("un_cashflow.py", state, user_row=user_row)
 
@@ -964,7 +989,7 @@ class UnVariableCostRemovalTest(_AppSmokeBase):
         self.assertNotIn("変動必須費", text)
 
     def test_fixed_item_form_has_only_income_and_expense(self):
-        at = self._run()
+        at = _open_un_section(self._run(), "記録・取込")
         options = next(s for s in at.selectbox if s.label == "種別").options
         self.assertEqual(["固定収入（手取り）", "固定費（家賃・通信費等）"], options)
         self.assertNotIn("変動必須費", _ui_text(at))
@@ -975,7 +1000,11 @@ class UnVariableCostRemovalTest(_AppSmokeBase):
 
 class UnDetailEditTest(_AppSmokeBase):
     def _run(self, extra=None):
-        state = {"user_email": MEMBER_EMAIL, "access_token": "test-access-token"}
+        state = {
+            "user_email": MEMBER_EMAIL,
+            "access_token": "test-access-token",
+            "un_view": "明細",
+        }
         state.update(extra or {})
         return self.run_app("un_cashflow.py", state)
 
@@ -1020,12 +1049,12 @@ class UnDetailEditTest(_AppSmokeBase):
 
 
 class UnTabStateTest(_AppSmokeBase):
-    def test_tab_choice_is_remembered_after_action(self):
+    def test_section_choice_is_remembered_after_action(self):
         at = self.run_app(
             "un_cashflow.py",
             {"user_email": MEMBER_EMAIL, "access_token": "test-access-token"},
         )
-        self.assertEqual("流れ", at.session_state["un_view"])
+        self.assertEqual("メイン", at.session_state["un_view"])
 
         at.session_state["un_view"] = "記録・取込"
         at.run()
@@ -1036,19 +1065,26 @@ class UnTabStateTest(_AppSmokeBase):
         next(b for b in at.button if b.label == "追加して保存").click().run()
 
         self.assertEqual([], list(at.exception))
-        # st.rerun() の後も「記録・取込」のまま（流れに戻らない）
+        # st.rerun() の後も「記録・取込」のまま（メインに戻らない）
         self.assertEqual("記録・取込", at.session_state["un_view"])
         self.assertIn("「通信費」を追加しました。", _ui_text(at))
 
-    def test_detail_tab_can_be_selected(self):
+    def test_detail_section_can_be_selected_from_drawer(self):
         at = self.run_app(
             "un_cashflow.py",
             {"user_email": MEMBER_EMAIL, "access_token": "test-access-token"},
         )
-        at.session_state["un_view"] = "明細"
-        at.run()
+        _open_un_section(at, "明細")
+        self.assertEqual([], list(at.exception))
         self.assertEqual("明細", at.session_state["un_view"])
+        self.assertFalse(at.session_state.get("un_menu_open"))
         self.assertIn("入出金の記録一覧（その場で修正・削除できます）", _ui_text(at))
+        # ☰ の再押下でもドロワーは閉じ、今いるセクションに戻る
+        next(b for b in at.button if b.label == "☰").click().run()
+        self.assertTrue(at.session_state.get("un_menu_open"))
+        next(b for b in at.button if b.label == "☰").click().run()
+        self.assertFalse(at.session_state.get("un_menu_open"))
+        self.assertEqual("明細", at.session_state["un_view"])
 
 
 class KakuteiProLoginTest(_AppSmokeBase):
@@ -1328,6 +1364,7 @@ class LoginPersistenceTest(_AppSmokeBase):
             "un_cashflow.py",
             {"_un_test_cookies": self._cookie("un_login", MEMBER_EMAIL, VALID_REFRESH_TOKEN)},
         )
+        _open_un_section(at, "アカウント・設定")
         next(b for b in at.button if b.label == "ログアウト").click().run()
         self.assertEqual([], list(at.exception))
         self.assertIn("ラウンジへ入る", [b.label for b in at.button])
@@ -1491,6 +1528,30 @@ class ProStatusZoneTest(_AppSmokeBase):
         # 例外原文は画面に出ないし、赤いエラーボックスも使わない
         self.assertNotIn("GEMINI_API_KEY", text)
         self.assertEqual([], list(at.error))
+
+    def test_step_badges_and_usage_bar(self):
+        # 段階番号は円形バッジ（数字はボタンの外）、無料枠は使用量バーつき
+        at = self.run_app("kakutei_pro.py", dict(self.FREE_USER))
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertEqual(3, text.count('class="pro-step-num"'))
+        self.assertIn('class="pro-usage-bar"', text)
+        self.assertNotIn("3 出力", [b.label for b in at.button])
+
+        # 会員は無制限なので使用量バーは出さない
+        state = dict(self.FREE_USER)
+        state.update(
+            {
+                "un_sync_email": FREE_EMAIL,
+                "un_access_token": "test-access-token",
+                "is_pro": True,
+                "pro_membership_kind": "stripe",
+                "pro_plan_label": "UN メンバーシップ有効中（月額プラン）",
+            }
+        )
+        at = self.run_app("kakutei_pro.py", state)
+        self.assertEqual([], list(at.exception))
+        self.assertNotIn('class="pro-usage-bar"', _ui_text(at))
 
 
 class ProReferralTest(_AppSmokeBase):
@@ -1657,9 +1718,11 @@ class UnReferralTrialTest(_AppSmokeBase):
             },
         )
         self.assertEqual([], list(at.exception))
+        self.assertIn("UN Private Member", _ui_text(at))
+        _open_un_section(at, "友達紹介")
+        self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("UN Private Member", text)
-        self.assertIn("友達紹介・残り", text)
+        self.assertIn("無料体験中：残り", text)
         self.assertIn("友達紹介で 互いに1ヶ月無料", text)
         self.assertIn(f"{PRO_URL}/?ref=K7QM2345", text)
         # 無料プレビューの案内は出さない（会員と同じ画面）
@@ -1680,17 +1743,17 @@ class UnReferralTrialTest(_AppSmokeBase):
         invite = [b for b in at.button if b.label == "招待"]
         self.assertEqual(1, len(invite))
         link = f"{PRO_URL}/?ref=K7QM2345"
-        # 閉じている間は、設定タブの紹介カード分（1つ）だけ
-        self.assertEqual(1, _ui_text(at).count(link))
+        # 閉じている間はメインに紹介カードは出ない（友達紹介セクションの中だけ）
+        self.assertEqual(0, _ui_text(at).count(link))
         invite[0].click().run()
         self.assertEqual([], list(at.exception))
-        # 開くと上部にも同じ紹介カードが出る（リンクが2つになる）
-        self.assertEqual(2, _ui_text(at).count(link))
+        # 開くと上部バーの下に紹介カードが出る
+        self.assertEqual(1, _ui_text(at).count(link))
         self.assertIn("友達紹介で 互いに1ヶ月無料", _ui_text(at))
         # もう一度押すと閉じる
         [b for b in at.button if b.label == "招待"][0].click().run()
         self.assertEqual([], list(at.exception))
-        self.assertEqual(1, _ui_text(at).count(link))
+        self.assertEqual(0, _ui_text(at).count(link))
 
 
 @unittest.skipIf(AppTest is None, "streamlit AppTest is not available")

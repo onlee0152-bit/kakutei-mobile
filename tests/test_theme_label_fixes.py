@@ -99,75 +99,57 @@ class UnSelectboxClosedStateColorTest(unittest.TestCase):
         )
 
 
-class UnBottomNavBadgeClearanceTest(unittest.TestCase):
-    """下タブと Streamlit Cloud 浮動バッジの重なり（2026-12-08 実画面）。
+class UnDrawerShellTest(unittest.TestCase):
+    """UN のナビは下タブから、レシー撮ると同じ左ドロワーへ置き換えた。
 
-    Cloud は画面右下に浮動バッジ（アバターと赤いボタン）を重ねる。バッジは
-    ホスト側の要素でアプリの DOM の外にあるため、アプリ CSS では消せない
-    （Streamlit 1.68 の .stAppDeployButton はヘッダー内のボタンで別物。
-    それは非表示グループに入れてある）。そこで下タブそのものを
-    --cloud-badge-clearance 分持ち上げ、本体の下余白も同じ分を足して、
-    最下部のコンテンツが持ち上がったバーの裏に隠れないようにする。
+    上部バー（左☰・ブランド・右「招待」）＋左からかぶさる固定ドロワー。
+    旧・下タブ用の固定バー／Cloud バッジ回避の帯は残さない。
     """
 
-    NAV = '.st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"]'
-
-    def test_clearance_variable_is_badge_sized(self):
-        block = _rule_block(_source("un_cashflow.py"), ":root")
-        match = re.search(r"--cloud-badge-clearance:\s*(\d+)px", block)
-        self.assertIsNotNone(match)
-        # バッジ実測は約 49px（iPhone 実画面）。少し余裕を見て 48px 以上。
-        self.assertGreaterEqual(int(match.group(1)), 48)
-
-    def test_nav_bar_is_raised_by_clearance(self):
-        block = _rule_block(_source("un_cashflow.py"), self.NAV)
-        self.assertIn("bottom: var(--cloud-badge-clearance)", block)
-        self.assertNotIn("bottom: 0;", block)
-
-    def test_content_padding_includes_clearance(self):
-        block = _rule_block(_source("un_cashflow.py"), ".block-container")
-        self.assertIn(
-            "padding-bottom: calc(6.4rem + var(--cloud-badge-clearance))", block
-        )
-
-    def test_bottom_band_is_covered_by_opaque_strip(self):
-        # バーの下の帯が透明だと、スクロールする本文が透けて見え、その上に
-        # 浮く Cloud バッジ（赤・緑）が悪目立ちした（2026-12-08 実画面）。
-        # 画面最下部に --bg-main の不透明な固定帯を敷いて本文を透かさない。
-        block = _rule_block(_source("un_cashflow.py"), "body::after")
-        self.assertIn("position: fixed", block)
-        self.assertIn("bottom: 0", block)
-        self.assertIn("left: 0", block)
-        self.assertIn("right: 0", block)
-        # 帯の高さはバーの浮き量と連動させる。
-        self.assertIn("height: var(--cloud-badge-clearance)", block)
-        self.assertIn("background-color: var(--bg-main)", block)
-        # 帯はクリックを塞がない。
-        self.assertIn("pointer-events: none", block)
-
-    def test_bottom_strip_sits_below_nav_bar(self):
+    def test_no_bottom_nav_leftovers(self):
         src = _source("un_cashflow.py")
-        strip = _rule_block(src, "body::after")
-        strip_z = re.search(r"z-index:\s*(\d+)", strip)
-        self.assertIsNotNone(strip_z)
-        nav_z = re.search(r"z-index:\s*(\d+)", _rule_block(src, self.NAV))
-        self.assertIsNotNone(nav_z)
-        # 帯はバーの下、本文（z-index 指定なし＝自動）の上。
-        self.assertLess(int(strip_z.group(1)), int(nav_z.group(1)))
-        self.assertGreater(int(strip_z.group(1)), 0)
+        self.assertNotIn("st-key-un_nav", src)
+        self.assertNotIn("--cloud-badge-clearance", src)
 
-    def test_pro_has_no_bottom_strip(self):
-        # Pro に下固定タブは無く、最下部の帯も入れない。
-        self.assertNotIn("body::after", _source("kakutei_pro.py"))
+    def test_drawer_is_fixed_left_overlay(self):
+        block = _rule_block(_source("un_cashflow.py"), ".st-key-un_menu")
+        self.assertIn("position: fixed", block)
+        self.assertIn("top: 0", block)
+        self.assertIn("left: 0", block)
+        self.assertIn("width: min(82vw, 340px)", block)
+        self.assertIn("height: 100dvh", block)
+
+    def test_backdrop_covers_and_sits_below_drawer(self):
+        src = _source("un_cashflow.py")
+        backdrop = _rule_block(src, "body:has(.st-key-un_menu)::after")
+        self.assertIn("position: fixed", backdrop)
+        self.assertIn("inset: 0", backdrop)
+        drawer = _rule_block(src, ".st-key-un_menu")
+        backdrop_z = int(re.search(r"z-index:\s*(\d+)", backdrop).group(1))
+        drawer_z = int(re.search(r"z-index:\s*(\d+)", drawer).group(1))
+        self.assertLess(backdrop_z, drawer_z)
+
+    def test_topbar_stays_above_drawer(self):
+        src = _source("un_cashflow.py")
+        topbar = _rule_block(src, ".st-key-un_topbar")
+        drawer = _rule_block(src, ".st-key-un_menu")
+        topbar_z = int(re.search(r"z-index:\s*(\d+)", topbar).group(1))
+        drawer_z = int(re.search(r"z-index:\s*(\d+)", drawer).group(1))
+        self.assertGreater(topbar_z, drawer_z)
+
+    def test_content_padding_is_tight_without_bottom_nav(self):
+        block = _rule_block(_source("un_cashflow.py"), ".block-container")
+        self.assertIn("padding-bottom: 1.8rem", block)
+        self.assertIn("padding-top: 0.5rem", block)
 
     def test_deploy_button_stays_hidden(self):
         src = _source("un_cashflow.py")
         self.assertIn('[data-testid="stAppDeployButton"],\n    #MainMenu,', src)
 
-    def test_pro_has_no_fixed_bottom_nav(self):
-        # Pro には下固定タブ自体が無いので、持ち上げ対象も変数も入らない。
+    def test_pro_has_no_un_drawer_keys(self):
         src = _source("kakutei_pro.py")
-        self.assertNotIn("st-key-un_nav", src)
+        self.assertNotIn("st-key-un_menu", src)
+        self.assertNotIn("st-key-un_topbar", src)
         self.assertNotIn("--cloud-badge-clearance", src)
 
 
