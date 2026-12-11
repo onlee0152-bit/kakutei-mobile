@@ -158,6 +158,31 @@ def _pro_hero_data_uri(max_width: int = 1000, quality: int = 82) -> str:
         return ""
 
 
+
+@st.cache_data(show_spinner=False)
+def _pro_logo_data_uri(kind: str) -> str:
+    """メインロゴ（縦型／横型）を data URI で返す。読めなければ空文字。"""
+    path = (
+        Path(__file__).resolve().parent
+        / "assets"
+        / f"reshitoru-logo-{kind}.png"
+    )
+    try:
+        return "data:image/png;base64," + base64.b64encode(
+            path.read_bytes()
+        ).decode("ascii")
+    except Exception:
+        return ""
+
+
+def _pro_logo_html(kind: str, css_class: str, fallback_html: str) -> str:
+    """ロゴ画像の HTML。画像が読めない場合は従来の文字表示に落とす。"""
+    uri = _pro_logo_data_uri(kind)
+    if not uri:
+        return fallback_html
+    return f'<img class="{css_class}" src="{uri}" alt="レシー撮る">'
+
+
 _PRO_THEME_CSS = """
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap');
@@ -635,6 +660,29 @@ _PRO_THEME_CSS = """
         color: #221E19;
         white-space: nowrap;
     }
+    /* メインロゴ：高さの限られるトップバーは横型、入口は縦型。
+       文字だけの表示より大きく読める大きさを下限にする。 */
+    .pro-logo-topbar {
+        display: block;
+        height: 46px;
+        width: auto;
+        max-width: 100%;
+        margin-inline: auto;
+    }
+    .pro-logo-vertical {
+        display: block;
+        height: 176px;
+        width: auto;
+        max-width: 78%;
+        margin: 4px auto 14px;
+    }
+    .pro-logo-horizontal {
+        display: block;
+        height: 52px;
+        width: auto;
+        max-width: 100%;
+        margin-bottom: 10px;
+    }
     .st-key-pro_topbar [data-testid="stButton"] {
         text-align: right;
     }
@@ -859,7 +907,7 @@ _PRO_THEME_CSS = """
        ========================================== */
     .pro-photo-hero {
         position: relative;
-        min-height: 320px;
+        min-height: 232px;
         border-radius: 22px;
         overflow: hidden;
         display: flex;
@@ -1684,7 +1732,7 @@ def render_email_confirmation_pending() -> None:
     st.markdown(
         f"""
         <div class="pro-hero">
-          <div class="pro-brand">レシー撮る</div>
+          {_pro_logo_html("horizontal", "pro-logo-horizontal", '<div class="pro-brand">レシー撮る</div>')}
           <div class="pro-title">メール確認をお願いします</div>
           <div class="pro-sub">{html.escape(pending_sub)}</div>
         </div>
@@ -2810,13 +2858,22 @@ def render_signup_plan_choice(key: str) -> str:
 def render_free_entry() -> None:
     """無料入口。メール確認が完了してから「月300件」の無料枠を始める。"""
     fix_auth_autocomplete()
+    # 入口は縦型メインロゴを大きく置く（スペース上きつければ横型へ）。
+    # ロゴが読めない場合は写真ヒーロー内の文字タイトルに戻す。
+    _entry_logo = _pro_logo_html("vertical", "pro-logo-vertical", "")
+    _entry_title = (
+        ""
+        if _entry_logo
+        else '<div class="pro-photo-brand">確定申告 × UN</div>'
+        '<div class="pro-photo-title">レシー撮る</div>'
+    )
     st.markdown(
         f"""
+        {_entry_logo}
         <div class="pro-photo-hero">
           <div class="pro-photo-badge">{html.escape(monthly_free_badge_text(FREE_MONTHLY_LIMIT))}</div>
           <div class="pro-photo-body">
-            <div class="pro-photo-brand">確定申告 × UN</div>
-            <div class="pro-photo-title">レシー撮る</div>
+            {_entry_title}
             <div class="pro-photo-sub">レシートを撮るだけ、確定申告。<br>日付・店名・金額まで、その場で明細になります。</div>
           </div>
         </div>
@@ -3702,7 +3759,12 @@ with st.container(key="pro_topbar"):
             st.session_state["pro_invite_open"] = False
         st.rerun()
     _brand_col.markdown(
-        '<div class="pro-topbar-brand">レシー撮る</div>', unsafe_allow_html=True
+        _pro_logo_html(
+            "horizontal",
+            "pro-logo-topbar",
+            '<div class="pro-topbar-brand">レシー撮る</div>',
+        ),
+        unsafe_allow_html=True,
     )
     if logged_in:
         if _invite_col.button("招待", key="pro_top_invite", width="stretch"):
@@ -3772,8 +3834,7 @@ else:
     st.markdown(
         f"""
         <div class="pro-hero">
-          <div class="pro-brand">確定申告 × UN</div>
-          <div class="pro-title">レシー撮る</div>
+          {_pro_logo_html("horizontal", "pro-logo-horizontal", '<div class="pro-brand">確定申告 × UN</div><div class="pro-title">レシー撮る</div>')}
           <div class="pro-sub">レシートを撮るだけ。確定申告の「あとでやる」をゼロに。</div>
           <div class="pro-status">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
         </div>
