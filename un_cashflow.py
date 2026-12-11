@@ -1704,8 +1704,8 @@ def render_referral_copy_button(link: str) -> None:
 
 
 def _help_expander(label: str, text: str) -> None:
-    """長い説明は常時出さず、「？」を押したときだけ開く。"""
-    with st.expander(f"？ {label}", expanded=False):
+    """長い説明は常時出さず、見出しを押したときだけ開く。"""
+    with st.expander(label, expanded=False):
         st.caption(text)
 
 
