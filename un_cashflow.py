@@ -169,6 +169,21 @@ _UN_THEME_CSS = """
         --gold-bright: #E7CE9A;
         --gold-dim: rgba(200, 169, 107, 0.22);
         --border: rgba(200, 169, 107, 0.16);
+    /* ログイン直後の画面が一段階クローズアップして見えないよう、
+       共通基準から本文・見出し・数字だけを少し落とす。注記は13pxを
+       下限にし、入力欄は下で16pxに固定してiOSの自動拡大を防ぐ。 */
+        --un-fs-body: 15px;
+        --un-fs-label: 15px;
+        --un-fs-caption: 14px;
+        --un-fs-note: 13px;
+        --un-fs-tab: 14px;
+        --un-fs-section: 17px;
+        --un-fs-heading: 19px;
+        --un-fs-title: 21px;
+        --un-fs-subnumber: 22px;
+        --un-fs-number: 36px;
+        --un-lh-body: 1.62;
+        --un-lh-small: 1.55;
     }
 
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
@@ -186,14 +201,19 @@ _UN_THEME_CSS = """
         display: none !important;
     }
     .block-container {
-        padding-top: 0.5rem !important;
-        padding-bottom: 1.8rem !important;
-        max-width: 720px !important;
+        max-width: 680px !important;
+        margin-inline: auto !important;
+        padding: 0.5rem 1.25rem 1.6rem !important;
+    }
+    [data-testid="stAppViewContainer"] input,
+    [data-testid="stAppViewContainer"] textarea,
+    [data-testid="stAppViewContainer"] [data-baseweb="select"] div[role="button"] {
+        font-size: 16px !important;
     }
     /* 縦のリズムはレシー撮ると同じく均一に詰める（余白は最小限）。 */
     .block-container > [data-testid="stVerticalBlock"],
     .block-container > div > [data-testid="stVerticalBlock"] {
-        gap: 0.9rem !important;
+        gap: 0.85rem !important;
     }
 
     /* ==========================================
@@ -201,8 +221,8 @@ _UN_THEME_CSS = """
        ========================================== */
     .un-hero {
         position: relative;
-        min-height: 400px;
-        border-radius: 26px;
+        min-height: 360px;
+        border-radius: 22px;
         overflow: hidden;
         margin: 0 0 10px;
         display: flex;
@@ -225,13 +245,13 @@ _UN_THEME_CSS = """
         justify-content: space-between;
         align-items: flex-start;
         gap: 10px;
-        padding: 18px 20px 0;
+        padding: 16px 18px 0;
     }
     .un-wordmark {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 17px;
+        font-size: 16px;
         font-weight: 600;
-        letter-spacing: 0.42em;
+        letter-spacing: 0.38em;
         color: var(--gold-bright);
         text-transform: uppercase;
     }
@@ -246,10 +266,10 @@ _UN_THEME_CSS = """
     }
     .un-hero-body {
         margin-top: auto;
-        padding: 0 22px 24px;
+        padding: 0 20px 20px;
     }
     .un-hero-label {
-        font-size: 15px;
+        font-size: 14px;
         font-weight: 500;
         letter-spacing: 0.10em;
         color: #EAE0D0;
@@ -284,14 +304,14 @@ _UN_THEME_CSS = """
     .un-hero-meta .up { color: var(--gold-bright); }
     .un-hero-meta .down { color: #E3A98B; }
     .un-hero-title {
-        font-size: 22px;
+        font-size: 20px;
         font-weight: 700;
         color: #FFFFFF;
         letter-spacing: 0.04em;
         margin: 0;
     }
     .un-hero-copy {
-        font-size: 14px;
+        font-size: 13px;
         color: #D3C8B8;
         margin-top: 8px;
         line-height: 1.7;
@@ -332,10 +352,10 @@ _UN_THEME_CSS = """
        見出し・カード
        ========================================== */
     .section-title {
-        font-size: 19px;
+        font-size: 18px;
         font-weight: 600;
         color: var(--text-main);
-        margin: 14px 0 8px;
+        margin: 12px 0 7px;
         letter-spacing: 0.05em;
     }
     .section-kicker {
@@ -361,7 +381,7 @@ _UN_THEME_CSS = """
         background: linear-gradient(160deg, rgba(24, 44, 59, 0.92) 0%, rgba(13, 26, 37, 0.96) 100%);
         border: 1px solid var(--border);
         border-radius: 18px;
-        padding: 14px 15px 13px;
+        padding: 13px 14px 12px;
         display: flex;
         flex-direction: column;
         min-width: 0;
@@ -382,7 +402,7 @@ _UN_THEME_CSS = """
     }
     .decision-value {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 27px;
+        font-size: 25px;
         font-weight: 600;
         color: var(--gold-bright);
         letter-spacing: 0.01em;
@@ -391,7 +411,7 @@ _UN_THEME_CSS = """
     }
     .decision-value.compact {
         font-family: "Noto Sans JP", sans-serif;
-        font-size: 17px;
+        font-size: 16px;
         font-weight: 600;
         line-height: 1.45;
         color: var(--gold-bright);
@@ -443,7 +463,7 @@ _UN_THEME_CSS = """
         background: linear-gradient(160deg, rgba(24, 44, 59, 0.92) 0%, rgba(13, 26, 37, 0.96) 100%);
         border: 1px solid var(--border);
         border-radius: 20px;
-        padding: 16px 20px 15px;
+        padding: 14px 18px 13px;
         margin: 0 0 16px;
     }
     .un-score-kicker {
@@ -487,7 +507,7 @@ _UN_THEME_CSS = """
     /* --- 写真バンド（守る・増やす・使う） --- */
     .photo-band {
         position: relative;
-        min-height: 176px;
+        min-height: 160px;
         border-radius: 20px;
         overflow: hidden;
         margin: 14px 0 4px;
@@ -504,7 +524,7 @@ _UN_THEME_CSS = """
     .photo-band-copy { padding: 16px 20px 18px; }
     .photo-band-title {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 27px;
+        font-size: 24px;
         font-weight: 600;
         letter-spacing: 0.16em;
         color: #F7F1E6;
@@ -586,7 +606,7 @@ _UN_THEME_CSS = """
         background: var(--bg-card);
         border: 1px solid var(--border);
         border-radius: 20px;
-        padding: 20px 22px;
+        padding: 18px 20px;
         margin-bottom: 14px;
     }
     .balance-label {
@@ -597,7 +617,7 @@ _UN_THEME_CSS = """
     }
     .balance-value {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 40px;
+        font-size: 36px;
         font-weight: 600;
         color: var(--gold-bright);
         margin-bottom: 6px;
@@ -621,7 +641,7 @@ _UN_THEME_CSS = """
         padding: 14px 14px;
     }
     .kpi-label { font-size: 13px; color: var(--text-muted); margin-bottom: 6px; }
-    .kpi-val { font-size: 20px; font-weight: 600; color: var(--text-main); }
+    .kpi-val { font-size: 19px; font-weight: 600; color: var(--text-main); }
     .kpi-val.accent { color: var(--gold-bright); }
 
     .vessel-card {
@@ -639,7 +659,7 @@ _UN_THEME_CSS = """
     .vessel-sub { font-size: 13px; color: var(--text-muted); margin-top: 2px; }
     .vessel-amt {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 22px;
+        font-size: 20px;
         font-weight: 600;
         color: var(--gold-bright);
         text-align: right;
@@ -650,10 +670,10 @@ _UN_THEME_CSS = """
         background: linear-gradient(160deg, rgba(24, 44, 59, 0.92), rgba(13, 26, 37, 0.96));
         border: 1px solid rgba(200, 169, 107, 0.30);
         border-radius: 20px;
-        padding: 20px 22px;
+        padding: 18px 20px;
         margin: 14px 0 16px;
     }
-    .upgrade-title { font-size: 18px; font-weight: 600; color: var(--gold-bright); margin-bottom: 6px; }
+    .upgrade-title { font-size: 17px; font-weight: 600; color: var(--gold-bright); margin-bottom: 6px; }
     .upgrade-desc { font-size: 14px; color: var(--text-muted); line-height: 1.8; margin-bottom: 10px; }
     .referral-link {
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -668,7 +688,7 @@ _UN_THEME_CSS = """
         word-break: break-all;
     }
     .preview-headline {
-        font-size: 21px;
+        font-size: 20px;
         font-weight: 700;
         line-height: 1.6;
         color: var(--text-main);
@@ -722,12 +742,12 @@ _UN_THEME_CSS = """
         font-size: 0 !important;
         line-height: 0 !important;
         width: 100% !important;
-        min-height: 3.2rem !important;
+        min-height: 3.05rem !important;
         background-color: var(--bg-card) !important;
         color: var(--text-main) !important;
         border: 1px solid rgba(200, 169, 107, 0.38) !important;
         border-radius: 14px !important;
-        padding: 11px 20px !important;
+        padding: 10px 18px !important;
         box-shadow: none !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn="camera"] {
@@ -828,10 +848,10 @@ _UN_THEME_CSS = """
         color: var(--text-main) !important;
         border: 1px solid rgba(200, 169, 107, 0.38) !important;
         border-radius: 14px !important;
-        padding: 0.62rem 1.2rem !important;
+        padding: 0.55rem 1.05rem !important;
         font-weight: 700 !important;
         letter-spacing: 0.03em !important;
-        min-height: 3.2rem !important;
+        min-height: 3.05rem !important;
         box-shadow: none !important;
         transition: all 0.2s ease !important;
     }
@@ -863,7 +883,7 @@ _UN_THEME_CSS = """
         background: rgba(16, 30, 42, 0.72) !important;
         border: 1px solid var(--border) !important;
         border-radius: 20px !important;
-        padding: 18px !important;
+        padding: 16px !important;
     }
     [data-testid="stExpander"] details {
         background: var(--bg-card) !important;
@@ -979,8 +999,36 @@ _UN_THEME_CSS = """
         min-height: var(--un-tap) !important;
     }
     .stTabs [data-testid="stTab"][aria-selected="true"] {
-        background: var(--bg-card) !important;
-        color: var(--gold-bright) !important;
+        background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
+        background-color: var(--gold) !important;
+        border: 1px solid #E7CE9A !important;
+        color: #1A1408 !important;
+        font-weight: 700 !important;
+        box-shadow: 0 2px 10px rgba(200, 169, 107, 0.28) !important;
+    }
+    .stTabs [data-testid="stTab"][aria-selected="true"] p {
+        color: #1A1408 !important;
+        font-weight: 700 !important;
+    }
+    .stTabs [data-testid="stTab"]:focus-visible {
+        outline: 2px solid var(--gold-bright) !important;
+        outline-offset: 2px !important;
+    }
+    /* 入口タブは未選択を静かにし、選択中だけゴールドの塗りで示す。 */
+    .st-key-un_auth_tabs [role="tablist"] {
+        gap: 6px;
+        padding: 6px;
+        border-color: rgba(200, 169, 107, 0.28);
+    }
+    .st-key-un_auth_tabs [data-testid="stTab"] {
+        flex: 1 1 0;
+        justify-content: center;
+        border: 1px solid transparent !important;
+    }
+    .st-key-un_auth_tabs [data-testid="stTab"][aria-selected="false"] {
+        background: rgba(10, 19, 28, 0.36) !important;
+        border-color: rgba(200, 169, 107, 0.18) !important;
+        color: var(--text-muted) !important;
     }
 
     /* --- 上部バー（1行：左に☰・真ん中にブランド・右に招待） ---
@@ -999,9 +1047,9 @@ _UN_THEME_CSS = """
     }
     .un-topbar-brand {
         font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: 19px;
+        font-size: 17px;
         font-weight: 700;
-        letter-spacing: 0.34em;
+        letter-spacing: 0.30em;
         color: var(--gold-bright);
         white-space: nowrap;
     }
@@ -1052,9 +1100,9 @@ _UN_THEME_CSS = """
         overflow-y: auto;
     }
     .st-key-un_menu [data-testid="stButton"] button {
-        min-height: 3.6rem !important;
+        min-height: 3.35rem !important;
         border-radius: 14px !important;
-        font-size: 1.05rem !important;
+        font-size: 1rem !important;
         justify-content: flex-start;
         text-align: left;
         margin-bottom: 0.35rem;
@@ -1087,9 +1135,9 @@ _UN_THEME_CSS = """
         .decision-grid, .decision-grid.two { grid-template-columns: minmax(0, 1fr); }
         /* 幅が狭いときは WORDMARK の副題を出さず、会員バッジを右端に収める */
         .un-wordmark small { display: none; }
-        .decision-value { font-size: 25px; }
+        .decision-value { font-size: 23px; }
         .decision-value.compact { font-size: 16px; }
-        .un-hero { min-height: 380px; }
+        .un-hero { min-height: 340px; }
         .un-hero-value { font-size: calc(var(--un-fs-number) * 1.32); }
         .un-hero-body { padding: 0 18px 22px; }
     }
@@ -2721,7 +2769,9 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
     _login_note = st.session_state.get("_un_login_note", "")
     if _login_note:
         st.info(_login_note)
-    tab_login, tab_signup = st.tabs(["ログイン", "はじめての方（新規登録）"])
+    tab_login, tab_signup = st.tabs(
+        ["ログイン", "はじめての方（新規登録）"], key="un_auth_tabs"
+    )
 
     with tab_login:
         with st.form("login_form"):

@@ -152,9 +152,32 @@ _PRO_THEME_CSS = """
     footer {
         display: none !important;
     }
+    /* ログイン直後の画面が一段階クローズアップして見えないよう、
+       共通基準から本文・見出し・数字だけを少し落とす。注記は13pxを
+       下限にし、入力欄は下で16pxに固定してiOSの自動拡大を防ぐ。 */
+    :root {
+        --un-fs-body: 15px;
+        --un-fs-label: 15px;
+        --un-fs-caption: 14px;
+        --un-fs-note: 13px;
+        --un-fs-tab: 14px;
+        --un-fs-section: 17px;
+        --un-fs-heading: 19px;
+        --un-fs-title: 21px;
+        --un-fs-subnumber: 22px;
+        --un-fs-number: 36px;
+        --un-lh-body: 1.62;
+        --un-lh-small: 1.55;
+    }
     .block-container {
-        padding-top: 0.25rem !important;
-        padding-bottom: 1.25rem !important;
+        max-width: 680px !important;
+        margin-inline: auto !important;
+        padding: 0.35rem 1.25rem 1.25rem !important;
+    }
+    [data-testid="stAppViewContainer"] input,
+    [data-testid="stAppViewContainer"] textarea,
+    [data-testid="stAppViewContainer"] [data-baseweb="select"] div[role="button"] {
+        font-size: 16px !important;
     }
     /* 高さ0の埋め込み（CSS・JS補助）は場所を取らない。
        そのまま置くと要素間の gap だけが積み上がり、上部や
@@ -167,10 +190,10 @@ _PRO_THEME_CSS = """
        よう詰める（余白は最小限。個別マージンもこの gap に寄せる）。 */
     .block-container > [data-testid="stVerticalBlock"],
     .block-container > div > [data-testid="stVerticalBlock"] {
-        gap: 1.1rem !important;
+        gap: 0.95rem !important;
     }
-    /* 文字サイズは un_common.base_css() の基準（16px / 14px / 13px / 44px）に
-       一本化したので、ここでは個別に指定しない。 */
+    /* 文字サイズは共通変数を参照し、上の :root で一段階だけ落とす。
+       タップ領域は共通基準の44px以上を維持する。 */
     /* --- アップローダは「日本語のボタン1つ」だけにする ---
        ラベル（同じ言葉の見出し）と英語の説明文は、ボタンと重複するので出さない。 */
     [data-testid="stFileUploader"] label[data-testid="stWidgetLabel"],
@@ -212,8 +235,8 @@ _PRO_THEME_CSS = """
     [data-testid="stFileUploader"] button[data-pro-btn="camera"],
     [data-testid="stFileUploader"] button[data-pro-btn="upload"] {
         width: 100% !important;
-        min-height: 3.5rem !important;
-        padding: 0.85rem 1rem !important;
+        min-height: 3.25rem !important;
+        padding: 0.72rem 1rem !important;
         border-radius: 14px !important;
         box-shadow: none !important;
         justify-content: center;
@@ -277,8 +300,8 @@ _PRO_THEME_CSS = """
     .pro-hero {
         background: #FFFFFF;
         color: #221E19;
-        padding: 16px 18px 14px;
-        border-radius: 26px;
+        padding: 14px 16px 12px;
+        border-radius: 22px;
         margin-bottom: 0;
         border: 1px solid #EAE5DC;
         box-shadow: 0 2px 8px rgba(36, 31, 26, 0.03);
@@ -317,7 +340,7 @@ _PRO_THEME_CSS = """
         border-radius: 14px;
         padding: 7px 12px;
         max-width: 100%;
-        min-height: 40px;
+        min-height: 38px;
         box-sizing: border-box;
     }
     .pro-hero .pro-status {
@@ -348,8 +371,8 @@ _PRO_THEME_CSS = """
     .free-card {
         background: #FFFFFF;
         border: 1px solid #EAE5DC;
-        border-radius: 26px;
-        padding: 14px 14px 10px;
+        border-radius: 22px;
+        padding: 12px 12px 8px;
         margin: 10px 0;
         box-shadow: 0 2px 8px rgba(36, 31, 26, 0.03);
     }
@@ -408,8 +431,8 @@ _PRO_THEME_CSS = """
     [data-testid="stForm"] {
         background: #FFFFFF;
         border: 1px solid #EAE5DC;
-        border-radius: 26px;
-        padding: 14px 16px 16px;
+        border-radius: 22px;
+        padding: 12px 14px 14px;
         box-shadow: 0 2px 8px rgba(36, 31, 26, 0.03);
     }
     [data-testid="stForm"] [data-baseweb="input"],
@@ -425,7 +448,7 @@ _PRO_THEME_CSS = """
     [data-testid="stFormSubmitButton"] button,
     .stButton button {
         border-radius: 999px !important;
-        min-height: 46px;
+        min-height: 44px;
         font-weight: 600 !important;
         letter-spacing: 0.02em;
     }
@@ -444,7 +467,7 @@ _PRO_THEME_CSS = """
     [data-testid="stDownloadButton"] button,
     [data-testid="stLinkButton"] a {
         border-radius: 999px !important;
-        min-height: 46px;
+        min-height: 44px;
     }
     /* タブも丸い選択バーにする */
     [data-testid="stTabs"] [role="tablist"] {
@@ -452,17 +475,54 @@ _PRO_THEME_CSS = """
         background: transparent;
     }
     [data-testid="stTabs"] [data-testid="stTab"] {
-        background: #EFECE5;
+        background: #FFFFFF;
         border-radius: 999px !important;
         padding: 8px 18px;
-        border: none !important;
+        border: 1px solid #D8D2C4 !important;
         cursor: pointer;
-        color: #4B443B !important;
+        color: #655C50 !important;
+        font-weight: 600 !important;
         min-height: 44px;
     }
     [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] {
-        background: #E2DDD3 !important;
-        color: #221E19 !important;
+        background: #211D19 !important;
+        border-color: #211D19 !important;
+        color: #FBF9F5 !important;
+        font-weight: 700 !important;
+        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.16) !important;
+    }
+    [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p {
+        color: #FBF9F5 !important;
+    }
+    /* 入口のログイン／新規登録は、選択中を濃い塗りで一目で分かるようにする。
+       Streamlit 1.68 の segmented control は選択ボタンに data-selected が付く。 */
+    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"] {
+        min-height: 44px !important;
+        padding: 0.55rem 0.75rem !important;
+        background: #FFFFFF !important;
+        border: 1px solid #D8D2C4 !important;
+        color: #655C50 !important;
+        font-size: var(--un-fs-body) !important;
+        font-weight: 600 !important;
+        box-shadow: none !important;
+    }
+    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected],
+    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-pressed="true"] {
+        background: #211D19 !important;
+        border-color: #211D19 !important;
+        color: #FBF9F5 !important;
+        font-weight: 700 !important;
+        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.16) !important;
+        position: relative;
+        z-index: 1;
+    }
+    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"] * {
+        color: inherit !important;
+        font-weight: inherit !important;
+    }
+    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible {
+        outline: 2px solid #B08D57 !important;
+        outline-offset: 2px !important;
     }
 
     /* --- 画面下のスポットライト（金持ちのキャッシュフロー） --- */
@@ -470,7 +530,7 @@ _PRO_THEME_CSS = """
         background: #fffdf9;
         border: 1px solid #e7dcc8;
         border-radius: 22px;
-        padding: 24px 24px 22px;
+        padding: 20px 20px 18px;
         margin: 6px 0 2px;
         box-shadow: 0 2px 8px rgba(46, 40, 36, 0.03);
     }
@@ -503,7 +563,7 @@ _PRO_THEME_CSS = """
         min-width: 0 !important;
     }
     .pro-topbar-brand {
-        font-size: 15px;
+        font-size: 14px;
         font-weight: 700;
         letter-spacing: 0.06em;
         color: #221E19;
@@ -531,7 +591,7 @@ _PRO_THEME_CSS = """
         background: #FFFFFF;
         border: 1px solid #EAE5DC;
         border-radius: 18px;
-        padding: 16px 18px;
+        padding: 14px 16px;
         box-shadow: inset 0 3px 0 rgba(176, 141, 87, 0.55),
                     0 2px 10px rgba(36, 31, 26, 0.05);
     }
@@ -572,9 +632,9 @@ _PRO_THEME_CSS = """
         overflow-y: auto;
     }
     .st-key-pro_menu [data-testid="stButton"] button {
-        min-height: 3.6rem;
+        min-height: 3.35rem;
         border-radius: 14px !important;
-        font-size: 1.05rem;
+        font-size: 1rem;
         justify-content: flex-start;
         text-align: left;
         margin-bottom: 0.35rem;
@@ -605,7 +665,7 @@ _PRO_THEME_CSS = """
         color: #4E463C;
         /* 段階の区切りとして上を広く取り、番号・ラベルの下にも
            余白を入れて、次のブロックに張り付かないようにする。 */
-        margin: 0.9rem 2px 0.45rem;
+        margin: 0.75rem 2px 0.4rem;
     }
     .pro-step-label::after {
         content: "";
@@ -655,8 +715,8 @@ _PRO_THEME_CSS = """
        「メインに戻る」＝2次（白＋線）。高さ 3.5rem・角丸 14px で
        アップローダのボタンとそろえる。 */
     .st-key-pro_goto_export button {
-        min-height: 3.5rem;
-        padding: 0.85rem 1rem;
+        min-height: 3.25rem;
+        padding: 0.72rem 1rem;
         border-radius: 14px !important;
         background: #211D19 !important;
         border: 1px solid #211D19 !important;
@@ -671,8 +731,8 @@ _PRO_THEME_CSS = """
     .st-key-pro_status_zone button,
     .st-key-pro_referral_back button,
     .st-key-pro_account_back button {
-        min-height: 3.5rem;
-        padding: 0.85rem 1rem;
+        min-height: 3.25rem;
+        padding: 0.72rem 1rem;
         border-radius: 14px !important;
         background: #FFFFFF !important;
         border: 1px solid #D8D2C4 !important;
@@ -720,8 +780,8 @@ _PRO_THEME_CSS = """
        ========================================== */
     .pro-photo-hero {
         position: relative;
-        min-height: 356px;
-        border-radius: 26px;
+        min-height: 320px;
+        border-radius: 22px;
         overflow: hidden;
         display: flex;
         flex-direction: column;
@@ -754,7 +814,7 @@ _PRO_THEME_CSS = """
         letter-spacing: 0.02em;
         backdrop-filter: blur(8px);
     }
-    .pro-photo-body { padding: 0 22px 20px; }
+    .pro-photo-body { padding: 0 20px 18px; }
     .pro-photo-brand {
         font-family: 'Cormorant Garamond', Georgia, serif;
         font-size: 13px;
@@ -764,7 +824,7 @@ _PRO_THEME_CSS = """
         text-transform: uppercase;
     }
     .pro-photo-title {
-        font-size: 32px;
+        font-size: 29px;
         font-weight: 700;
         line-height: 1.32;
         letter-spacing: 0.02em;
@@ -773,7 +833,7 @@ _PRO_THEME_CSS = """
         text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
     }
     .pro-photo-sub {
-        font-size: 14px;
+        font-size: 13px;
         color: #EAE0D1;
         line-height: 1.75;
         margin-top: 10px;
@@ -797,8 +857,8 @@ _PRO_THEME_CSS = """
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 26px;
-        height: 26px;
+        width: 24px;
+        height: 24px;
         border-radius: 50%;
         border: 1px solid #C8A96B;
         color: #8C6B3B;
@@ -807,7 +867,7 @@ _PRO_THEME_CSS = """
         font-weight: 600;
         margin-bottom: 8px;
     }
-    .step-title { font-size: 15px; font-weight: 700; color: #221E19; }
+    .step-title { font-size: 14px; font-weight: 700; color: #221E19; }
     .step-sub {
         font-size: 13px;
         color: #4E463C;
