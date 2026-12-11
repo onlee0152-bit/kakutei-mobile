@@ -333,7 +333,8 @@ def refresh_from_cookie(cookie_name: str, refresh, cookies: dict | None = None) 
 
     戻り値: (状態, セッション情報)
       "none"    … Cookie が無い（初めての人・ログアウト済み）
-      "ok"      … 復元できた（session には email / access_token / refresh_token）
+      "ok"      … 復元できた（session には email / access_token / refresh_token /
+                  user。user はメール確認済み判定に使う）
       "expired" … Cookie はあるがもう使えない（消してログイン画面へ）
       "error"   … 通信など一時的な失敗（Cookie は残す／ログイン画面も出す）
     """
@@ -364,6 +365,9 @@ def refresh_from_cookie(cookie_name: str, refresh, cookies: dict | None = None) 
         "email": saved["email"],
         "access_token": token,
         "refresh_token": new_refresh,
+        # メール確認済みかどうかは呼び出し側が user で判定する
+        # （未確認セッションでメイン画面へ進ませないため）。
+        "user": res.get("user") if isinstance(res.get("user"), dict) else {},
     }
     # token が回ったときは、次の描画の keep_session_cookie() が新しい値を書く。
     return "ok", session

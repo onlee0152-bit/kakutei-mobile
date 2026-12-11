@@ -1239,6 +1239,76 @@ def auth_error_hint(message) -> str:
     return raw
 
 
+def auth_response_user(response) -> dict:
+    """Supabase Auth 応答から user オブジェクトを取り出す。
+
+    token 応答は ``{"user": {...}}``、signup（確認待ち）や
+    ``GET /auth/v1/user`` は user 自体が返ることがある。どちらでも
+    同じ形で扱えるようにする。
+    """
+    if not isinstance(response, dict):
+        return {}
+    user = response.get("user")
+    if isinstance(user, dict):
+        return user
+    if any(key in response for key in ("email_confirmed_at", "confirmed_at", "identities")):
+        return response
+    if response.get("id") and response.get("email"):
+        return response
+    return {}
+
+
+def email_confirmation_state(response) -> bool | None:
+    """メール確認済みかどうかを True / False / None（判定材料なし）で返す。
+
+    Supabase は確認済みなら ``email_confirmed_at``（旧称 ``confirmed_at``）に
+    日時を入れ、未確認なら null にする。どちらのキーも無い応答は、
+    確認済みとも未確認とも決めつけず None にして、呼び出し側で
+    ``GET /auth/v1/user`` を引いて確かめる。
+    """
+    user = auth_response_user(response)
+    if not user:
+        return None
+    for key in ("email_confirmed_at", "confirmed_at"):
+        if clean_text(user.get(key)):
+            return True
+    if any(key in user for key in ("email_confirmed_at", "confirmed_at")):
+        return False
+    return None
+
+
+def is_email_not_confirmed_error(message) -> bool:
+    """ログイン失敗が「メール未確認」によるものか。"""
+    low = clean_text(message).lower()
+    return "email not confirmed" in low or "email_not_confirmed" in low
+
+
+def is_already_registered_error(message) -> bool:
+    """登録済みメールでの再登録エラーか。"""
+    low = clean_text(message).lower()
+    return (
+        "already registered" in low
+        or "already been registered" in low
+        or "email_exists" in low
+        or "email exists" in low
+        or "user_already_exists" in low
+    )
+
+
+# 新規登録直後の確認待ち画面の文言。Supabase は列挙防止のため、登録済みの
+# メールでも成功のように応答して確認メールを送らないことがある。その場合に
+# 「メールが来ない」と困らないよう、ログインを試す案内を必ず添える。
+EMAIL_CONFIRMATION_SENT_MESSAGE = (
+    "確認メールを送信しました。既に登録済みの場合はメールは届きませんので、"
+    "ログインをお試しください。メール内のリンクを開いて登録を完了してから、"
+    "ログインしてください。"
+)
+EMAIL_NOT_CONFIRMED_MESSAGE = (
+    "メール確認が完了していません。確認メールのリンクを開いて登録を完了してから、"
+    "ログインしてください。"
+)
+
+
 # 解析（OCR）まわりの例外は、API の生応答（"503 UNAVAILABLE {'error': ...}" の
 # ような JSON 混じりの原文）をそのまま画面に出さない。混雑・一時障害かどうか
 # だけ原文から判定し、利用者向けの短い文言に置き換える（原文はログ側で見る）。
@@ -1514,7 +1584,7 @@ LEGAL_SECTIONS = (
 3. 有料プラン：「レシー撮る」のStandardは月額 500円／年額 5,000円（税込）で、月1,000件までレシート等を読み取ることができます。無料体験はなく、申込時に決済手段を登録していただき、初回料金が申込時に課金されます。以後は月額プランの場合は毎月、年額プランの場合は毎年、自動で更新・課金されます。なお、Standard月額プランは最低3か月分の課金となります。「UN｜金持ちのキャッシュフロー」の有料プランは月額 880円／年額 8,800円（税込）です。申込時に決済手段を登録していただき、申込から最初の2ヶ月間は無料です。無料期間の終了日（課金日）に、選択したプランの料金が登録された決済手段へ自動で課金され、以後は月額プランの場合は毎月、年額プランの場合は毎年、自動で更新・課金されます。
 4. 解約：「レシー撮る」のStandardは、いつでも解約を申請できます。月額プランで契約開始から3か月以内に申請した場合は、3か月目の期間末日に解約の効力が生じ、それまでの更新課金が行われます。3か月経過後または年額プランの解約は、支払い済み期間の末日に効力が生じます。効力が生じるまではご利用いただけます。当社は、更新課金日の7日前に、登録メールアドレス宛てのメール等により課金予定をお知らせします。「UN｜金持ちのキャッシュフロー」は、課金日の15日前までに解約を申請した場合、その課金は行われません。課金日の15日前を過ぎてから解約を申請した場合は、次回課金が行われたうえで、その課金に対応する期間の末日に解約の効力が生じます。解約の効力が生じるまでは、ご利用いただけます。当社は、解約期限（課金日の15日前）および課金日の7日前に、登録メールアドレス宛てのメール等により課金予定をお知らせします。アプリストア内課金を利用する場合、解約および返金は各ストアの定める規則によります。
 5. 友達紹介：招待リンクから登録した方と招待した方の両方に、アプリごとに次の特典を付与します。「レシー撮る」は、招待された方が最初のレシートを登録した時点で、両方のStandard（月1,000件まで）を1ヶ月（30日）無料とします。「UN｜金持ちのキャッシュフロー」は、招待された方のお支払い方法の登録が完了した時点で、両方の無料期間を1ヶ月（30日）延長します。招待1人ごとに1ヶ月ずつ積み上がりますが、特典の残りは最大3ヶ月（90日）までです。すでに有料課金中の方には、無料期間の代わりに次回請求から月額料金1ヶ月分を差し引きます。ご自身の招待リンクの利用、同一アプリでの特典の重複受取はできません。不正な利用が確認された場合、当社は特典を取り消すことがあります。
-6. アカウント（メールアドレス・パスワード）の管理はご自身の責任で行ってください。第三者への貸与・譲渡はできません。
+6. アカウント登録は、確認メールのリンクを開いてメールアドレスの確認が完了した時点で完了し、確認が完了するまでは本サービスを利用できません。アカウント（メールアドレス・パスワード）の管理はご自身の責任で行ってください。第三者への貸与・譲渡はできません。
 7. 法令または公序良俗に反する利用、他者の権利を侵害する利用、当社の運営を妨げる行為を禁止します。
 8. 本サービスの内容は、予告なく変更・中断・終了することがあります。これにより生じた損害について、当社は故意または重過失がある場合を除き責任を負いません。
 9. 本規約は日本法に準拠します。""",

@@ -28,6 +28,8 @@ from un_common import (
     MEMBERSHIP_MONITOR,
     MEMBERSHIP_STRIPE,
     MEMBERSHIP_TRIAL,
+    EMAIL_CONFIRMATION_SENT_MESSAGE,
+    EMAIL_NOT_CONFIRMED_MESSAGE,
     auth_error_hint,
     base_css,
     build_recover_endpoint,
@@ -38,10 +40,13 @@ from un_common import (
     classify_membership,
     daily_allowance,
     dedupe_row_hashes,
+    email_confirmation_state,
     find_similar_transactions,
     format_jst_datetime,
     friendly_ocr_error,
     ios_download_note,
+    is_already_registered_error,
+    is_email_not_confirmed_error,
     is_missing,
     legal_markdown,
     make_row_hash,
@@ -1345,11 +1350,29 @@ def referral_trial_end() -> str:
     return str(status.get("trial_ends_at") or "")
 
 
+REF_COOKIE = "un_ref"
+
+
 def pending_referral_code() -> str:
     raw = st.query_params.get("ref", "")
     if isinstance(raw, (list, tuple)):
         raw = raw[0] if raw else ""
-    return normalize_code(raw) if is_valid_code(raw) else ""
+    if is_valid_code(raw):
+        return normalize_code(raw)
+    saved = normalize_code(st.session_state.get("referral_code", ""))
+    return saved if is_valid_code(saved) else ""
+
+
+def remember_referral_code() -> str:
+    """?ref= の招待コードを Cookie にも残す（確認メールをはさんでも消えないように）。"""
+    code = pending_referral_code()
+    if not code:
+        return ""
+    st.session_state["referral_code"] = code
+    if not st.session_state.get("_referral_code_saved"):
+        st.session_state["_referral_code_saved"] = True
+        write_text_cookie(REF_COOKIE, code)
+    return code
 
 
 def clear_referral_query_param() -> None:
@@ -1564,6 +1587,8 @@ def maybe_claim_referral() -> None:
     if result.get("ok"):
         refresh_referral_status(force=True)
         clear_referral_query_param()
+        st.session_state["referral_code"] = ""
+        mark_session_cookie_deleted(REF_COOKIE)
         # すでに支払い登録済みの人なら、その場で確定する
         maybe_confirm_referral()
 
@@ -1776,8 +1801,206 @@ def sb_auth_request(endpoint: str, payload: dict) -> dict:
         raise RuntimeError(msg)
 
 
+def verified_url() -> str:
+    return f"{un_app_url()}/?verified=1"
+
+
+def signup_endpoint() -> str:
+    """確認メールの戻り先を UN にする（GoTrue は ?redirect_to= を見る）。"""
+    return "signup?redirect_to=" + urllib.parse.quote(verified_url(), safe="")
+
+
+def resend_endpoint() -> str:
+    """確認メール再送の戻り先も UN にする。"""
+    return "resend?redirect_to=" + urllib.parse.quote(verified_url(), safe="")
+
+
 def sb_signup(email: str, password: str) -> dict:
-    return sb_auth_request("signup", {"email": email.strip().lower(), "password": password})
+    return sb_auth_request(
+        signup_endpoint(),
+        {"email": email.strip().lower(), "password": password},
+    )
+
+
+def sb_current_user(access_token: str) -> dict:
+    """GET /auth/v1/user で現在のユーザーを引く（メール確認済み判定用）。"""
+    base_url = get_secret("SUPABASE_URL").rstrip("/")
+    api_key = get_secret("SUPABASE_KEY")
+    if not base_url or not api_key or not access_token:
+        raise RuntimeError("ログイン状態を確認できませんでした。")
+    req = urllib.request.Request(
+        f"{base_url}/auth/v1/user",
+        headers={
+            "apikey": api_key,
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8")
+            return json.loads(body) if body else {}
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")
+        try:
+            err_json = json.loads(err_body)
+            msg = (
+                err_json.get("msg")
+                or err_json.get("error_description")
+                or err_json.get("message")
+                or err_body
+            )
+        except Exception:
+            msg = err_body
+        raise RuntimeError(msg)
+
+
+def set_email_confirmation_state(state, token: str = "") -> None:
+    """メール確認済み判定をセッションに残す（None は判定材料なし）。"""
+    st.session_state["un_email_confirmed"] = state
+    if token:
+        st.session_state["_un_email_confirmation_checked_token"] = token
+
+
+def remember_pending_email_confirmation(email: str, notice: str = "signup") -> None:
+    """確認待ち画面を出すための状態。メールを覚えるだけでは使用権は渡さない。"""
+    st.session_state["un_pending_email_confirmation"] = str(email or "").strip().lower()
+    st.session_state["un_pending_confirmation_notice"] = notice
+
+
+def clear_pending_email_confirmation() -> None:
+    st.session_state["un_pending_email_confirmation"] = ""
+    st.session_state["un_pending_confirmation_notice"] = ""
+
+
+def resolve_email_confirmation(force: bool = False):
+    """ログイン中セッションのメール確認済み状態を確定する。
+
+    認証応答に user が無い／判定材料が無い場合は GET /auth/v1/user で
+    確かめる。確認できない間は None を返し、呼び出し側でメイン画面を
+    出さない（存在しないアドレスのまま使い始められないようにする）。
+    """
+    token = str(st.session_state.get("access_token") or "")
+    if not token:
+        return None
+    state = st.session_state.get("un_email_confirmed")
+    checked_token = str(
+        st.session_state.get("_un_email_confirmation_checked_token") or ""
+    )
+    if not force and checked_token == token:
+        return state
+    if not force and state is not None and checked_token:
+        set_email_confirmation_state(state, token)
+        return state
+    try:
+        state = email_confirmation_state(sb_current_user(token))
+    except Exception:
+        state = None
+    set_email_confirmation_state(state, token)
+    return state
+
+
+def render_email_confirmation_pending() -> None:
+    """メール確認が終わるまで、記録・撮影などのメインUIを出さない画面。"""
+    email = str(
+        st.session_state.get("un_pending_email_confirmation")
+        or st.session_state.get("user_email")
+        or ""
+    ).strip().lower()
+    notice = str(st.session_state.get("un_pending_confirmation_notice") or "signup")
+
+    st.markdown(hero_html(), unsafe_allow_html=True)
+    st.markdown("### メール確認をお願いします")
+    if notice == "rate_limit":
+        st.warning(
+            "確認メールの送信が混み合っています。しばらく待ってから再送してください。"
+            "既に登録済みの場合はメールは届きませんので、ログインをお試しください。"
+        )
+    elif notice == "unknown":
+        st.warning(
+            "メール確認の状態を確認できませんでした。通信環境を確認して、"
+            "「確認状況を再確認する」からもう一度お試しください。"
+        )
+    elif notice in ("unconfirmed", "login"):
+        st.warning(EMAIL_NOT_CONFIRMED_MESSAGE)
+    else:
+        st.info(EMAIL_CONFIRMATION_SENT_MESSAGE)
+    if email:
+        st.markdown(
+            f"送信先：{safe_email_html(email)}", unsafe_allow_html=True
+        )
+    st.caption(
+        "メールが見つからない場合は、迷惑メールフォルダもご確認ください。"
+        "リンクを開いたあとは、この画面でログインしてください。"
+    )
+    if pending_referral_code():
+        st.caption("友達紹介の招待コードは覚えています。確認後にログインすると受け付けます。")
+
+    if st.button("確認メールを再送する", key="un_confirmation_resend", width="stretch"):
+        try:
+            sb_auth_request(
+                resend_endpoint(), {"type": "signup", "email": email}
+            )
+            st.success(
+                "確認メールを再送しました。既に登録済みの場合はメールは届きませんので、"
+                "ログインをお試しください。"
+            )
+        except Exception as exc:
+            st.error(f"再送できませんでした：{auth_error_hint(exc)}")
+
+    if st.session_state.get("access_token"):
+        if st.button(
+            "確認状況を再確認する", key="un_confirmation_recheck", width="stretch"
+        ):
+            state = resolve_email_confirmation(force=True)
+            if state is True:
+                clear_pending_email_confirmation()
+                st.session_state["_un_booting"] = True
+                st.rerun()
+            elif state is False:
+                st.session_state["un_pending_confirmation_notice"] = "unconfirmed"
+                st.info("まだメール確認が完了していません。")
+            else:
+                st.session_state["un_pending_confirmation_notice"] = "unknown"
+                st.warning("メール確認の状態を確認できませんでした。")
+
+    if st.button("ログイン画面へ戻る", key="un_confirmation_back", width="stretch"):
+        clear_pending_email_confirmation()
+        if st.session_state.get("access_token"):
+            clear_login_state()
+        st.rerun()
+
+    with st.expander("利用規約・プライバシー・解約条件"):
+        st.markdown(legal_markdown())
+
+
+def handle_signup_response(email: str, res: dict) -> None:
+    """新規登録応答の共通処理。メール確認前はメイン画面へ進ませない。"""
+    res = res or {}
+    em = str(email or "").strip().lower()
+    token = str(res.get("access_token") or "")
+    state = email_confirmation_state(res)
+    if not token:
+        # 確認メール待ち。登録済みメールでも Supabase は成功のように応答し、
+        # メールを送らないことがあるため、待ち画面の文言でその場合も案内する。
+        set_email_confirmation_state(None)
+        remember_pending_email_confirmation(em, "signup")
+        return
+
+    start_login_session(
+        em,
+        token,
+        res.get("refresh_token", ""),
+        confirmation_state=state,
+    )
+    if state is True:
+        clear_pending_email_confirmation()
+        st.session_state["_un_booting"] = True
+        return
+    remember_pending_email_confirmation(
+        em, "unconfirmed" if state is False else "unknown"
+    )
 
 
 def sb_signin(email: str, password: str) -> dict:
@@ -1832,11 +2055,20 @@ def sb_change_password(access_token: str, new_password: str) -> dict:
 # ==========================================
 # Supabase REST API ヘルパー
 # ==========================================
-def start_login_session(email: str, token: str, refresh_token: str) -> None:
-    """ログイン成功時に、画面の状態へ保存する（Cookie は次の描画で書き込む）。"""
+def start_login_session(
+    email: str, token: str, refresh_token: str, confirmation_state=None
+) -> None:
+    """ログイン成功時に、画面の状態へ保存する（Cookie は次の描画で書き込む）。
+
+    confirmation_state が True でない間は、呼び出し側／入口ゲートで
+    メール確認待ち画面に止める（セッションだけでは使用権を渡さない）。
+    """
     st.session_state["user_email"] = email.strip().lower()
     st.session_state["access_token"] = token
     st.session_state["refresh_token"] = refresh_token
+    set_email_confirmation_state(confirmation_state, token)
+    if confirmation_state is True:
+        clear_pending_email_confirmation()
     st.session_state.pop("_un_login_note", None)
     forget_pending_deletes()
 
@@ -1845,6 +2077,9 @@ def clear_login_state(clear_cookie: bool = True):
     st.session_state["user_email"] = ""
     st.session_state["access_token"] = ""
     st.session_state["refresh_token"] = ""
+    set_email_confirmation_state(None)
+    st.session_state["_un_email_confirmation_checked_token"] = ""
+    clear_pending_email_confirmation()
     # 紹介の案内は、ログアウトしたら消す（別の人が同じ画面を使うため）
     st.session_state.pop("un_referral_claim_note", None)
     st.session_state.pop("un_referral_status", None)
@@ -1871,6 +2106,9 @@ def sb_refresh_session() -> bool:
     st.session_state["access_token"] = new_token
     if res.get("refresh_token"):
         st.session_state["refresh_token"] = res["refresh_token"]
+    state = email_confirmation_state(res)
+    if state is not None:
+        set_email_confirmation_state(state, new_token)
     return True
 
 
@@ -2887,6 +3125,14 @@ if "access_token" not in st.session_state:
     st.session_state["access_token"] = ""
 if "refresh_token" not in st.session_state:
     st.session_state["refresh_token"] = ""
+if "un_email_confirmed" not in st.session_state:
+    st.session_state["un_email_confirmed"] = None
+if "_un_email_confirmation_checked_token" not in st.session_state:
+    st.session_state["_un_email_confirmation_checked_token"] = ""
+if "un_pending_email_confirmation" not in st.session_state:
+    st.session_state["un_pending_email_confirmation"] = ""
+if "un_pending_confirmation_notice" not in st.session_state:
+    st.session_state["un_pending_confirmation_notice"] = ""
 if "shot_up_key" not in st.session_state:
     st.session_state["shot_up_key"] = 0
 # 撮影タブ：この画面に保持するレシート画像（ZIP 出力用）と設定
@@ -2913,13 +3159,29 @@ if (
         )
         if read_text_cookie(_cookie_snapshot, ONBOARDING_COOKIE):
             st.session_state["_un_onboarding_done"] = True
+        _saved_ref = read_text_cookie(_cookie_snapshot, REF_COOKIE)
+        if is_valid_code(_saved_ref) and not st.session_state.get("referral_code"):
+            st.session_state["referral_code"] = normalize_code(_saved_ref)
     # ここまで来たら判定は確定（Cookie 待ちで st.rerun() になった場合は未確定のまま再試行）
     st.session_state["_un_restore_done"] = True
     if _restore_status == "ok":
         st.session_state["user_email"] = _restored["email"]
         st.session_state["access_token"] = _restored["access_token"]
         st.session_state["refresh_token"] = _restored["refresh_token"]
-        st.session_state["_un_booting"] = True
+        _confirmation_state = email_confirmation_state(_restored.get("user"))
+        set_email_confirmation_state(
+            _confirmation_state, _restored["access_token"]
+        )
+        if _confirmation_state is True:
+            clear_pending_email_confirmation()
+            st.session_state["_un_booting"] = True
+        else:
+            remember_pending_email_confirmation(
+                _restored["email"],
+                "unconfirmed" if _confirmation_state is False else "unknown",
+            )
+            if _confirmation_state is None:
+                st.session_state["_un_booting"] = True
         st.session_state.pop("_un_login_note", None)
         forget_pending_deletes()
     elif _restore_status == "expired":
@@ -2931,6 +3193,40 @@ if (
         st.session_state["_un_login_note"] = (
             "ログイン状態を確認できませんでした（通信エラー）。下のフォームからログインしてください。"
         )
+
+# 招待コードは確認メールをはさんでも消えないよう、ゲートより先に覚える。
+remember_referral_code()
+
+# 確認リンクから戻ってきた（セッションなし）場合は、待ち画面を解いて
+# ログイン入口へ進める。実際に使えるかどうかはログイン時の判定で決まる。
+if (
+    st.query_params.get("verified") == "1"
+    and not st.session_state.get("access_token")
+):
+    clear_pending_email_confirmation()
+
+# --- メール確認ゲート ---------------------------------------------------------
+# セッションがあってもメール未確認（または確認状態を確かめられない）間は、
+# 記録・撮影・友達紹介などのメインUIを一切出さない。
+if st.session_state["user_email"] and st.session_state["access_token"]:
+    render_pending_deletes()
+    keep_session_cookie(
+        SESSION_COOKIE,
+        st.session_state["user_email"],
+        st.session_state.get("refresh_token", ""),
+    )
+    _confirmation_state = resolve_email_confirmation()
+    if _confirmation_state is not True:
+        remember_pending_email_confirmation(
+            st.session_state["user_email"],
+            "unconfirmed" if _confirmation_state is False else "unknown",
+        )
+        render_email_confirmation_pending()
+        st.stop()
+    clear_pending_email_confirmation()
+elif st.session_state.get("un_pending_email_confirmation"):
+    render_email_confirmation_pending()
+    st.stop()
 
 if not st.session_state["user_email"] or not st.session_state["access_token"]:
     st.markdown(hero_html(), unsafe_allow_html=True)
@@ -2963,14 +3259,29 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                         res = sb_signin(email_in, pw_in)
                         token = res.get("access_token", "")
                         if token:
+                            _confirmation_state = email_confirmation_state(res)
                             start_login_session(
-                                email_in, token, res.get("refresh_token", "")
+                                email_in,
+                                token,
+                                res.get("refresh_token", ""),
+                                confirmation_state=_confirmation_state,
                             )
-                            st.session_state["_un_booting"] = True
+                            if _confirmation_state is True:
+                                st.session_state["_un_booting"] = True
+                            else:
+                                remember_pending_email_confirmation(
+                                    email_in,
+                                    "unconfirmed"
+                                    if _confirmation_state is False
+                                    else "unknown",
+                                )
                             st.rerun()
                         else:
                             st.error("ログインに失敗しました。入力内容をご確認ください。")
                     except Exception as exc:
+                        if is_email_not_confirmed_error(exc):
+                            remember_pending_email_confirmation(email_in, "login")
+                            st.rerun()
                         # 再送ボタンはフォームの外で描くため、エラーは残しておく
                         st.session_state["_un_login_error"] = str(exc)
                         st.session_state["_un_login_email"] = email_in
@@ -2980,29 +3291,14 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
             _hint = auth_error_hint(_login_error)
             st.error(f"ログインできませんでした：{_hint}")
             st.caption(f"サーバーの応答: {_login_error}")
-            if "確認" in _hint:
-                if st.button("確認メールを再送する", key="un_login_resend", width="stretch"):
-                    try:
-                        sb_auth_request(
-                            "resend",
-                            {
-                                "type": "signup",
-                                "email": str(st.session_state.get("_un_login_email", "")).strip().lower(),
-                            },
-                        )
-                        st.success(
-                            "確認メールを再送しました。メールのリンクを開いてから、もう一度ログインしてください。"
-                        )
-                    except Exception as exc:
-                        st.error(f"再送できませんでした：{auth_error_hint(exc)}")
 
     with tab_signup:
-        st.caption("レシー撮ると共通のアカウントです。登録すると専用のデータ領域が作成されます。")
+        st.caption("レシー撮ると共通のアカウントです。確認メールのリンクを開くと使い始められます。")
         with st.form("signup_form"):
             new_email = st.text_input("メールアドレス", placeholder="example@gmail.com", key="su_email")
             new_pw = st.text_input("パスワード（6文字以上）", type="password", key="su_pw")
             new_pw2 = st.text_input("パスワード（確認用）", type="password", key="su_pw2")
-            signup_submitted = st.form_submit_button("アカウントを作成する", width="stretch")
+            signup_submitted = st.form_submit_button("確認メールを送る", width="stretch")
         if signup_submitted:
             if "@" not in new_email or "." not in new_email:
                 st.warning("正しいメールアドレスを入力してください。")
@@ -3014,18 +3310,18 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                 with st.spinner("アカウントを作成しています…"):
                     try:
                         res = sb_signup(new_email, new_pw)
-                        token = res.get("access_token", "")
-                        if token:
-                            start_login_session(
-                                new_email, token, res.get("refresh_token", "")
-                            )
-                            st.session_state["_un_booting"] = True
-                            st.rerun()
-                        else:
-                            st.success(
-                                "仮登録が完了しました。確認メールのリンクを開いたあと、ログインしてください。"
-                            )
+                        handle_signup_response(new_email, res or {})
+                        st.rerun()
                     except Exception as exc:
+                        if is_already_registered_error(exc):
+                            remember_pending_email_confirmation(new_email, "signup")
+                            st.rerun()
+                        lowered = str(exc).lower()
+                        if "rate limit" in lowered or "too many requests" in lowered:
+                            remember_pending_email_confirmation(
+                                new_email, "rate_limit"
+                            )
+                            st.rerun()
                         st.error(f"登録できませんでした：{auth_error_hint(exc)}")
     with st.expander("パスワードを忘れた方"):
         st.caption(

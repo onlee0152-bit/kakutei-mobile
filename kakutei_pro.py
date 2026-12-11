@@ -25,6 +25,8 @@ from un_common import (
     MEMBERSHIP_STRIPE,
     MEMBERSHIP_TRIAL,
     DETAIL_CSV_COLUMNS,
+    EMAIL_CONFIRMATION_SENT_MESSAGE,
+    EMAIL_NOT_CONFIRMED_MESSAGE,
     auth_error_hint,
     base_css,
     build_detail_csv,
@@ -35,7 +37,10 @@ from un_common import (
     clean_text,
     classify_membership,
     dedupe_row_hashes,
+    email_confirmation_state,
     ios_download_note,
+    is_already_registered_error,
+    is_email_not_confirmed_error,
     legal_markdown,
     make_row_hash,
     membership_portal_note,
@@ -514,7 +519,9 @@ _PRO_THEME_CSS = """
     }
     /* 入口のログイン／新規登録は、選択中を濃い塗りで一目で分かるようにする。
        Streamlit 1.68 の segmented control は選択ボタンに data-selected が付く。 */
-    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"] {
+    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"],
+    .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"],
+    .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"] {
         min-height: 44px !important;
         padding: 0.55rem 0.75rem !important;
         background: #FFFFFF !important;
@@ -525,7 +532,11 @@ _PRO_THEME_CSS = """
         box-shadow: none !important;
     }
     .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected],
-    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-pressed="true"] {
+    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-pressed="true"],
+    .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected],
+    .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-pressed="true"],
+    .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected],
+    .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-pressed="true"] {
         background: #211D19 !important;
         border-color: #211D19 !important;
         color: #FBF9F5 !important;
@@ -534,13 +545,48 @@ _PRO_THEME_CSS = """
         position: relative;
         z-index: 1;
     }
-    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"] * {
+    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"] *,
+    .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"] *,
+    .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"] * {
         color: inherit !important;
         font-weight: inherit !important;
     }
-    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible {
+    .st-key-pro_auth_mode [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible,
+    .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible,
+    .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible {
         outline: 2px solid #B08D57 !important;
         outline-offset: 2px !important;
+    }
+
+    /* --- 新規登録時の FREE / Standard 比較カード（選択中を強調） --- */
+    .pro-plan-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin: 2px 0 10px;
+    }
+    .pro-plan-card {
+        background: #FFFFFF;
+        border: 1px solid #D8D2C4;
+        border-radius: 14px;
+        padding: 10px 12px;
+        color: #655C50;
+    }
+    .pro-plan-card.is-selected {
+        background: #211D19;
+        border-color: #B08D57;
+        color: #FBF9F5;
+        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.16);
+    }
+    .pro-plan-name {
+        font-weight: 700;
+        font-size: var(--un-fs-body);
+        letter-spacing: 0.04em;
+    }
+    .pro-plan-detail {
+        font-size: var(--un-fs-note);
+        line-height: 1.55;
+        margin-top: 2px;
     }
 
     /* --- 画面下のスポットライト（金持ちのキャッシュフロー） --- */
@@ -1005,6 +1051,9 @@ FREE_COOKIE = "pro_free"
 # 招待リンク（?ref=）のコードを覚えておく Cookie（30日）。
 # 確認メールをはさんで翌日にログインしても、紹介の特典を受け取れるように。
 REF_COOKIE = "pro_ref"
+# 新規登録時に選んだプラン（FREE / Standard）を覚えておく Cookie（30日）。
+# メール確認とログインのあと、Standard 希望者を最終確認へ案内するため。
+PLAN_COOKIE = "pro_signup_plan"
 
 
 def get_secret(key: str, fallback: str = "") -> str:
@@ -1146,6 +1195,56 @@ def remember_referral_code() -> str:
         st.session_state["_referral_code_saved"] = True
         write_text_cookie(REF_COOKIE, code)
     return code
+
+
+def normalize_signup_plan(plan: str) -> str:
+    """登録時プラン選択を "free" / "standard" にそろえる（既定は FREE）。"""
+    return "standard" if str(plan or "").strip().lower().startswith("standard") else "free"
+
+
+def remember_signup_plan_choice(email: str, plan: str) -> str:
+    """登録時に選んだプランを画面と Cookie（30日）に覚える。
+
+    メール確認をはさんでも消えないよう Cookie にも残す。実際に案内する
+    かどうかは、ログインしたメールアドレスが一致するかで後から判定する
+    （別の人が同じブラウザを使っても、他人の希望で決済へ進ませない）。
+    """
+    em = normalize_email(email)
+    choice = normalize_signup_plan(plan)
+    if not em:
+        return choice
+    st.session_state["pro_signup_plan_choice"] = choice
+    st.session_state["pro_signup_plan_email"] = em
+    write_text_cookie(PLAN_COOKIE, f"{em}|{choice}")
+    return choice
+
+
+def signup_plan_choice_for(email: str) -> str:
+    """そのメールアドレスで登録時に選んだプラン（無ければ空文字）。"""
+    em = normalize_email(email)
+    if not em:
+        return ""
+    if normalize_email(st.session_state.get("pro_signup_plan_email", "")) == em:
+        choice = str(st.session_state.get("pro_signup_plan_choice") or "")
+        if choice:
+            return normalize_signup_plan(choice)
+    raw = str(st.session_state.get("_pro_signup_plan_cookie") or "")
+    saved_email, _, saved_plan = raw.partition("|")
+    if normalize_email(saved_email) == em and saved_plan:
+        return normalize_signup_plan(saved_plan)
+    return ""
+
+
+def clear_signup_plan_choice(email: str) -> None:
+    """Standard 希望を取り下げる（Cookie は FREE 選択で上書きして消す）。"""
+    em = normalize_email(email)
+    st.session_state["pro_signup_plan_choice"] = "free"
+    st.session_state["pro_signup_plan_email"] = em
+    st.session_state["_pro_signup_plan_cookie"] = f"{em}|free" if em else ""
+    st.session_state["pro_signup_standard_pending"] = False
+    st.session_state.pop("_pro_signup_plan_routed_for", None)
+    if em:
+        write_text_cookie(PLAN_COOKIE, f"{em}|free")
 
 
 def clear_referral_query_param() -> None:
@@ -1482,33 +1581,221 @@ def remember_free_email(email: str) -> str:
     return em
 
 
-def start_free_trial_after_signup(email: str, res: dict) -> None:
-    """登録できた後の共通処理（セッションが返ればログインまで進める）。"""
-    token = str((res or {}).get("access_token") or "")
-    remember_free_email(email)
+def resend_endpoint() -> str:
+    """確認メール再送の戻り先も Pro にする。"""
+    return "resend?redirect_to=" + urllib.parse.quote(verified_url(), safe="")
+
+
+def set_email_confirmation_state(state, token: str = "") -> None:
+    """メール確認済み判定をセッションに残す（None は判定材料なし）。"""
+    st.session_state["pro_email_confirmed"] = state
+    if token:
+        st.session_state["_pro_email_confirmation_checked_token"] = token
+
+
+def remember_pending_email_confirmation(email: str, notice: str = "signup") -> None:
+    """確認待ち画面を出すための状態。メールを覚えるだけでは使用権は渡さない。"""
+    em = remember_free_email(email)
+    st.session_state["pro_pending_email_confirmation"] = em
+    st.session_state["pro_pending_confirmation_notice"] = notice
+
+
+def clear_pending_email_confirmation() -> None:
+    st.session_state["pro_pending_email_confirmation"] = ""
+    st.session_state["pro_pending_confirmation_notice"] = ""
+
+
+def resolve_email_confirmation(force: bool = False):
+    """ログイン中セッションのメール確認済み状態を確定する。
+
+    認証応答に user が無い／判定材料が無い場合は GET /auth/v1/user で
+    確かめる。確認できない間は None を返し、呼び出し側でメイン画面を
+    出さない（存在しないアドレスのまま使い始められないようにする）。
+    """
+    token = str(st.session_state.get("un_access_token") or "")
     if not token:
-        # メール確認が有効なプロジェクトでは、確認前はセッションが返らない。
-        # それでも月300件は今すぐ使えるようにする（メール認証で締め出さない）。
+        return None
+    state = st.session_state.get("pro_email_confirmed")
+    checked_token = str(
+        st.session_state.get("_pro_email_confirmation_checked_token") or ""
+    )
+    if not force and checked_token == token:
+        return state
+    if not force and state is not None and checked_token:
+        # token が回った直後でも、直前の判定があればそれを使う
+        # （refresh 応答で判定が更新されれば checked_token も更新される）。
+        set_email_confirmation_state(state, token)
+        return state
+    try:
+        state = email_confirmation_state(un_auth_current_user(token))
+    except Exception:
+        state = None
+    set_email_confirmation_state(state, token)
+    return state
+
+
+def sync_existing_records_after_confirmation() -> None:
+    """確認完了後に、画面に残っていた明細をクラウドへ同期する。"""
+    if not st.session_state.get("records"):
+        return
+    try:
+        synced_existing = sync_records_to_un(st.session_state["records"])
+    except Exception:
+        return
+    if synced_existing > 0:
         st.session_state["last_status"] = (
             "success",
-            f"確認メールをお送りしました。今すぐ月{FREE_MONTHLY_LIMIT}件まで無料でお使いいただけます。"
-            "メールのボタンを押すと、次回からログインして続きを使えるようになります。",
+            f"登録済みの {synced_existing} 件をUNへ同期しました",
+        )
+
+
+def render_email_confirmation_pending() -> None:
+    """メール確認が終わるまで、撮影・記録などのメインUIを出さない画面。"""
+    email = normalize_email(
+        st.session_state.get("pro_pending_email_confirmation")
+        or st.session_state.get("un_sync_email")
+        or st.session_state.get("pro_free_email")
+        or ""
+    )
+    notice = str(st.session_state.get("pro_pending_confirmation_notice") or "signup")
+
+    if signup_plan_choice_for(email) == "standard":
+        pending_sub = (
+            "登録を完了してログインすると、"
+            "Standardのお申し込み（最終確認）へ進めます。"
+        )
+    else:
+        pending_sub = "登録を完了すると、FREE（月300件まで）を使い始められます。"
+    st.markdown(
+        f"""
+        <div class="pro-hero">
+          <div class="pro-brand">レシー撮る</div>
+          <div class="pro-title">メール確認をお願いします</div>
+          <div class="pro-sub">{html.escape(pending_sub)}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if notice == "rate_limit":
+        st.warning(
+            "確認メールの送信が混み合っています。しばらく待ってから再送してください。"
+            "既に登録済みの場合はメールは届きませんので、ログインをお試しください。"
+        )
+    elif notice == "unknown":
+        st.warning(
+            "メール確認の状態を確認できませんでした。通信環境を確認して、"
+            "「確認状況を再確認する」からもう一度お試しください。"
+        )
+    elif notice in ("unconfirmed", "login"):
+        st.warning(EMAIL_NOT_CONFIRMED_MESSAGE)
+    else:
+        st.info(EMAIL_CONFIRMATION_SENT_MESSAGE)
+    if email:
+        st.markdown(
+            f'<div class="account-line">送信先：{safe_email_html(email)}</div>',
+            unsafe_allow_html=True,
+        )
+    st.caption(
+        "メールが見つからない場合は、迷惑メールフォルダもご確認ください。"
+        "リンクを開いたあとは、この画面でログインしてください。"
+    )
+    if pending_referral_code():
+        st.caption("友達紹介の招待コードは覚えています。確認後にログインすると受け付けます。")
+
+    if st.button("確認メールを再送する", key="pro_confirmation_resend", width="stretch"):
+        try:
+            un_auth_request(
+                resend_endpoint(), {"type": "signup", "email": email}
+            )
+            st.success(
+                "確認メールを再送しました。既に登録済みの場合はメールは届きませんので、"
+                "ログインをお試しください。"
+            )
+        except Exception as exc:
+            st.error(f"再送できませんでした：{auth_error_hint(exc)}")
+
+    if st.session_state.get("un_access_token"):
+        if st.button(
+            "確認状況を再確認する", key="pro_confirmation_recheck", width="stretch"
+        ):
+            state = resolve_email_confirmation(force=True)
+            if state is True:
+                clear_pending_email_confirmation()
+                apply_membership_state(
+                    normalize_email(st.session_state.get("un_sync_email", ""))
+                )
+                sync_existing_records_after_confirmation()
+                st.rerun()
+            elif state is False:
+                st.session_state["pro_pending_confirmation_notice"] = "unconfirmed"
+                st.info("まだメール確認が完了していません。")
+            else:
+                st.session_state["pro_pending_confirmation_notice"] = "unknown"
+                st.warning("メール確認の状態を確認できませんでした。")
+
+    if st.button("ログイン画面へ戻る", key="pro_confirmation_back", width="stretch"):
+        clear_pending_email_confirmation()
+        if st.session_state.get("un_access_token"):
+            clear_un_login_state()
+        st.session_state["_pro_auth_mode_last"] = "ログイン"
+        try:
+            st.session_state["pro_auth_mode"] = "ログイン"
+        except Exception:
+            pass
+        st.rerun()
+
+    render_legal_toggle("pro_legal_confirmation")
+
+
+def handle_signup_response(email: str, res: dict, plan: str = "free") -> None:
+    """新規登録応答の共通処理。メール確認前はメイン画面へ進ませない。
+
+    登録時に Standard を選んだ人は、選択を覚えておき、メール確認と
+    ログインのあとに決済の最終確認へ案内する（確認前は決済へ進ませない）。
+    """
+    remember_signup_plan_choice(email, plan)
+    res = res or {}
+    token = str(res.get("access_token") or "")
+    state = email_confirmation_state(res)
+    remember_free_email(email)
+    if not token:
+        # 確認メール待ち。登録済みメールでも Supabase は成功のように応答し、
+        # メールを送らないことがあるため、待ち画面の文言でその場合も案内する。
+        set_email_confirmation_state(None)
+        remember_pending_email_confirmation(email, "signup")
+        return
+
+    start_un_login(
+        email,
+        token,
+        res.get("refresh_token", ""),
+        confirmation_state=state,
+    )
+    if state is True:
+        clear_pending_email_confirmation()
+        apply_membership_state(email)
+        st.session_state["last_status"] = (
+            "success",
+            (
+                "ようこそ。Standardのお申し込み（最終確認）へご案内します。"
+                if normalize_signup_plan(plan) == "standard"
+                else f"ようこそ。月{FREE_MONTHLY_LIMIT}件まで無料でお使いいただけます。"
+            ),
         )
         return
-    start_un_login(email, token, res.get("refresh_token", ""))
-    ok, plan_label, _, kind = verify_email_subscription(email)
-    st.session_state["is_pro"] = ok
-    st.session_state["pro_email"] = email if ok else ""
-    st.session_state["pro_plan_label"] = plan_label if ok else ""
-    st.session_state["pro_membership_kind"] = kind if ok else ""
-    st.session_state["last_status"] = (
-        "success",
-        f"ようこそ。月{FREE_MONTHLY_LIMIT}件まで無料でお使いいただけます。",
+
+    # セッションが返っても未確認（または判定材料なし）なら使用権は渡さない。
+    st.session_state["is_pro"] = False
+    st.session_state["pro_email"] = ""
+    st.session_state["pro_plan_label"] = ""
+    st.session_state["pro_membership_kind"] = ""
+    remember_pending_email_confirmation(
+        email, "unconfirmed" if state is False else "unknown"
     )
 
 
-def handle_free_signup(email_raw: str, password: str) -> None:
-    """無料お試しの入口: メールで登録して月300件の無料枠を使い始める。"""
+def handle_free_signup(email_raw: str, password: str, plan: str = "free") -> None:
+    """入口の新規登録。FREE / Standard の選択を覚え、確認完了後に使い始める。"""
     email = normalize_email(email_raw)
     local, _, domain = email.partition("@")
     if not local or "." not in domain or " " in email:
@@ -1518,7 +1805,7 @@ def handle_free_signup(email_raw: str, password: str) -> None:
         st.warning("パスワードは6文字以上で設定してください。")
         return
 
-    # 登録が失敗してもメールアドレスだけは残す（DM・ご案内の宛先にできるように）
+    remember_signup_plan_choice(email, plan)
     register_free_lead(email)
 
     with st.spinner("登録しています…"):
@@ -1530,26 +1817,18 @@ def handle_free_signup(email_raw: str, password: str) -> None:
         except Exception as exc:
             message = str(exc)
             lowered = message.lower()
-            if "already registered" in lowered or "already been registered" in lowered:
-                remember_free_email(email)
-                st.session_state["last_status"] = (
-                    "success",
-                    "このメールアドレスは登録済みでした。FREEをそのまま使えます。"
-                    "（ログインすると、明細がクラウドに保存されます）",
-                )
+            if is_already_registered_error(message):
+                # 登録済みなら確認メールは届かない。待ち画面でログインを案内する。
+                remember_pending_email_confirmation(email, "signup")
                 st.rerun()
             if "rate limit" in lowered or "too many requests" in lowered:
-                remember_free_email(email)
-                st.session_state["last_status"] = (
-                    "warning",
-                    "確認メールの送信が混み合っています。FREEはそのままお使いいただけます。",
-                )
+                remember_pending_email_confirmation(email, "rate_limit")
                 st.rerun()
             st.error(f"登録できませんでした：{auth_error_hint(message)}")
             st.caption(f"サーバーの応答: {message}")
             return
 
-    start_free_trial_after_signup(email, res or {})
+    handle_signup_response(email, res or {}, plan)
     st.rerun()
 
 
@@ -1589,6 +1868,40 @@ def un_auth_request(endpoint: str, payload: dict) -> dict:
         raise RuntimeError(msg)
 
 
+def un_auth_current_user(access_token: str) -> dict:
+    """GET /auth/v1/user で現在のユーザーを引く（メール確認済み判定用）。"""
+    base_url = get_secret("SUPABASE_URL").rstrip("/")
+    api_key = get_secret("SUPABASE_KEY")
+    if not base_url or not api_key or not access_token:
+        raise RuntimeError("ログイン状態を確認できませんでした。")
+    req = urllib.request.Request(
+        f"{base_url}/auth/v1/user",
+        headers={
+            "apikey": api_key,
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8")
+            return json.loads(body) if body else {}
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")
+        try:
+            err_json = json.loads(err_body)
+            msg = (
+                err_json.get("msg")
+                or err_json.get("error_description")
+                or err_json.get("message")
+                or err_body
+            )
+        except Exception:
+            msg = err_body
+        raise RuntimeError(msg)
+
+
 def un_refresh_session() -> bool:
     """refresh_token で access_token を更新する。成功したら True。
 
@@ -1607,6 +1920,9 @@ def un_refresh_session() -> bool:
     st.session_state["un_access_token"] = new_token
     if res.get("refresh_token"):
         st.session_state["un_refresh_token"] = res["refresh_token"]
+    state = email_confirmation_state(res)
+    if state is not None:
+        set_email_confirmation_state(state, new_token)
     return True
 
 
@@ -1663,11 +1979,20 @@ def render_legal_toggle(key: str) -> None:
         st.markdown(legal_markdown())
 
 
-def start_un_login(email: str, token: str, refresh_token: str) -> None:
-    """ログイン成功時に、画面の状態へ保存する（Cookie は次の描画で書き込む）。"""
+def start_un_login(
+    email: str, token: str, refresh_token: str, confirmation_state=None
+) -> None:
+    """ログイン成功時に、画面の状態へ保存する（Cookie は次の描画で書き込む）。
+
+    confirmation_state が True でない間は、呼び出し側／入口ゲートで
+    メール確認待ち画面に止める（セッションだけでは使用権を渡さない）。
+    """
     st.session_state["un_sync_email"] = normalize_email(email)
     st.session_state["un_access_token"] = token
     st.session_state["un_refresh_token"] = refresh_token
+    set_email_confirmation_state(confirmation_state, token)
+    if confirmation_state is True:
+        clear_pending_email_confirmation()
     st.session_state.pop("_pro_login_note", None)
     forget_pending_deletes()
 
@@ -1680,6 +2005,11 @@ def clear_un_login_state(clear_cookie: bool = True):
     st.session_state["pro_email"] = ""
     st.session_state["pro_plan_label"] = ""
     st.session_state["pro_membership_kind"] = ""
+    set_email_confirmation_state(None)
+    st.session_state["_pro_email_confirmation_checked_token"] = ""
+    clear_pending_email_confirmation()
+    st.session_state["pro_signup_standard_pending"] = False
+    st.session_state.pop("_pro_signup_plan_routed_for", None)
     # 紹介の受け取り案内は、ログアウトしたら消す（別の人が同じ画面を使うため）
     st.session_state.pop("referral_claim_note", None)
     st.session_state.pop("referral_status", None)
@@ -2197,24 +2527,26 @@ def render_member_login_form(
                     token = res.get("access_token", "")
                     if token:
                         em = normalize_email(u_mail)
-                        start_un_login(em, token, res.get("refresh_token", ""))
-                        ok, plan_label, _, kind = verify_email_subscription(em)
-                        st.session_state["is_pro"] = ok
-                        st.session_state["pro_email"] = em if ok else ""
-                        st.session_state["pro_plan_label"] = plan_label if ok else ""
-                        st.session_state["pro_membership_kind"] = kind if ok else ""
-                        synced_existing = 0
-                        if st.session_state["records"]:
-                            try:
-                                synced_existing = sync_records_to_un(st.session_state["records"])
-                            except Exception:
-                                pass
-                        # ログイン成功そのものの案内は出さない（メイン画面が
-                        # 見えることで分かる）。同期が起きたときだけ知らせる。
-                        if synced_existing > 0:
-                            st.session_state["last_status"] = (
-                                "success",
-                                f"登録済みの {synced_existing} 件をUNへ同期しました",
+                        state = email_confirmation_state(res)
+                        start_un_login(
+                            em,
+                            token,
+                            res.get("refresh_token", ""),
+                            confirmation_state=state,
+                        )
+                        if state is True:
+                            apply_membership_state(em)
+                            sync_existing_records_after_confirmation()
+                        else:
+                            # 未確認／判定材料なしのセッションではメインへ進ませず、
+                            # 入口ゲートで確認待ち画面に止める。
+                            st.session_state["is_pro"] = False
+                            st.session_state["pro_email"] = ""
+                            st.session_state["pro_plan_label"] = ""
+                            st.session_state["pro_membership_kind"] = ""
+                            remember_pending_email_confirmation(
+                                em,
+                                "unconfirmed" if state is False else "unknown",
                             )
                         st.rerun()
                     else:
@@ -2222,22 +2554,18 @@ def render_member_login_form(
                 except Exception as exc:
                     st.session_state["pro_login_error"] = str(exc)
 
-    # フォームの中にボタンを置けないので、失敗の案内と再送ボタンは外に出す
+    # フォームの中にボタンを置けないので、失敗の案内は外に出す。
+    # メール未確認だけは原文エラーを出さず、確認待ち画面へ送る。
     login_error = st.session_state.pop("pro_login_error", "")
     if login_error:
+        if is_email_not_confirmed_error(login_error):
+            remember_pending_email_confirmation(
+                normalize_email(u_mail), "unconfirmed"
+            )
+            st.rerun()
         hint = auth_error_hint(login_error)
         st.error(f"ログインできませんでした：{hint}")
         st.caption(f"サーバーの応答: {login_error}")
-        if "確認" in hint:
-            if st.button("確認メールを再送する", key=f"{form_key}_resend", width="stretch"):
-                try:
-                    un_auth_request("resend", {"type": "signup", "email": normalize_email(u_mail)})
-                    st.success(
-                        f"{normalize_email(u_mail)} 宛てに確認メールを再送しました。"
-                        "メールのリンクを開いてから、もう一度ログインしてください。"
-                    )
-                except Exception as exc:
-                    st.error(f"再送できませんでした：{auth_error_hint(exc)}")
 
     # パスワード再設定（C3）。expander の中からも呼ばれるためチェックボックスで開閉する
     if st.checkbox("パスワードを忘れた方", key=f"{form_key}_reset_toggle"):
@@ -2366,8 +2694,52 @@ def _help_expander(label: str, text: str) -> None:
         st.caption(text)
 
 
+def render_signup_plan_choice(key: str) -> str:
+    """新規登録時の FREE / Standard 選択（既定は FREE、選択中を強調）。
+
+    比較カードと切り替えを並べ、選んだ方だけ濃く塗る。Standard を選んでも
+    その場では課金せず、メール確認とログインのあと最終確認へ案内する。
+    戻り値は "free" / "standard"。
+    """
+    selected = st.segmented_control(
+        "プランを選んでください",
+        ["FREE", "Standard"],
+        default="FREE",
+        key=key,
+        width="stretch",
+    )
+    choice = normalize_signup_plan(selected or "FREE")
+    free_class = "pro-plan-card is-selected" if choice == "free" else "pro-plan-card"
+    standard_class = (
+        "pro-plan-card is-selected" if choice == "standard" else "pro-plan-card"
+    )
+    st.markdown(
+        f"""
+        <div class="pro-plan-grid">
+          <div class="{free_class}">
+            <div class="pro-plan-name">FREE</div>
+            <div class="pro-plan-detail">月{FREE_MONTHLY_LIMIT}件まで<br>無料・カード登録不要</div>
+          </div>
+          <div class="{standard_class}">
+            <div class="pro-plan-name">Standard</div>
+            <div class="pro-plan-detail">月{PAID_MONTHLY_LIMIT:,}件まで<br>月額500円（税込）・最低3ヶ月課金</div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if choice == "standard":
+        st.caption(
+            "Standardは、メール確認とログインのあとに"
+            "お申し込み前の最終確認へ進みます（この画面では課金されません）。"
+        )
+    else:
+        st.caption("FREEで始めて、あとからいつでもStandardへ変更できます。")
+    return choice
+
+
 def render_free_entry() -> None:
-    """無料お試しの入口。メールで登録してから「月300件」の無料枠を始める。"""
+    """無料入口。メール確認が完了してから「月300件」の無料枠を始める。"""
     fix_auth_autocomplete()
     st.markdown(
         f"""
@@ -2396,14 +2768,14 @@ def render_free_entry() -> None:
             <div class="step-sub">CSV・画像ZIP</div>
           </div>
         </div>
-        <div class="free-note">メールで登録すると、次回からも続けられます。クレジットカードは不要です。FREEは月{FREE_MONTHLY_LIMIT}件まで、毎月1日（日本時間）にリセットされます。</div>
+        <div class="free-note">登録後、確認メールのリンクを開くと使い始められます。FREEはクレジットカード不要で月{FREE_MONTHLY_LIMIT}件まで（毎月1日・日本時間にリセット）。Standardを選んだ方は、確認とログインのあと最終確認へ進みます。</div>
         """,
         unsafe_allow_html=True,
     )
 
     if pending_referral_code():
         st.info(
-            "友達からの招待で来ました。登録して最初のレシートを登録すると、"
+            "友達からの招待で来ました。メール確認とログインのあと、最初のレシートを登録すると、"
             "お互いにStandard 1ヶ月無料になります（最大3ヶ月まで）。"
         )
 
@@ -2448,6 +2820,7 @@ def render_free_entry() -> None:
     if auth_mode == "ログイン":
         render_member_login_form("pro_gate_login_form", prefill_email=saved_free_email)
     else:
+        signup_plan = render_signup_plan_choice("pro_signup_plan")
         with st.form("pro_free_form", border=False):
             free_mail = st.text_input(
                 "メールアドレス", placeholder="example@gmail.com", key="pro_free_mail"
@@ -2458,9 +2831,9 @@ def render_free_entry() -> None:
                 key="pro_free_pw",
                 help="次回からこのメールアドレスとパスワードでログインできます。",
             )
-            free_submitted = st.form_submit_button("無料ではじめる", type="primary", width="stretch")
+            free_submitted = st.form_submit_button("確認メールを送る", type="primary", width="stretch")
         if free_submitted:
-            handle_free_signup(free_mail, free_pw)
+            handle_free_signup(free_mail, free_pw, signup_plan)
 
         st.caption(
             "ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります。"
@@ -2476,9 +2849,26 @@ def render_free_entry() -> None:
     )
     _help_expander(
         "Standardについて",
-        "アカウント登録後、アカウント・設定から決済手段を登録してお申し込みいただけます。"
+        "新規登録時にStandardを選ぶと、メール確認とログインのあとに"
+        "お申し込み前の最終確認へ進みます。FREEで登録した方も、"
+        "アカウント・設定からいつでもお申し込みいただけます。"
         "「金持ちのキャッシュフロー（UN）」は別プランです。",
     )
+    valid_codes = get_valid_passcodes()
+    if valid_codes:
+        with st.expander("招待パスコードをお持ちの方"):
+            entered_code = st.text_input(
+                "招待パスコード", type="password", key="unlock_code_entry_input"
+            )
+            if st.button("パスコードを有効化", key="unlock_code_entry", width="stretch"):
+                if entered_code.strip() in valid_codes:
+                    st.session_state["is_pro"] = True
+                    st.session_state["pro_plan_label"] = "Standard有効中（パスコード認証）"
+                    st.session_state["pro_membership_kind"] = MEMBERSHIP_PASSCODE
+                    st.session_state["last_status"] = ("success", "Standardを有効化しました。")
+                    st.rerun()
+                else:
+                    st.error("パスコードが一致しません。")
     render_legal_toggle("pro_legal_entry")
 
 
@@ -2493,6 +2883,14 @@ def init_session():
         "un_sync_email": "",
         "un_access_token": "",
         "un_refresh_token": "",
+        "pro_email_confirmed": None,
+        "_pro_email_confirmation_checked_token": "",
+        "pro_pending_email_confirmation": "",
+        "pro_pending_confirmation_notice": "",
+        "pro_signup_plan_choice": "",
+        "pro_signup_plan_email": "",
+        "_pro_signup_plan_cookie": "",
+        "pro_signup_standard_pending": False,
         "records": [],
         "saved_images": {},
         "keep_images": False,
@@ -2550,15 +2948,32 @@ if (
             _saved_ref = read_text_cookie(_cookie_snapshot, REF_COOKIE)
             if is_valid_code(_saved_ref):
                 st.session_state["referral_code"] = normalize_code(_saved_ref)
+        if not st.session_state.get("_pro_signup_plan_cookie"):
+            # 登録時に選んだプラン（確認メールのあとのログインでも使う）
+            st.session_state["_pro_signup_plan_cookie"] = read_text_cookie(
+                _cookie_snapshot, PLAN_COOKIE
+            )
         if _restore_status == "ok":
             st.session_state["un_sync_email"] = _restored["email"]
             st.session_state["un_access_token"] = _restored["access_token"]
             st.session_state["un_refresh_token"] = _restored["refresh_token"]
-            _ok, _label, _msg, _kind = verify_email_subscription(_restored["email"])
-            st.session_state["is_pro"] = _ok
-            st.session_state["pro_email"] = _restored["email"] if _ok else ""
-            st.session_state["pro_plan_label"] = _label if _ok else ""
-            st.session_state["pro_membership_kind"] = _kind if _ok else ""
+            _confirmation_state = email_confirmation_state(_restored.get("user"))
+            set_email_confirmation_state(
+                _confirmation_state, _restored["access_token"]
+            )
+            if _confirmation_state is True:
+                clear_pending_email_confirmation()
+                apply_membership_state(_restored["email"])
+            else:
+                # 未確認／判定材料なしの復元セッションでは会員判定も進めない。
+                st.session_state["is_pro"] = False
+                st.session_state["pro_email"] = ""
+                st.session_state["pro_plan_label"] = ""
+                st.session_state["pro_membership_kind"] = ""
+                remember_pending_email_confirmation(
+                    _restored["email"],
+                    "unconfirmed" if _confirmation_state is False else "unknown",
+                )
     # ここまで来たら判定は確定（Cookie 待ちで st.rerun() になった場合は未確定のまま再試行）
     st.session_state["_un_restore_done"] = True
     if _restore_status == "ok":
@@ -2569,7 +2984,7 @@ if (
         # 描画がやり直されても消えないよう、案内は session_state に残す
         st.session_state["_pro_login_note"] = (
             "前回のログインの有効期限が切れました。画面下の「メンバーログイン」から、"
-            "もう一度ログインしてください（FREEはそのまま使えます）。"
+            "もう一度ログインしてください。"
         )
     elif _restore_status == "error":
         st.session_state["_pro_login_note"] = (
@@ -2586,6 +3001,38 @@ keep_session_cookie(
     st.session_state.get("un_refresh_token", ""),
 )
 
+# 招待コードは確認メールをはさんでも消えないよう、ゲートより先に覚える。
+remember_referral_code()
+
+# 確認リンクから戻ってきた（セッションなし）場合は、待ち画面を解いて
+# ログイン入口へ進める。実際に使えるかどうかはログイン時の判定で決まる。
+if verified_note() and not st.session_state.get("un_access_token"):
+    clear_pending_email_confirmation()
+
+# --- メール確認ゲート ---------------------------------------------------------
+# セッションがあってもメール未確認（または確認状態を確かめられない）間は、
+# 撮影・記録・友達紹介などのメインUIを一切出さない。メールアドレスを
+# 覚えている（pro_free_email）だけでも使用権は渡さない。
+if st.session_state.get("un_access_token"):
+    _previous_confirmation_state = st.session_state.get("pro_email_confirmed")
+    _confirmation_state = resolve_email_confirmation()
+    if _confirmation_state is not True:
+        remember_pending_email_confirmation(
+            normalize_email(st.session_state.get("un_sync_email", "")),
+            "unconfirmed" if _confirmation_state is False else "unknown",
+        )
+        render_email_confirmation_pending()
+        st.stop()
+    clear_pending_email_confirmation()
+    if _previous_confirmation_state is not True and not st.session_state.get("is_pro"):
+        apply_membership_state(
+            normalize_email(st.session_state.get("un_sync_email", ""))
+        )
+        sync_existing_records_after_confirmation()
+elif st.session_state.get("pro_pending_email_confirmation"):
+    render_email_confirmation_pending()
+    st.stop()
+
 if st.session_state.pop("_pro_booting", False):
     with st.spinner("前回の明細を読み込んでいます…"):
         ensure_records_loaded()
@@ -2593,21 +3040,40 @@ else:
     ensure_records_loaded()
 
 # --- 友達紹介（?ref= の招待コード／無料体験の残り） ------------------------------ #
-# 会員判定（is_pro）より先に、招待コードの使用と体験の残りを確かめる。
+# メール確認とログインが済んだ人だけ、招待の受付・確定へ進む。
 refresh_referral_status()
-remember_referral_code()
 maybe_claim_referral()
 maybe_confirm_referral()
 maybe_apply_pending_rewards()
 
-# --- 無料お試しの入口 ------------------------------------------------------------
-# 未ログインで、まだメール登録をしていない人は、まずメールで登録してもらう。
-# （有料メンバー・パスコード枠・ログイン中の人は、これまで通りそのまま進む）
-if (
-    not st.session_state.get("un_access_token")
+# --- 登録時に Standard を選んだ人の案内 --------------------------------------
+# メール確認とログインが済み、まだ Standard でない人だけを、決済の
+# 最終確認（アカウント・設定）へ一度案内する。希望は登録したメール
+# アドレスと一致するときだけ有効（別人の希望で決済へ進ませない）。
+_signup_plan_email = normalize_email(st.session_state.get("un_sync_email", ""))
+_signup_standard_pending = bool(
+    _signup_plan_email
+    and st.session_state.get("un_access_token")
     and not st.session_state.get("is_pro")
-    and not st.session_state.get("pro_free_email")
+    and signup_plan_choice_for(_signup_plan_email) == "standard"
+)
+st.session_state["pro_signup_standard_pending"] = _signup_standard_pending
+if _signup_standard_pending:
+    if st.session_state.get("_pro_signup_plan_routed_for") != _signup_plan_email:
+        st.session_state["_pro_signup_plan_routed_for"] = _signup_plan_email
+        st.session_state["pro_section"] = "account"
+elif (
+    _signup_plan_email
+    and st.session_state.get("is_pro")
+    and signup_plan_choice_for(_signup_plan_email) == "standard"
 ):
+    # すでに Standard（課金・特別枠・紹介特典など）なら希望は果たされた
+    clear_signup_plan_choice(_signup_plan_email)
+
+# --- 無料入口 ------------------------------------------------------------------
+# 未ログインの人は、まずログイン／新規登録の入口へ。パスコード枠だけは
+# メールアカウントとは別の認証なので、そのまま進める。
+if not st.session_state.get("un_access_token") and not st.session_state.get("is_pro"):
     render_free_entry()
     st.stop()
 
@@ -3243,17 +3709,6 @@ _section = st.session_state.get("pro_section", "input")
 if _section == "input":
     allowed = not is_monthly_limit_reached(used_this_month, current_monthly_limit())
     # 今月の件数・残りは状態ゾーンのカードに集約した（render_status_zone）。
-    if not logged_in:
-        # C2: 確認前は「仮登録」であることと、ログインした時点で同期されることを明示する
-        st.caption("仮登録中です。明細はこの画面だけに保存されます。")
-        _help_expander(
-            "仮登録について",
-            "いまは仮登録（メール確認前）の状態です。明細はこの画面の中だけに保存され、"
-            "ブラウザを更新・終了すると消えます。"
-            "確認メールのリンクを開いてメンバーログインすると、その時点の明細が UN のクラウドへ"
-            "同期され、更新しても残るようになります。"
-            "それまでは区切りごとに「出力」タブから CSV か ZIP で保存しておくと安心です。",
-        )
     warn_threshold = WARN_LIMIT_WITH_IMAGES if st.session_state["keep_images"] else WARN_LIMIT_TEXT_ONLY
     if total_records >= warn_threshold:
         st.warning(f"現在 {total_records} 件登録されています。出力タブから保存してください。")
@@ -3593,7 +4048,7 @@ if _section == "account":
         st.markdown(
             f'<div class="account-line">{html.escape(monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT))} ・ '
             f'<span class="un-email">{safe_email_html(st.session_state["pro_free_email"])}</span>'
-            ' ・ 仮登録中（ログインするとクラウドに保存）</div>',
+            ' ・ メール確認後にログインするとクラウドに保存</div>',
             unsafe_allow_html=True,
         )
 
@@ -3604,10 +4059,19 @@ if _section == "account":
             "アカウント管理・プラン変更 / ログアウト",
             expanded=(
                 not st.session_state["is_pro"]
-                and is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT)
+                and (
+                    is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT)
+                    or st.session_state.get("pro_signup_standard_pending")
+                )
             ),
         ):
             if not st.session_state["is_pro"]:
+                if st.session_state.get("pro_signup_standard_pending"):
+                    st.info(
+                        "新規登録時にStandardを選択いただきました。"
+                        "内容をご確認のうえ、お申し込みへお進みください。"
+                        "今はFREE（月300件まで）のままです。"
+                    )
                 render_checkout_offer(
                     st,
                     stripe_module=stripe,
@@ -3619,9 +4083,19 @@ if _section == "account":
                     key_prefix="pro_billing",
                     title=f"レシー撮る Standard（月{PAID_MONTHLY_LIMIT:,}件まで）",
                 )
+                if st.session_state.get("pro_signup_standard_pending"):
+                    if st.button(
+                        "あとで検討する（FREEで使う）",
+                        key="pro_signup_standard_dismiss",
+                        width="stretch",
+                    ):
+                        clear_signup_plan_choice(logged_email)
+                        st.session_state["pro_section"] = "input"
+                        st.rerun()
                 if st.button("登録完了後にステータスを更新する", width="stretch"):
                     ok, plan_label, msg, kind = verify_email_subscription(logged_email)
                     if ok:
+                        clear_signup_plan_choice(logged_email)
                         st.session_state["is_pro"] = True
                         st.session_state["pro_email"] = logged_email
                         st.session_state["pro_plan_label"] = plan_label
@@ -3689,6 +4163,9 @@ if _section == "account":
                 render_member_login_form("pro_un_login_form")
 
             with t_up:
+                account_signup_plan = render_signup_plan_choice(
+                    "pro_account_signup_plan"
+                )
                 with st.form("pro_un_signup_form"):
                     s_mail = st.text_input("メールアドレス", placeholder="example@gmail.com", key="pro_su_mail")
                     s_pw = st.text_input("パスワード（6文字以上）", type="password", key="pro_su_pw")
@@ -3709,22 +4186,31 @@ if _section == "account":
                                     signup_endpoint(),
                                     {"email": normalize_email(s_mail), "password": s_pw},
                                 )
-                                token = res.get("access_token", "")
-                                if token:
-                                    em = normalize_email(s_mail)
-                                    start_un_login(em, token, res.get("refresh_token", ""))
-                                    ok, plan_label, _, kind = verify_email_subscription(em)
-                                    st.session_state["is_pro"] = ok
-                                    st.session_state["pro_email"] = em if ok else ""
-                                    st.session_state["pro_plan_label"] = plan_label if ok else ""
-                                    st.session_state["pro_membership_kind"] = kind if ok else ""
-                                    st.session_state["last_status"] = ("success", "アカウントを作成しました。")
-                                    st.rerun()
-                                else:
-                                    st.success("登録が完了しました。ログインタブからログインしてください。")
+                                handle_signup_response(
+                                    normalize_email(s_mail),
+                                    res or {},
+                                    account_signup_plan,
+                                )
+                                st.rerun()
                             except Exception as exc:
+                                if is_already_registered_error(exc):
+                                    remember_signup_plan_choice(
+                                        normalize_email(s_mail), account_signup_plan
+                                    )
+                                    remember_pending_email_confirmation(
+                                        normalize_email(s_mail), "signup"
+                                    )
+                                    st.rerun()
+                                lowered = str(exc).lower()
+                                if "rate limit" in lowered or "too many requests" in lowered:
+                                    remember_signup_plan_choice(
+                                        normalize_email(s_mail), account_signup_plan
+                                    )
+                                    remember_pending_email_confirmation(
+                                        normalize_email(s_mail), "rate_limit"
+                                    )
+                                    st.rerun()
                                 st.error(f"登録できませんでした：{auth_error_hint(exc)}")
-
             st.caption("Standardはログイン後、アカウント・設定から申し込めます。")
 
             render_legal_toggle("pro_legal_checkout")
