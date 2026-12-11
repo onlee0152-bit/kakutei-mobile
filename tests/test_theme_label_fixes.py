@@ -277,9 +277,14 @@ class UnFileChipDarkThemeTest(unittest.TestCase):
         self.assertIn("removeAttribute('data-pro-btn')", src)
 
     def test_pro_and_common_css_have_no_chip_rules(self):
-        self.assertNotIn("stFileChip", _source("kakutei_pro.py"))
+        # チップ自体の見た目ルールは UN 側だけ。Pro の :not(...) による
+        # チップ除外セレクタ（撮影ボタンの CSS をチップに当てないため）は可。
+        pro = _source("kakutei_pro.py")
+        self.assertNotIn('[data-testid="stFileChip"]', pro)
+        self.assertNotIn('[data-testid="stFileChipName"]', pro)
+        self.assertNotIn('[data-testid="stFileChipDeleteBtn"]', pro)
         self.assertNotIn("stFileChip", _source("un_common.py"))
-        self.assertNotIn("decision-grid", _source("kakutei_pro.py"))
+        self.assertNotIn("decision-grid", pro)
 
 
 if __name__ == "__main__":

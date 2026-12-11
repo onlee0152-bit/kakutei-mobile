@@ -1633,6 +1633,44 @@ class UploaderLabelCleanupTest(unittest.TestCase):
         for word in ("スクショを選択", "Excel・CSVを選択"):
             self.assertIn(f'content: "{word}";', un_src)
         self.assertNotIn('content: "ファイル選択";', un_src)
+        # ボタンの見た目は JS の属性付けに頼らず、ウィジェット key の
+        # st-key- クラスで CSS から直接当てる（JS が遅れると英語の
+        # 小さい Upload ボタンが露出するため。2026-12-11 実機指摘）。
+        pro_src = self._source("kakutei_pro.py")
+        for key in ("st-key-cam_up_", "st-key-up_"):
+            self.assertIn(key, pro_src, key)
+        for key in (
+            "st-key-un_cam_up_",
+            "st-key-un_receipt_upload_",
+            "st-key-shot_up_",
+            "st-key-excel_up_",
+        ):
+            self.assertIn(key, un_src, key)
+
+    def test_share_buttons_are_labelled_by_what_they_save(self):
+        # 出力ページに「共有・保存」が2つ並ぶため、何が保存されるか
+        # ラベルで区別する（2026-12-11 Kim 指摘）。
+        pro_src = self._source("kakutei_pro.py")
+        for label in (
+            "明細（ZIP）を共有・保存",
+            "明細CSVを共有・保存",
+            "会計ソフト用CSVを共有・保存",
+        ):
+            self.assertIn(f'label="{label}"', pro_src, label)
+        un_src = self._source("un_cashflow.py")
+        for label in (
+            "経費Excelを共有・保存",
+            "画像ZIPを共有・保存",
+            "キャッシュフローExcelを共有・保存",
+        ):
+            self.assertIn(f'label="{label}"', un_src, label)
+
+    def test_help_expanders_are_quiet(self):
+        # 「…について」は主要ボタンより目立たせない（Kim 2026-12-11）。
+        for name in self.APPS:
+            src = self._source(name)
+            self.assertIn('[class*="st-key-help_"]', src, name)
+            self.assertIn('key = "help_" + hashlib.md5', src, name)
 
     def test_capture_binding_does_not_depend_on_visible_label_text(self):
         for name in self.APPS:
