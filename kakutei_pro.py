@@ -652,14 +652,27 @@ _PRO_THEME_CSS = """
     }
     /* --- 状態ゾーン（撮影ブロックと「出力」ボタンの間） ---
        平面にならないよう、上辺に細いゴールドのアクセントと
-       ごく浅い影だけ足す（装飾はこれ以上増やさない）。 */
+       ごく浅い影だけ足す（装飾はこれ以上増やさない）。
+       メイン画面下部の余白を吸収するため、カード自体に
+       画面高さに応じた最小高さを持たせ、内容（件数・バー・
+       処理状態）を上下へ均等に分散させる。固定高さにはせず、
+       失敗時の再試行ボタンなど内容が増えれば自然に伸びる。 */
     .st-key-pro_status_zone {
+        --pro-status-min-h: clamp(136px, 21dvh, 180px);
         background: #FFFFFF;
         border: 1px solid #EAE5DC;
         border-radius: 18px;
-        padding: 14px 16px;
+        padding: 20px 18px 22px;
+        min-height: var(--pro-status-min-h);
         box-shadow: inset 0 3px 0 rgba(176, 141, 87, 0.55),
                     0 2px 10px rgba(36, 31, 26, 0.05);
+    }
+    .st-key-pro_status_zone > [data-testid="stVerticalBlock"] {
+        height: 100%;
+        /* カード上下パディング分を引いた高さで分散させる */
+        min-height: calc(var(--pro-status-min-h) - 42px);
+        justify-content: space-between;
+        gap: 0.85rem !important;
     }
     /* --- メニュー: 左からかぶさるドロワー（本文を押し下げない） ---
        ☰ を押すと画面左に固定されたドロワーが本文の上に重なって開く。
@@ -757,15 +770,15 @@ _PRO_THEME_CSS = """
         font-size: var(--un-fs-body);
         font-weight: 600;
         color: #221E19;
-        line-height: 1.6;
+        line-height: 1.75;
         margin: 0;
     }
     /* --- 今月の使用量バー（無料 n/300・有料 n/1,000） --- */
     .pro-usage-bar {
-        height: 6px;
+        height: 8px;
         border-radius: 999px;
         background: #EFE9DC;
-        margin: 6px 0 2px;
+        margin: 4px 0 2px;
         overflow: hidden;
     }
     .pro-usage-bar-fill {
