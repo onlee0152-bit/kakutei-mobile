@@ -99,6 +99,21 @@ class LegalMarkdownTest(unittest.TestCase):
         self.assertIn("解約", text)
         self.assertIn("自動で更新", text)
 
+    def test_confirmed_terms_2026_12(self):
+        # 2026-12-10〜11 확정 조건: 월 300건 무료, 레시토루 500/5,000엔,
+        # 가입 시 결제수단 등록·처음 2개월 무료·자동과금, 해지는 과금일 15일 전까지,
+        # 사전 알림(해지 기한·과금 7일 전), 주소 -401.
+        text = legal_markdown()
+        self.assertIn("月300件", text)
+        self.assertNotIn("1日10件", text)
+        self.assertIn("月額 500円", text)
+        self.assertIn("年額 5,000円", text)
+        self.assertIn("最初の2ヶ月間は無料", text)
+        self.assertIn("課金日の15日前まで", text)
+        self.assertIn("課金日の7日前", text)
+        self.assertIn("東京都中央区新富1-4-5-401", text)
+        self.assertIn("03-5542-0152", text)
+
 
 if __name__ == "__main__":
     unittest.main()
