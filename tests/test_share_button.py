@@ -41,6 +41,13 @@ class BuildShareButtonTest(unittest.TestCase):
         html = build_share_button(b"abc", "a.csv", "text/csv")
         self.assertIn("共有・保存", html)
 
+    def test_unsupported_collapses_iframe_frame(self):
+        # canShare 非対応でボタンだけ隠すと iframe の高さが空白として
+        # 残るため、枠ごと畳む JS が入っていること。
+        html = build_share_button(b"abc", "a.csv", "text/csv")
+        self.assertIn("window.frameElement", html)
+        self.assertIn("stElementContainer", html)
+
     def test_ids_are_unique_per_content(self):
         html_a = build_share_button(b"aaa", "a.csv", "text/csv")
         html_b = build_share_button(b"bbb", "a.csv", "text/csv")
