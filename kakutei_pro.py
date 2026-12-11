@@ -816,8 +816,16 @@ _PRO_THEME_CSS = """
         display: flex;
         flex-direction: column;
     }
-    /* UN案内はドロワーの一番下に置く */
-    .st-key-pro_menu_un { margin-top: auto; }
+    /* UN案内はドロワーの一番下に置く。flex の margin-top:auto は
+       Streamlit のラッパー構造で効かないことがあるため、画面下部へ
+       直接固定して確実に最下段に置く。 */
+    .st-key-pro_menu_un {
+        position: fixed;
+        left: 16px;
+        bottom: 24px;
+        width: calc(min(82vw, 340px) - 32px);
+        z-index: 999991;
+    }
     .st-key-pro_menu [data-testid="stButton"] button {
         min-height: 3.35rem;
         border-radius: 14px !important;
@@ -833,27 +841,27 @@ _PRO_THEME_CSS = """
     /* メニューボタンは2本線をCSSで描く（3本線より少し大きく）。
        ラベル文字は読み上げ用に残し、画面には出さない。
        開閉どちらでも2本線のまま（×には変えない）。 */
-    .st-key-pro_top_menu button {
+    .st-key-pro_menu_toggle button {
         position: relative;
         min-height: 44px !important;
     }
-    .st-key-pro_top_menu button p {
+    .st-key-pro_menu_toggle button p {
         font-size: 0 !important;
         line-height: 0 !important;
     }
-    .st-key-pro_top_menu button::before,
-    .st-key-pro_top_menu button::after {
+    .st-key-pro_menu_toggle button::before,
+    .st-key-pro_menu_toggle button::after {
         content: "";
         position: absolute;
         left: 50%;
         width: 24px;
-        height: 3px;
-        border-radius: 2px;
+        height: 2px;
+        border-radius: 1px;
         background: #221E19;
-        transform: translateX(-50%);
+        transform: translateX(-50%) rotate(0deg) !important;
     }
-    .st-key-pro_top_menu button::before { top: calc(50% - 6px); }
-    .st-key-pro_top_menu button::after { top: calc(50% + 3px); }
+    .st-key-pro_menu_toggle button::before { top: calc(50% - 6px); }
+    .st-key-pro_menu_toggle button::after { top: calc(50% + 3px); }
     /* 開いていても閉じていても常に2本線だけ（×には変えない）。
        開閉はこのボタンの再押下とドロワー外タップで行う。 */
     /* --- 段階ラベル（1 撮影 / 2 状態 / 3 出力） ---
@@ -3928,7 +3936,7 @@ def _drawer_outside_tap() -> None:
                 if (!doc.querySelector(".st-key-pro_menu")) return;
                 if (event.target.closest(".st-key-pro_menu")) return;
                 if (event.target.closest(".st-key-pro_topbar")) return;
-                const btn = doc.querySelector(".st-key-pro_top_menu button");
+                const btn = doc.querySelector(".st-key-pro_menu_toggle button");
                 if (btn) btn.click();
             }, true);
         })();
@@ -3945,7 +3953,7 @@ with st.container(key="pro_topbar"):
     _menu_col, _brand_col, _invite_col = st.columns(
         [1, 3, 1.5], vertical_alignment="center"
     )
-    if _menu_col.button("メニュー", key="pro_top_menu", width="stretch"):
+    if _menu_col.button("メニュー", key="pro_menu_toggle", width="stretch"):
         _opening = not st.session_state.get("pro_menu_open", False)
         st.session_state["pro_menu_open"] = _opening
         if _opening:

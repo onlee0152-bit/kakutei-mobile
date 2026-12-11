@@ -1163,27 +1163,27 @@ _UN_THEME_CSS = """
     /* メニューボタンは2本線をCSSで描く（3本線より少し大きく）。
        ラベル文字は読み上げ用に残し、画面には出さない。
        開閉どちらでも2本線のまま（×には変えない）。 */
-    .st-key-un_top_menu button {
+    .st-key-un_menu_toggle button {
         position: relative;
         min-height: 44px !important;
     }
-    .st-key-un_top_menu button p {
+    .st-key-un_menu_toggle button p {
         font-size: 0 !important;
         line-height: 0 !important;
     }
-    .st-key-un_top_menu button::before,
-    .st-key-un_top_menu button::after {
+    .st-key-un_menu_toggle button::before,
+    .st-key-un_menu_toggle button::after {
         content: "";
         position: absolute;
         left: 50%;
         width: 24px;
-        height: 3px;
-        border-radius: 2px;
+        height: 2px;
+        border-radius: 1px;
         background: var(--text-main, #F3EAD8);
-        transform: translateX(-50%);
+        transform: translateX(-50%) rotate(0deg) !important;
     }
-    .st-key-un_top_menu button::before { top: calc(50% - 6px); }
-    .st-key-un_top_menu button::after { top: calc(50% + 3px); }
+    .st-key-un_menu_toggle button::before { top: calc(50% - 6px); }
+    .st-key-un_menu_toggle button::after { top: calc(50% + 3px); }
     /* 開いていても閉じていても常に2本線だけ（×には変えない）。
        開閉はこのボタンの再押下とドロワー外タップで行う。 */
 
@@ -3998,7 +3998,7 @@ def _drawer_outside_tap() -> None:
                 if (!doc.querySelector(".st-key-un_menu")) return;
                 if (event.target.closest(".st-key-un_menu")) return;
                 if (event.target.closest(".st-key-un_topbar")) return;
-                const btn = doc.querySelector(".st-key-un_top_menu button");
+                const btn = doc.querySelector(".st-key-un_menu_toggle button");
                 if (btn) btn.click();
             }, true);
         })();
@@ -4016,7 +4016,7 @@ with st.container(key="un_topbar"):
     _menu_col, _brand_col, _invite_col = st.columns(
         [1, 3, 1.5], vertical_alignment="center"
     )
-    if _menu_col.button("メニュー", key="un_top_menu", width="stretch"):
+    if _menu_col.button("メニュー", key="un_menu_toggle", width="stretch"):
         _opening = not st.session_state.get("un_menu_open", False)
         st.session_state["un_menu_open"] = _opening
         if _opening:
