@@ -153,7 +153,7 @@ _PRO_THEME_CSS = """
        よう詰める（余白は最小限。個別マージンもこの gap に寄せる）。 */
     .block-container > [data-testid="stVerticalBlock"],
     .block-container > div > [data-testid="stVerticalBlock"] {
-        gap: 1rem !important;
+        gap: 0.9rem !important;
     }
     /* 文字サイズは un_common.base_css() の基準（16px / 14px / 13px / 44px）に
        一本化したので、ここでは個別に指定しない。 */
@@ -494,12 +494,16 @@ _PRO_THEME_CSS = """
     .st-key-pro_topbar [data-testid="stButton"] button p {
         white-space: nowrap !important;
     }
-    /* --- 状態ゾーン（撮影ブロックと「出力」ボタンの間） --- */
+    /* --- 状態ゾーン（撮影ブロックと「出力」ボタンの間） ---
+       平面にならないよう、上辺に細いゴールドのアクセントと
+       ごく浅い影だけ足す（装飾はこれ以上増やさない）。 */
     .st-key-pro_status_zone {
         background: #FFFFFF;
         border: 1px solid #EAE5DC;
         border-radius: 18px;
-        padding: 12px 16px 16px;
+        padding: 12px 16px 12px;
+        box-shadow: inset 0 3px 0 rgba(176, 141, 87, 0.55),
+                    0 2px 10px rgba(36, 31, 26, 0.05);
     }
     /* --- メニュー: 左からかぶさるドロワー（本文を押し下げない） ---
        ☰ を押すと画面左に固定されたドロワーが本文の上に重なって開く。
@@ -558,16 +562,41 @@ _PRO_THEME_CSS = """
         font-size: 0.95rem;
         margin-bottom: 0.6rem;
     }
-    /* --- 段階ラベル（1 撮影 / 2 状態 / 3 出力）: 流れを読むための最小限 --- */
+    /* --- 段階ラベル（1 撮影 / 2 状態 / 3 出力） ---
+       番号は小さな円形バッジにし、ラベルの右へ細い線を伸ばして
+       3段の流れが一目で読めるようにする。数字はボタンの外に置く。 */
     .pro-step-label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
         font-size: var(--un-fs-note);
         font-weight: 700;
         letter-spacing: 0.1em;
-        color: #655C50;
-        margin: 0 2px 2px;
+        color: #4E463C;
+        margin: 0 2px;
+    }
+    .pro-step-label::after {
+        content: "";
+        flex: 1;
+        height: 1px;
+        background: #E3DCCE;
+    }
+    .pro-step-num {
+        flex: 0 0 auto;
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        background: #211D19;
+        color: #E9D9B8;
+        font-size: var(--un-fs-note);
+        font-weight: 700;
+        letter-spacing: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
     }
     .st-key-pro_status_zone .pro-step-label {
-        margin-bottom: 4px;
+        margin-bottom: 6px;
     }
     .pro-status-usage {
         font-size: var(--un-fs-body);
@@ -575,7 +604,23 @@ _PRO_THEME_CSS = """
         color: #221E19;
         line-height: 1.5;
         margin: 0;
-        padding-bottom: 4px;
+        padding-bottom: 2px;
+    }
+    /* --- 今月の使用量バー（無料枠のみ。会員は無制限なので出さない） --- */
+    .pro-usage-bar {
+        height: 6px;
+        border-radius: 999px;
+        background: #EFE9DC;
+        margin: 6px 0 2px;
+        overflow: hidden;
+    }
+    .pro-usage-bar-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: #B08D57;
+    }
+    .pro-usage-bar-fill.is-near {
+        background: #B4552D;
     }
     /* --- メイン画面のボタン統一（st.button 側） ---
        出力＝1次（濃い塗り）、状態ゾーンの再試行と各セクションの
@@ -2704,6 +2749,18 @@ def _retry_ocr_failed() -> None:
     st.rerun()
 
 
+def _step_label(num: int, text: str) -> str:
+    """段階ラベル（円形バッジ＋言葉＋右へ伸びる細い線）の HTML。
+
+    数字はボタンの外に置く（「3 出力」のようにボタンへ入れない）。
+    """
+    return (
+        f'<div class="pro-step-label">'
+        f'<span class="pro-step-num">{num}</span>'
+        f"<span>{html.escape(text)}</span></div>"
+    )
+
+
 def render_status_zone() -> None:
     """撮影ブロックと「出力」ボタンの間にある状態ゾーン（カード）。
 
@@ -2718,9 +2775,7 @@ def render_status_zone() -> None:
     total = len(st.session_state["records"])
     used = monthly_used()
     with st.container(key="pro_status_zone"):
-        st.markdown(
-            '<div class="pro-step-label">2 状態</div>', unsafe_allow_html=True
-        )
+        st.markdown(_step_label(2, "状態"), unsafe_allow_html=True)
         if st.session_state["is_pro"]:
             usage_text = (
                 f"今月登録 {used} 件 ・ 枚数無制限 ・ 登録済み {total} 件"
@@ -2734,6 +2789,21 @@ def render_status_zone() -> None:
             f'<div class="pro-status-usage">{html.escape(usage_text)}</div>',
             unsafe_allow_html=True,
         )
+        if not st.session_state["is_pro"]:
+            # 無料枠の今月の使用量を細いバーで見せる（会員は無制限なので無し）。
+            # 上限に近づいたら色を変えて、残りが少ないことが伝わるようにする。
+            pct = min(used / FREE_MONTHLY_LIMIT, 1.0) * 100 if FREE_MONTHLY_LIMIT else 0
+            width = max(pct, 2.0) if used > 0 else 0.0
+            fill_class = "pro-usage-bar-fill is-near" if pct >= 90 else "pro-usage-bar-fill"
+            st.markdown(
+                f'<div class="pro-usage-bar" role="progressbar" '
+                f'aria-valuenow="{used}" aria-valuemin="0" '
+                f'aria-valuemax="{FREE_MONTHLY_LIMIT}" '
+                f'aria-label="今月の無料枠の使用量">'
+                f'<div class="{fill_class}" style="width: {width:.1f}%"></div>'
+                f"</div>",
+                unsafe_allow_html=True,
+            )
         if status.get("ok"):
             st.markdown(f"**読み取り完了：{status['ok']} 件を登録しました**")
             if status.get("detail"):
@@ -2903,9 +2973,7 @@ if _section == "input":
         st.warning(monthly_limit_reached_text(FREE_MONTHLY_LIMIT))
 
     else:
-        st.markdown(
-            '<div class="pro-step-label">1 撮影</div>', unsafe_allow_html=True
-        )
+        st.markdown(_step_label(1, "撮影"), unsafe_allow_html=True)
         render_keep_images_toggle()
 
         apply_camera_capture_preference()
@@ -3010,9 +3078,7 @@ if _section == "input":
 # 段階ラベルは「1 撮影」「2 状態」と同じ形でボタンの上に置き、
 # ボタンの文字は「出力」だけにする。
 if _section == "input":
-    st.markdown(
-        '<div class="pro-step-label">3 出力</div>', unsafe_allow_html=True
-    )
+    st.markdown(_step_label(3, "出力"), unsafe_allow_html=True)
     if st.button("出力", key="pro_goto_export", width="stretch"):
         st.session_state["pro_section"] = "export"
         st.rerun()
