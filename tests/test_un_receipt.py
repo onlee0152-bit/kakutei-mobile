@@ -14,6 +14,7 @@ from un_common import classify_cf_attribute, make_row_hash  # noqa: E402
 from un_receipt import (  # noqa: E402
     analyze_receipt_bytes,
     build_receipt_zip,
+    classify_ocr_error,
     is_pdf,
     mime_type_for,
     next_record_hash,
@@ -155,6 +156,77 @@ class AnalyzeReceiptBytesTest(unittest.TestCase):
         self.assertEqual(parse_json_text('```json\n{"a": 1}\n```'), {"a": 1})
         with self.assertRaises(ValueError):
             parse_json_text("[1, 2]")
+
+    def test_error_classification(self):
+        class _ApiError(Exception):
+            def __init__(self, code, message):
+                super().__init__(message)
+                self.code = code
+
+        self.assertEqual(
+            classify_ocr_error(_ApiError(400, "API key not valid. Please pass a valid API key.")),
+            "key_or_permission",
+        )
+        self.assertEqual(
+            classify_ocr_error(_ApiError(403, "PERMISSION_DENIED")),
+            "key_or_permission",
+        )
+        self.assertEqual(
+            classify_ocr_error(_ApiError(503, "model is overloaded")),
+            "quota_or_busy",
+        )
+        self.assertEqual(
+            classify_ocr_error(TimeoutError("request timed out")), "timeout"
+        )
+        self.assertEqual(
+            classify_ocr_error(ValueError("empty response from Gemini")), "parse"
+        )
+
+    def test_key_error_is_not_retried_and_is_logged_without_key(self):
+        class _FailingClient:
+            def __init__(self):
+                self.calls = 0
+
+            def analyze(self, data, mime_type, model, prompt, schema):
+                self.calls += 1
+                raise RuntimeError("API key not valid: secret-key-value")
+
+        client = _FailingClient()
+        with self.assertLogs("un_receipt", level="WARNING") as logs:
+            with self.assertRaises(RuntimeError):
+                analyze_receipt_bytes(
+                    "secret-key-value",
+                    b"bytes",
+                    client_factory=lambda api_key: client,
+                    sleep_fn=lambda seconds: None,
+                )
+        self.assertEqual(client.calls, 1)  # キー系エラーは再試行しない
+        joined = "\n".join(logs.output)
+        self.assertIn("category=key_or_permission", joined)
+        self.assertNotIn("secret-key-value", joined)
+
+    def test_busy_error_is_retried_and_logged(self):
+        class _FlakyClient:
+            def __init__(self):
+                self.calls = 0
+
+            def analyze(self, data, mime_type, model, prompt, schema):
+                self.calls += 1
+                if self.calls == 1:
+                    raise RuntimeError("503 model is overloaded")
+                return json.dumps(SAMPLE)
+
+        client = _FlakyClient()
+        with self.assertLogs("un_receipt", level="WARNING") as logs:
+            result = analyze_receipt_bytes(
+                "key",
+                b"bytes",
+                client_factory=lambda api_key: client,
+                sleep_fn=lambda seconds: None,
+            )
+        self.assertEqual(client.calls, 2)
+        self.assertEqual(result["amount"], "1,200")
+        self.assertIn("category=quota_or_busy", "\n".join(logs.output))
 
 
 class SummarizeTest(unittest.TestCase):
