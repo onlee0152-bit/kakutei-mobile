@@ -175,17 +175,17 @@ class MonthlyLimitTest(unittest.TestCase):
         self.assertEqual(count_registered_this_month(rows, NOW), 3)
 
     def test_status_texts(self):
-        self.assertEqual(monthly_status_text(120), "無料プラン 今月残り 180/300 件")
+        self.assertEqual(monthly_status_text(120), "FREE 今月残り 180/300 件")
         self.assertEqual(
             monthly_status_text(0, suffix=" ・ UN自動同期中"),
-            "無料プラン 今月残り 300/300 件 ・ UN自動同期中",
+            "FREE 今月残り 300/300 件 ・ UN自動同期中",
         )
-        self.assertEqual(monthly_free_badge_text(), "無料プラン ・ 月300件まで")
+        self.assertEqual(monthly_free_badge_text(), "FREE ・ 月300件まで")
         self.assertIn("月300件", monthly_limit_reached_text())
-        self.assertIn("有料プラン", monthly_limit_reached_text())
+        self.assertIn("Standard", monthly_limit_reached_text())
         self.assertIn("毎月1日（日本時間）", monthly_limit_reached_text())
         paid_text = monthly_limit_reached_text(1000, paid=True)
-        self.assertIn("有料プラン上限（月1,000件）", paid_text)
+        self.assertIn("Standard上限（月1,000件）", paid_text)
 
 
 class ReferralCodeTest(unittest.TestCase):

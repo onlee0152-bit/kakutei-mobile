@@ -50,6 +50,7 @@ def make_sub(
     product_id="prod_inline",
     cancel_at=None,
     cancel_at_period_end=False,
+    started_at=None,
 ):
     charge_at = charge_at or datetime(2027, 2, 10, tzinfo=UTC)
     period_end = period_end or charge_at
@@ -57,10 +58,14 @@ def make_sub(
     meta = {"app": app, "interval": interval, "user_email": email}
     if metadata is not None:
         meta = dict(metadata)
+    started_at = started_at or (period_end - timedelta(days=30))
     return {
         "id": sub_id,
         "customer": "cus_1",
         "status": status,
+        "start_date": ts(started_at),
+        "created": ts(started_at),
+        "billing_cycle_anchor": ts(started_at),
         "metadata": meta,
         "trial_start": ts(charge_at - timedelta(days=60)) if status == "trialing" else None,
         "trial_end": ts(charge_at) if status == "trialing" else None,
@@ -161,7 +166,7 @@ class PlanAndCheckoutTest(unittest.TestCase):
         self.assertEqual(params["payment_method_collection"], "always")
         self.assertEqual(params["customer_email"], "user@example.com")
         self.assertNotIn("trial_period_days", params["subscription_data"])
-        self.assertEqual(params["metadata"]["billing_terms"], "paid_1000_per_month_cancel_at_period_end")
+        self.assertEqual(params["metadata"]["billing_terms"], "standard_yearly_cancel_at_period_end")
         self.assertEqual(params["metadata"]["app"], APP_RESHITORU)
         self.assertEqual(params["subscription_data"]["metadata"]["user_email"], "user@example.com")
         price_data = params["line_items"][0]["price_data"]
@@ -231,8 +236,11 @@ class PlanAndCheckoutTest(unittest.TestCase):
         start = datetime(2026, 12, 11, tzinfo=UTC)
         text = "\n".join(confirmation_lines(get_plan(APP_RESHITORU, "month"), start_at=start))
         self.assertIn("月額 500円（税込）", text)
-        self.assertIn("無料プランは月300件まで", text)
-        self.assertIn("有料プランでは月1,000件まで", text)
+        self.assertIn("レシー撮る Standard 月額 500円（税込）", text)
+        self.assertIn("FREEは月300件まで", text)
+        self.assertIn("Standardでは月1,000件まで", text)
+        self.assertIn("最低3か月分の課金", text)
+        self.assertIn("3か月目の期間末日", text)
         self.assertIn("無料体験はありません", text)
         self.assertIn("初回料金 500円（税込）は、お申し込み時", text)
         self.assertIn("に課金されます", text)
@@ -275,6 +283,11 @@ class MembershipMappingTest(unittest.TestCase):
         canceled = subscription_snapshot(make_sub(status="canceled"))
         self.assertFalse(canceled.is_member)
         self.assertEqual(membership_status_label(canceled, APP_UN), "無料プラン")
+        self.assertEqual(membership_status_label(None, APP_RESHITORU), "FREE")
+        reshitoru = subscription_snapshot(
+            make_sub(app=APP_RESHITORU, status="active")
+        )
+        self.assertIn("Standard有効中", membership_status_label(reshitoru, APP_RESHITORU))
 
     def test_lookup_by_email_filters_by_app_metadata(self):
         FakeCustomer.rows = [{"id": "cus_1"}]
@@ -360,20 +373,103 @@ class CancellationTest(unittest.TestCase):
         decision = cancellation_decision(snapshot, requested_at=charge_at - timedelta(days=1))
         self.assertEqual(decision.effective_at, datetime(2029, 2, 28, 12, tzinfo=UTC))
 
-    def test_reshitoru_cancels_anytime_effective_at_period_end(self):
-        charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
+    def test_reshitoru_monthly_minimum_three_months_boundaries(self):
+        started_at = datetime(2026, 12, 11, 12, tzinfo=UTC)
+        cases = [
+            # 1か月目・2か月目の申請は、3か月目の期間末まで課金が続く
+            (
+                datetime(2026, 12, 20, 12, tzinfo=UTC),
+                datetime(2027, 1, 11, 12, tzinfo=UTC),
+                "cancel_at",
+                True,
+            ),
+            (
+                datetime(2027, 1, 20, 12, tzinfo=UTC),
+                datetime(2027, 2, 11, 12, tzinfo=UTC),
+                "cancel_at",
+                True,
+            ),
+            # 3か月目の申請は、その期間末で終了し次の課金はない
+            (
+                datetime(2027, 2, 20, 12, tzinfo=UTC),
+                datetime(2027, 3, 11, 12, tzinfo=UTC),
+                "cancel_at_period_end",
+                False,
+            ),
+            # 4か月目以降は通常どおり期間末効力
+            (
+                datetime(2027, 3, 20, 12, tzinfo=UTC),
+                datetime(2027, 4, 11, 12, tzinfo=UTC),
+                "cancel_at_period_end",
+                False,
+            ),
+        ]
+        for requested_at, period_end, action, next_charge in cases:
+            snapshot = subscription_snapshot(
+                make_sub(
+                    app=APP_RESHITORU,
+                    status="active",
+                    period_end=period_end,
+                    started_at=started_at,
+                )
+            )
+            self.assertEqual(snapshot.started_at, started_at)
+            self.assertEqual(
+                snapshot.minimum_term_end,
+                datetime(2027, 3, 11, 12, tzinfo=UTC),
+            )
+            self.assertIsNone(snapshot.cancellation_deadline)
+            decision = cancellation_decision(snapshot, requested_at=requested_at)
+            self.assertEqual(decision.action, action)
+            self.assertEqual(decision.next_charge_will_occur, next_charge)
+            self.assertEqual(
+                decision.effective_at,
+                max(period_end, datetime(2027, 3, 11, 12, tzinfo=UTC)),
+            )
+            if next_charge:
+                self.assertIn("最低3か月分の課金", decision.message())
+
+    def test_reshitoru_yearly_cancels_anytime_effective_at_period_end(self):
+        charge_at = datetime(2027, 12, 11, 12, tzinfo=UTC)
         snapshot = subscription_snapshot(
-            make_sub(app=APP_RESHITORU, status="active", period_end=charge_at)
+            make_sub(
+                app=APP_RESHITORU,
+                interval="year",
+                status="active",
+                period_end=charge_at,
+                started_at=datetime(2026, 12, 11, 12, tzinfo=UTC),
+            )
         )
-        self.assertIsNone(snapshot.cancellation_deadline)
-        # 課金日の前日でも、次回課金なしで期間末に効力が生じる
+        self.assertIsNone(snapshot.minimum_term_end)
         decision = cancellation_decision(
-            snapshot, requested_at=charge_at - timedelta(days=1)
+            snapshot, requested_at=datetime(2026, 12, 20, 12, tzinfo=UTC)
         )
         self.assertEqual(decision.action, "cancel_at_period_end")
         self.assertFalse(decision.next_charge_will_occur)
         self.assertEqual(decision.effective_at, charge_at)
-        self.assertIn("更新課金は行われず", decision.message())
+
+    def test_request_cancellation_during_minimum_sets_cancel_at(self):
+        started_at = datetime(2026, 12, 11, 12, tzinfo=UTC)
+        snapshot = subscription_snapshot(
+            make_sub(
+                app=APP_RESHITORU,
+                status="active",
+                period_end=datetime(2027, 1, 11, 12, tzinfo=UTC),
+                started_at=started_at,
+            )
+        )
+        request_cancellation(
+            FakeStripe,
+            "sk_test_fake",
+            snapshot,
+            requested_at=datetime(2026, 12, 20, 12, tzinfo=UTC),
+        )
+        _subscription_id, params = FakeSubscription.modify_calls[0]
+        self.assertFalse(params["cancel_at_period_end"])
+        self.assertEqual(
+            params["cancel_at"], ts(datetime(2027, 3, 11, 12, tzinfo=UTC))
+        )
+        self.assertEqual(params["metadata"]["cancellation_next_charge"], "will_occur")
 
     def test_request_cancellation_records_requested_at_in_metadata(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)

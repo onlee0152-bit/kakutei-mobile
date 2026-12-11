@@ -100,13 +100,16 @@ class LegalMarkdownTest(unittest.TestCase):
         self.assertIn("自動で更新", text)
 
     def test_confirmed_terms_2026_12(self):
-        # 2026-12-11 앱별 확정 조건: 레시토루 무료 플랜 월300건 상시 +
-        # 유료 월1,000건 500/5,000엔·체험 없음·즉시 과금·해지 언제든 기간말 효력,
+        # 2026-12-11 앱별 확정 조건: 레시토루 FREE 월300건 상시 +
+        # Standard 월1,000건 500/5,000엔·체험 없음·즉시 과금·월액 최소 3개월 과금,
         # UN 가입 시 결제수단 등록·처음 2개월 무료·자동과금·해지는 과금일 15일 전까지,
         # 사전 알림, 주소 -401.
         text = legal_markdown()
-        self.assertIn("月300件", text)
+        self.assertIn("FREEで月300件", text)
+        self.assertIn("Standardは月額 500円", text)
         self.assertIn("月1,000件", text)
+        self.assertIn("最低3か月分の課金", text)
+        self.assertIn("3か月目の期間末日", text)
         self.assertNotIn("1日10件", text)
         self.assertIn("月額 500円", text)
         self.assertIn("年額 5,000円", text)
