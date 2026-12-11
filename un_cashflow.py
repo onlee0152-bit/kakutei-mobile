@@ -1421,6 +1421,12 @@ def render_referral_copy_button(link: str) -> None:
     )
 
 
+def _help_expander(label: str, text: str) -> None:
+    """長い説明は常時出さず、「？」を押したときだけ開く。"""
+    with st.expander(f"？ {label}", expanded=False):
+        st.caption(text)
+
+
 def render_referral_card() -> None:
     """友達紹介（招待リンクのコピー・共有と、無料体験の残り）。"""
     email = str(st.session_state.get("user_email", "")).strip().lower()
@@ -1432,13 +1438,12 @@ def render_referral_card() -> None:
         f"""
         <div class="upgrade-box">
           <div class="upgrade-title">{html.escape(CARD_TITLE)}</div>
-          <div class="upgrade-desc">{html.escape(CARD_BODY)}<br>
-            <strong>{html.escape(summary)}</strong>
-          </div>
+          <div class="upgrade-desc"><strong>{html.escape(summary)}</strong></div>
         </div>
         """,
         unsafe_allow_html=True,
     )
+    _help_expander("友達紹介の特典について", CARD_BODY)
     if not status.get("available"):
         st.caption(
             "友達紹介の特典は、ただいま準備中です。準備ができ次第、この画面に招待リンクが出ます。"
@@ -1458,10 +1463,6 @@ def render_referral_card() -> None:
     for column, label, key in zip(columns, ("LINE", "X", "メール"), ("line", "x", "mail")):
         if targets.get(key):
             column.link_button(label, targets[key], width="stretch")
-    st.caption(
-        "友達がこのリンクから登録すると、お互いに1ヶ月無料になります"
-        "（招待1人ごとに1ヶ月、最大3ヶ月まで）。"
-    )
 
 
 def checkout_returned() -> bool:
@@ -1486,10 +1487,7 @@ def render_upgrade_gate(email: str, feature_name: str):
         f"""
         <div class="upgrade-box">
           <div class="upgrade-title">UN メンバーシップ限定機能：{feature_name}</div>
-          <div class="upgrade-desc">
-            <strong>「UN｜金持ちのキャッシュフロー（全機能）」</strong>が解放されます。<br>
-            最初の2ヶ月間は無料です。解約は課金日の15日前まで申請できます。
-          </div>
+          <div class="upgrade-desc">UNの全機能が使えます。</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -1508,10 +1506,6 @@ def render_upgrade_gate(email: str, feature_name: str):
         title="UN 有料プラン",
     )
 
-    st.markdown(
-        f'<div class="account-line">※ 決済画面ではログイン中の「<span class="un-email">{safe_email_html(email)}</span>」が自動入力されます。</div>',
-        unsafe_allow_html=True,
-    )
     if st.button("登録完了後にステータスを更新する", key=f"recheck_{feature_name}", width="stretch"):
         # 2分キャッシュを捨ててその場で再判定し、結果を次の描画で知らせる
         check_un_membership.clear()
@@ -2835,9 +2829,11 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                     st.error(f"送信できませんでした：{auth_error_hint(exc)}")
     with st.expander("利用規約・プライバシー・解約条件"):
         st.markdown(legal_markdown())
-    st.caption(
+    st.caption("共用端末では、使い終わりにログアウトしてください。")
+    _help_expander(
+        "ログイン状態について",
         "このブラウザは30日間ログインしたまま開けます（別の端末では再ログインが必要です）。"
-        "共用の端末では、使い終わりに「ログアウト」を押してください。"
+        "共用の端末では、使い終わりに「ログアウト」を押してください。",
     )
     render_pending_deletes()  # 「ログアウトした」等で消す予約があれば、ここで実行する
     st.stop()
@@ -2932,10 +2928,7 @@ if needs_onboarding(
         f'<div class="section-title">{_ob_title}</div>',
         unsafe_allow_html=True,
     )
-    st.caption(
-        "毎月の固定収入・固定費と、記録を始めた時点の手元資金を入れると、"
-        "UN SCORE と Runway が動き出します。あとから「記録・取込」でも変えられます。"
-    )
+    st.caption("固定収入・固定費・手元資金を入れると、UN SCOREとRunwayが動き出します。")
     if st.button("あとで設定する", key="ob_skip_all", width="stretch"):
         _finish_onboarding(
             "初期設定はあとで大丈夫です。「記録・取込」からいつでも登録できます。"
@@ -3810,22 +3803,19 @@ if _section == VIEW_CAPTURE:
         unsafe_allow_html=True,
     )
     if not is_member:
-        st.caption(
-            "レシート撮影と経費入力は UN メンバーシップの機能です。"
-            "撮った経費は、そのまま 流れ・明細・確定申告 の数字に反映されます。"
-        )
         render_upgrade_gate(current_email, "レシート撮影・経費入力（レシー撮る一体型）")
         pro_app_url = get_secret("PRO_APP_URL") or DEFAULT_PRO_APP_URL
         st.caption(
             f"無料で試す場合は、単体版の [レシー撮る]({pro_app_url}) が"
-            f"1日 {RECEIPT_FREE_LIMIT} 件まで無料で使えます。"
+            "月300件まで無料で使えます。"
         )
     else:
         show_import_failures()
-        st.caption(
+        _help_expander(
+            "撮影したレシートについて",
             "撮影・アップロードしたレシートは、UN と同じアカウントに保存され、"
             "すぐに 流れ・明細 に反映されます（別のアプリへ移動する必要はありません）。"
-            "UN メンバーは登録できる件数に上限がありません。"
+            "UN メンバーは登録できる件数に上限がありません。",
         )
 
         # Pro と同じ「画像もZIPに同梱する」。画像はこの画面（session_state）にだけ残し、
@@ -3843,9 +3833,10 @@ if _section == VIEW_CAPTURE:
                 st.session_state["un_image_index"] = []
         saved_images = st.session_state.setdefault("un_saved_images", {})
         if keep_val and saved_images:
-            st.caption(
-                f"この画面に保持中の画像：{len(saved_images)} 枚。"
-                "ZIP で保存しておくと安心です（画面を閉じると消えます／サーバーには保存していません）。"
+            st.caption(f"この画面に保持中の画像：{len(saved_images)} 枚")
+            _help_expander(
+                "保持中の画像について",
+                "ZIP で保存しておくと安心です（画面を閉じると消えます／サーバーには保存していません）。",
             )
 
         # Pro と同じ「登録 / 出力」の2ビュー。外側のセクション選択は保ったまま切り替える。
@@ -4140,9 +4131,10 @@ if _section == VIEW_CAPTURE:
                     components.html(_share_html, height=45)
 
             if st.session_state.get("un_keep_images") and saved_images:
-                st.caption(
+                _help_expander(
+                    "ZIPの中身について",
                     f"ZIP には Excel とレシート画像 {len(saved_images)} 枚（receipts/）が入ります。"
-                    "画像はこの画面で撮影・アップロードした分だけで、サーバーには保存していません。"
+                    "画像はこの画面で撮影・アップロードした分だけで、サーバーには保存していません。",
                 )
                 receipt_zip_bytes = build_receipt_zip(
                     cached_expense_excel(df_all) if has_expense else b"",
@@ -4161,7 +4153,7 @@ if _section == VIEW_CAPTURE:
 
             un_zip_shown = bool(st.session_state.get("un_keep_images") and saved_images)
             if has_expense or un_zip_shown:
-                st.caption(ios_download_note(zip_file=un_zip_shown))
+                _help_expander("保存方法について", ios_download_note(zip_file=un_zip_shown))
 
 # ==========================================
 # 記録・取込
@@ -4302,9 +4294,10 @@ if _section == VIEW_RECORD:
             '<div class="section-title">3. 毎月決まっている収入と固定費</div>',
             unsafe_allow_html=True,
         )
-        st.caption(
+        _help_expander(
+            "固定収入・固定費について",
             "給与などの手取り収入と、家賃・通信費のように金額が決まっている固定費を登録します。"
-            "一度登録すれば、毎月の入金・支払いを記録しなくても、スコアと Runway に自動で反映されます。"
+            "一度登録すれば、毎月の入金・支払いを記録しなくても、スコアと Runway に自動で反映されます。",
         )
         fixed_income_total, fixed_expense_total = summarize_fixed_items(fixed_items)
         st.markdown(
@@ -4465,10 +4458,11 @@ if _section == VIEW_DETAIL:
     if df_all.empty:
         st.info("まだ明細がありません。")
     else:
-        st.caption(
-            f"全 {len(df_all)} 件（入金 ¥{total_in:,} / 出金 ¥{total_out:,}）。"
+        st.caption(f"全 {len(df_all)} 件（入金 ¥{total_in:,} / 出金 ¥{total_out:,}）")
+        _help_expander(
+            "明細の編集について",
             "表のセルをそのまま直せます。不要な行は行頭のチェックで選んで削除してください。"
-            "変更は下の「変更を保存」を押したときにだけ、クラウドと 流れ の数字へ反映されます。"
+            "変更は下の「変更を保存」を押したときにだけ、クラウドと 流れ の数字へ反映されます。",
         )
         edit_source = df_all.drop(columns=["年月", "CF属性"], errors="ignore").copy()
         edit_source["日付"] = edit_source["日付"].astype(str)
@@ -4589,7 +4583,7 @@ if _section == VIEW_DETAIL:
             )
             if _cf_share_html:
                 components.html(_cf_share_html, height=45)
-            st.caption(ios_download_note())
+            _help_expander("保存方法について", ios_download_note())
         else:
             render_upgrade_gate(current_email, "統合キャッシュフロー Excel 出力")
 
@@ -4627,9 +4621,11 @@ if _section == VIEW_SETTINGS:
     if st.button("ログアウト", width="stretch", key="un_logout"):
         clear_login_state()
         st.rerun()
-    st.caption(
+    st.caption("共用端末では、使い終わりにログアウトしてください。")
+    _help_expander(
+        "ログイン状態について",
         "レシート撮影はメニューの「撮影」から、この画面のまま行えます（別アプリへの移動・再ログインは不要）。"
-        "このブラウザは30日間ログインしたまま開けます。共用の端末では、使い終わりにログアウトしてください。"
+        "このブラウザは30日間ログインしたまま開けます。共用の端末では、使い終わりにログアウトしてください。",
     )
 
     with st.expander("パスワード変更"):

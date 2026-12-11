@@ -166,7 +166,7 @@ _PRO_THEME_CSS = """
        よう詰める（余白は最小限。個別マージンもこの gap に寄せる）。 */
     .block-container > [data-testid="stVerticalBlock"],
     .block-container > div > [data-testid="stVerticalBlock"] {
-        gap: 1rem !important;
+        gap: 1.1rem !important;
     }
     /* 文字サイズは un_common.base_css() の基準（16px / 14px / 13px / 44px）に
        一本化したので、ここでは個別に指定しない。 */
@@ -205,13 +205,14 @@ _PRO_THEME_CSS = """
         content: "画像・PDFを選択";
     }
     /* --- メイン画面のアクション統一（撮影・画像選択・出力） ---
-       高さ 3.2rem・角丸 14px・全幅にそろえる。撮影＝1次（濃い塗り）、
+       高さ 3.5rem・角丸 14px・全幅にそろえる。撮影＝1次（濃い塗り）、
        画像・PDFを選択＝2次（白＋線）。ウィジェットのボタンは JS が
        付けた data-pro-btn 属性で見分ける。 */
     [data-testid="stFileUploader"] button[data-pro-btn="camera"],
     [data-testid="stFileUploader"] button[data-pro-btn="upload"] {
         width: 100% !important;
-        min-height: 3.2rem !important;
+        min-height: 3.5rem !important;
+        padding: 0.85rem 1rem !important;
         border-radius: 14px !important;
         box-shadow: none !important;
         justify-content: center;
@@ -601,9 +602,9 @@ _PRO_THEME_CSS = """
         font-weight: 700;
         letter-spacing: 0.1em;
         color: #4E463C;
-        /* 段階の区切りとして上だけ広く取り、ラベルと下のブロックの
-           間隔は要素間 gap（1rem）で全段階そろえる。 */
-        margin: 0.85rem 2px 0;
+        /* 段階の区切りとして上を広く取り、番号・ラベルの下にも
+           余白を入れて、次のブロックに張り付かないようにする。 */
+        margin: 0.9rem 2px 0.45rem;
     }
     .pro-step-label::after {
         content: "";
@@ -650,10 +651,11 @@ _PRO_THEME_CSS = """
     }
     /* --- メイン画面のボタン統一（st.button 側） ---
        出力＝1次（濃い塗り）、状態ゾーンの再試行と各セクションの
-       「メインに戻る」＝2次（白＋線）。高さ 3.2rem・角丸 14px で
+       「メインに戻る」＝2次（白＋線）。高さ 3.5rem・角丸 14px で
        アップローダのボタンとそろえる。 */
     .st-key-pro_goto_export button {
-        min-height: 3.2rem;
+        min-height: 3.5rem;
+        padding: 0.85rem 1rem;
         border-radius: 14px !important;
         background: #211D19 !important;
         border: 1px solid #211D19 !important;
@@ -668,7 +670,8 @@ _PRO_THEME_CSS = """
     .st-key-pro_status_zone button,
     .st-key-pro_referral_back button,
     .st-key-pro_account_back button {
-        min-height: 3.2rem;
+        min-height: 3.5rem;
+        padding: 0.85rem 1rem;
         border-radius: 14px !important;
         background: #FFFFFF !important;
         border: 1px solid #D8D2C4 !important;
@@ -2116,10 +2119,12 @@ def render_referral_section() -> None:
         ):
             if targets.get(key):
                 column.link_button(label, targets[key], width="stretch")
-        st.caption(
-            "友達がこのリンクから登録すると、お互いに1ヶ月無料になります"
-            "（招待1人ごとに1ヶ月、最大3ヶ月まで）。"
-        )
+
+
+def _help_expander(label: str, text: str) -> None:
+    """長い説明は常時出さず、「？」を押したときだけ開く。"""
+    with st.expander(f"？ {label}", expanded=False):
+        st.caption(text)
 
 
 def render_free_entry() -> None:
@@ -2226,11 +2231,13 @@ def render_free_entry() -> None:
     un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
     st.markdown(
         '<div class="free-foot"><strong>有料プランなら枚数無制限</strong>'
-        "（月額 500円／年額 5,000円・税込、最初の2ヶ月無料）。"
-        "アカウント登録後、アカウント・設定から決済手段を登録してお申し込みいただけます。"
-        f'「<a href="{html.escape(un_url)}" target="_blank" rel="noopener">金持ちのキャッシュフロー（UN）</a>」'
-        "は別プランです。</div>",
+        "（月額 500円／年額 5,000円・税込、最初の2ヶ月無料）。</div>",
         unsafe_allow_html=True,
+    )
+    _help_expander(
+        "有料プランについて",
+        "アカウント登録後、アカウント・設定から決済手段を登録してお申し込みいただけます。"
+        "「金持ちのキャッシュフロー（UN）」は別プランです。",
     )
     render_legal_toggle("pro_legal_entry")
 
@@ -2552,9 +2559,10 @@ def render_keep_images_status():
     else:
         st.caption("画像同梱：オフ（設定は「登録」タブ）")
         if st.session_state["records"]:
-            st.caption(
+            _help_expander(
+                "画像同梱について",
                 "今回の画像は保存されていません。"
-                "次回は「登録」タブで「画像もZIPに同梱する」をオンにしてから撮影してください。"
+                "次回は「登録」タブで「画像もZIPに同梱する」をオンにしてから撮影してください。",
             )
 
 
@@ -2997,12 +3005,14 @@ if _section == "input":
     # 今月の件数・残りは状態ゾーンのカードに集約した（render_status_zone）。
     if not logged_in:
         # C2: 確認前は「仮登録」であることと、ログインした時点で同期されることを明示する
-        st.caption(
+        st.caption("仮登録中です。明細はこの画面だけに保存されます。")
+        _help_expander(
+            "仮登録について",
             "いまは仮登録（メール確認前）の状態です。明細はこの画面の中だけに保存され、"
             "ブラウザを更新・終了すると消えます。"
             "確認メールのリンクを開いてメンバーログインすると、その時点の明細が UN のクラウドへ"
             "同期され、更新しても残るようになります。"
-            "それまでは区切りごとに「出力」タブから CSV か ZIP で保存しておくと安心です。"
+            "それまでは区切りごとに「出力」タブから CSV か ZIP で保存しておくと安心です。",
         )
     warn_threshold = WARN_LIMIT_WITH_IMAGES if st.session_state["keep_images"] else WARN_LIMIT_TEXT_ONLY
     if total_records >= warn_threshold:
@@ -3143,9 +3153,10 @@ if _section == "export":
             width="stretch",
             key="detail_editor",
         )
-        st.caption(
+        _help_expander(
+            "表の編集について",
             "表を直接編集すると、内容は UN（クラウド）にも自動で反映されます。"
-            "行の削除だけはクラウドに反映されないため、出力前にご確認ください。"
+            "行の削除だけはクラウドに反映されないため、出力前にご確認ください。",
         )
         if not edited.equals(df_view):
             previous = st.session_state["records"]
@@ -3245,17 +3256,18 @@ if _section == "export":
             st.session_state["keep_images"] and st.session_state["zip_bytes"]
         )
         if zip_shown or st.session_state["detail_csv_bytes"]:
-            st.caption(ios_download_note(zip_file=zip_shown))
+            _help_expander("保存方法について", ios_download_note(zip_file=zip_shown))
 
         # 会計ソフト向け仕訳CSV（freee / マネーフォワード / 弥生会計）。
         # 明細CSV は人が見る表、こちらは会計ソフトへそのまま取り込むための
         # 仕訳データ。変換ルールは un_receipt 側（公式形式に準拠）。
         st.markdown("")
         st.markdown("**会計ソフト用CSV（仕訳）**")
-        st.caption(
+        _help_expander(
+            "会計ソフト用CSVについて",
             "お使いの会計ソフトを選ぶと、そのソフトの仕訳インポート形式で"
             "「共有・保存」から保存できます。相手勘定科目は支払方法から自動で入れています"
-            "（現金→現金／クレジットカード→未払金／振込→普通預金など）。"
+            "（現金→現金／クレジットカード→未払金／振込→普通預金など）。",
         )
         journal_format = st.radio(
             "会計ソフト",
@@ -3277,7 +3289,7 @@ if _section == "export":
         )
         if _csv_share_html:
             components.html(_csv_share_html, height=45)
-        st.caption(ios_download_note())
+        _help_expander("保存方法について", ios_download_note())
 
         if st.button("データクリア", width="stretch"):
             st.session_state["records"] = []
@@ -3432,10 +3444,7 @@ if _section == "account":
             "すでにメンバーの方はこちら（ログインして枚数無制限に）",
             expanded=is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT),
         ):
-            st.caption(
-                "金持ちのキャッシュフロー（UN）と同じメールアドレス・パスワードでログインすると、"
-                "データが自動で同期され、登録できる枚数の上限がなくなります。"
-            )
+            st.caption("UNと同じアカウントでログインすると、データが同期され枚数上限がなくなります。")
             fix_auth_autocomplete()
             t_in, t_up = st.tabs(["メンバーログイン", "新規アカウント作成"])
             with t_in:
@@ -3478,10 +3487,7 @@ if _section == "account":
                             except Exception as exc:
                                 st.error(f"登録できませんでした：{auth_error_hint(exc)}")
 
-            st.caption(
-                "レシー撮る有料プラン（月額 500円／年額 5,000円・税込、最初の2ヶ月無料）は、"
-                "アカウント登録・ログイン後、アカウント・設定から決済手段を登録してお申し込みいただけます。"
-            )
+            st.caption("有料プランはログイン後、アカウント・設定から申し込めます。")
 
             render_legal_toggle("pro_legal_checkout")
 
