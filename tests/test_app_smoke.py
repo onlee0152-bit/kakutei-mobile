@@ -336,6 +336,20 @@ def _ui_text(at) -> str:
     return "\n".join(parts)
 
 
+def _open_pro_signup(at):
+    """入口（ログイン主役）から新規会員登録画面を開く。"""
+    next(
+        b for b in at.button if b.label == "FREE 月300件まで 新規会員登録"
+    ).click().run()
+    return at
+
+
+def _open_un_signup(at):
+    """UN 入口（ログイン主役）から新規会員登録画面を開く。"""
+    next(b for b in at.button if b.label == "新規会員登録").click().run()
+    return at
+
+
 def _open_un_section(at, label: str):
     """UN の左ドロワー（☰）を開いて行を選び、そのセクションへ移る。"""
     next(b for b in at.button if b.label == "☰").click().run()
@@ -1212,7 +1226,20 @@ class KakuteiProLoginTest(_AppSmokeBase):
         self.assertIn("レシートを撮るだけ、確定申告。", text)
         self.assertNotIn("撮るだけ確定申告 Pro", text)
         self.assertNotIn("KAKUTEI PRO", text)
-        self.assertIn("確認メールを送る", [b.label for b in at.button])
+        # 入口はログイン主役。新規登録はボタンから開く
+        self.assertIn("メンバーログイン", [b.label for b in at.button])
+        self.assertIn("FREE 月300件まで 新規会員登録", [b.label for b in at.button])
+        self.assertNotIn("確認メールを送る", [b.label for b in at.button])
+        # ヒーローの生 HTML タグが画面に出ていないこと
+        # 空行のあとのインデントで Markdown コードブロック化しないよう、
+        # ヒーロー HTML は行頭から書く（生タグ表示の再発防止）
+        from pathlib import Path
+
+        pro_source = (Path(__file__).resolve().parent.parent / "kakutei_pro.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('\n<div class="pro-photo-sub">', pro_source)
+        self.assertNotIn('\n            <div class="pro-photo-sub">', pro_source)
         # 接続診断（Supabase プロジェクトID・テーブル名）は画面に出さない
         self.assertNotIn("接続診断（アカウント・接続先の確認）", [e.label for e in at.expander])
         self.assertNotIn("接続診断", text)
@@ -1221,9 +1248,7 @@ class KakuteiProLoginTest(_AppSmokeBase):
 
     def test_login_failure_is_explained_in_japanese(self):
         at = self.run_app("kakutei_pro.py", {})
-        # 入口は初めての人向けに新規登録が既定なので、ログインへ切り替える
-        at.segmented_control(key="pro_auth_mode").set_value("ログイン")
-        at.run()
+        # 入口はログイン主役なので、そのままログイン欄が出る
         at.text_input(key="pro_gate_login_form_mail").set_value("member@example.com")
         at.text_input(key="pro_gate_login_form_pw").set_value("wrong-password")
         next(b for b in at.button if b.label == "メンバーログイン").click().run()
@@ -1249,10 +1274,21 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         text = _ui_text(at)
         self.assertIn("FREE ・ 月300件まで", text)
         self.assertIn("確認メールのリンクを開くと使い始められます", text)
+        # 最初の画面はログイン主役。新規登録はボタンだけ置く
+        self.assertEqual(
+            ["メンバーログイン", "FREE 月300件まで 新規会員登録"],
+            [b.label for b in at.button],
+        )
+        self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
+        self.assertNotIn("pro_free_mail", [ti.key for ti in at.text_input])
+        # ボタンを押すと新規会員登録画面が開く
+        _open_pro_signup(at)
+        self.assertEqual([], list(at.exception))
+        text = _ui_text(at)
+        self.assertIn("新規会員登録", text)
         self.assertIn("ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります", text)
-        # 初めての人は「新規登録」が既定で、出るフォームは登録用だけ
-        self.assertEqual(["確認メールを送る"], [b.label for b in at.button])
-        self.assertEqual("新規登録", at.segmented_control(key="pro_auth_mode").value)
+        self.assertIn("確認メールを送る", [b.label for b in at.button])
+        self.assertIn("ログインへ戻る", [b.label for b in at.button])
         # まだ撮影画面（タブ）は出さない
         self.assertEqual([], [t.label for t in at.tabs if t.label in ("登録", "出力")])
         self.assertNotIn("un_transactions", text)
@@ -1260,26 +1296,34 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
 
     def test_entry_toggle_switches_between_signup_and_login(self):
         at = self.run_app("kakutei_pro.py", {})
-        # ログインへ切り替えると登録フォームが消え、ログイン欄だけが出る
-        at.segmented_control(key="pro_auth_mode").set_value("ログイン")
-        at.run()
+        # 最初の画面はログイン欄だけ（登録フォームは出ない）
         self.assertEqual([], list(at.exception))
-        self.assertEqual(["メンバーログイン"], [b.label for b in at.button])
+        self.assertEqual(
+            ["メンバーログイン", "FREE 月300件まで 新規会員登録"],
+            [b.label for b in at.button],
+        )
         input_keys = [ti.key for ti in at.text_input]
         self.assertIn("pro_gate_login_form_mail", input_keys)
         self.assertIn("pro_gate_login_form_pw", input_keys)
         self.assertNotIn("pro_free_mail", input_keys)
-        # 新規登録へ戻すと、登録フォームだけが出る
-        at.segmented_control(key="pro_auth_mode").set_value("新規登録")
-        at.run()
+        # 新規会員登録ボタンを押すと、登録画面だけが出る
+        _open_pro_signup(at)
         self.assertEqual([], list(at.exception))
-        self.assertEqual(["確認メールを送る"], [b.label for b in at.button])
+        self.assertEqual(
+            ["確認メールを送る", "ログインへ戻る"], [b.label for b in at.button]
+        )
         input_keys = [ti.key for ti in at.text_input]
         self.assertIn("pro_free_mail", input_keys)
         self.assertNotIn("pro_gate_login_form_mail", input_keys)
+        # 「ログインへ戻る」でログイン画面に戻る
+        next(b for b in at.button if b.label == "ログインへ戻る").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
+        self.assertNotIn("pro_free_mail", [ti.key for ti in at.text_input])
 
     def test_signup_waits_for_email_confirmation_before_main(self):
         at = self.run_app("kakutei_pro.py", {"_un_test_cookies": {}})
+        _open_pro_signup(at)
         at.text_input(key="pro_free_mail").set_value("NewFree@Example.com")
         at.text_input(key="pro_free_pw").set_value("secret123")
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
@@ -1314,6 +1358,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         )
     def test_registered_email_signup_explains_no_mail_and_login(self):
         at = self.run_app("kakutei_pro.py", {})
+        _open_pro_signup(at)
         at.text_input(key="pro_free_mail").set_value(MEMBER_EMAIL)
         at.text_input(key="pro_free_pw").set_value("secret123")
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
@@ -1328,6 +1373,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
 
     def test_short_password_is_rejected_and_nothing_is_stored(self):
         at = self.run_app("kakutei_pro.py", {})
+        _open_pro_signup(at)
         at.text_input(key="pro_free_mail").set_value("someone@example.com")
         at.text_input(key="pro_free_pw").set_value("123")
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
@@ -1349,11 +1395,15 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         # メールを覚えているだけでは使用権を渡さない。ログイン入口へ戻す。
         self.assertNotIn("FREE 今月残り 300/300 件", text)
         self.assertEqual([], list(at.file_uploader))
-        self.assertEqual("ログイン", at.segmented_control(key="pro_auth_mode").value)
+        self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
+        self.assertNotIn("pro_free_mail", [ti.key for ti in at.text_input])
         self.assertEqual(
             FREE_EMAIL, at.text_input(key="pro_gate_login_form_mail").value
         )
-        self.assertEqual(["メンバーログイン"], [b.label for b in at.button])
+        self.assertEqual(
+            ["メンバーログイン", "FREE 月300件まで 新規会員登録"],
+            [b.label for b in at.button],
+        )
     def test_member_and_logged_in_users_skip_the_entry(self):
         member = self.run_app(
             "kakutei_pro.py",
@@ -1385,6 +1435,7 @@ class ProSignupPlanChoiceTest(_AppSmokeBase):
 
     def test_entry_defaults_to_free_and_shows_comparison(self):
         at = self.run_app("kakutei_pro.py", {})
+        _open_pro_signup(at)
         self.assertEqual([], list(at.exception))
         self.assertEqual("FREE", at.segmented_control(key="pro_signup_plan").value)
         text = _ui_text(at)
@@ -1404,6 +1455,7 @@ class ProSignupPlanChoiceTest(_AppSmokeBase):
 
     def test_standard_signup_waits_for_confirmation_without_checkout(self):
         at = self.run_app("kakutei_pro.py", {"_un_test_cookies": {}})
+        _open_pro_signup(at)
         at.segmented_control(key="pro_signup_plan").set_value("Standard")
         at.run()
         at.text_input(key="pro_free_mail").set_value("standard-hope@example.com")
@@ -1471,7 +1523,8 @@ class ProSignupPlanChoiceTest(_AppSmokeBase):
             },
         )
         self.assertEqual([], list(at.exception))
-        self.assertEqual("ログイン", at.segmented_control(key="pro_auth_mode").value)
+        self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
+        self.assertNotIn("pro_free_mail", [ti.key for ti in at.text_input])
         at.text_input(key="pro_gate_login_form_pw").set_value(GOOD_PASSWORD)
         next(b for b in at.button if b.label == "メンバーログイン").click().run()
         self.assertEqual([], list(at.exception))
@@ -1620,9 +1673,12 @@ class LoginPersistenceTest(_AppSmokeBase):
         cookies = self._cookie("pro_login", MEMBER_EMAIL, "stale-refresh-token")
         at = self.run_app("kakutei_pro.py", {"_un_test_cookies": cookies})
         self.assertEqual([], list(at.exception))
-        self.assertEqual("ログイン", at.segmented_control(key="pro_auth_mode").value)
-        self.assertEqual(["メンバーログイン"], [b.label for b in at.button])
+        self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
         self.assertNotIn("pro_free_mail", [ti.key for ti in at.text_input])
+        self.assertEqual(
+            ["メンバーログイン", "FREE 月300件まで 新規会員登録"],
+            [b.label for b in at.button],
+        )
 
     def test_pro_free_cookie_email_defaults_to_login_and_prefills(self):
         # 無料登録の記憶（FREE_COOKIE）が残っているブラウザでは、
@@ -1630,7 +1686,8 @@ class LoginPersistenceTest(_AppSmokeBase):
         # （通常は pro_free_email の判定で入口自体を飛ばすが、入口が出る場合の既定）
         at = self.run_app("kakutei_pro.py", {"_pro_free_cookie_email": FREE_EMAIL})
         self.assertEqual([], list(at.exception))
-        self.assertEqual("ログイン", at.segmented_control(key="pro_auth_mode").value)
+        self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
+        self.assertNotIn("pro_free_mail", [ti.key for ti in at.text_input])
         self.assertEqual(
             FREE_EMAIL, at.text_input(key="pro_gate_login_form_mail").value
         )
@@ -1639,7 +1696,8 @@ class LoginPersistenceTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {"pro_free_email": FREE_EMAIL})
         self.assertEqual([], list(at.exception))
         self.assertEqual([], list(at.file_uploader))
-        self.assertEqual("ログイン", at.segmented_control(key="pro_auth_mode").value)
+        self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
+        self.assertNotIn("pro_free_mail", [ti.key for ti in at.text_input])
         self.assertNotIn("ブラウザを更新・終了すると消えます", _ui_text(at))
 
 def _jst_day(offset_days: int = 0) -> str:
@@ -2162,6 +2220,7 @@ class EmailConfirmationGateTest(_AppSmokeBase):
     def test_pro_already_registered_success_response_explains_no_mail(self):
         at = self.run_app("kakutei_pro.py", {})
         _STATE["signup_mode"] = "already_registered_success"
+        _open_pro_signup(at)
         at.text_input(key="pro_free_mail").set_value("existing@example.com")
         at.text_input(key="pro_free_pw").set_value("secret123")
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
@@ -2174,8 +2233,6 @@ class EmailConfirmationGateTest(_AppSmokeBase):
     def test_pro_unconfirmed_login_shows_guidance_and_resend(self):
         at = self.run_app("kakutei_pro.py", {})
         _STATE["login_error"] = "Email not confirmed"
-        at.segmented_control(key="pro_auth_mode").set_value("ログイン")
-        at.run()
         at.text_input(key="pro_gate_login_form_mail").set_value("new@example.com")
         at.text_input(key="pro_gate_login_form_pw").set_value("secret123")
         next(b for b in at.button if b.label == "メンバーログイン").click().run()
@@ -2206,6 +2263,7 @@ class EmailConfirmationGateTest(_AppSmokeBase):
 
     def test_un_signup_waits_for_confirmation(self):
         at = self.run_app("un_cashflow.py", {})
+        _open_un_signup(at)
         at.text_input(key="su_email").set_value("new-un@example.com")
         at.text_input(key="su_pw").set_value("secret123")
         at.text_input(key="su_pw2").set_value("secret123")
@@ -2219,6 +2277,7 @@ class EmailConfirmationGateTest(_AppSmokeBase):
     def test_un_already_registered_success_response_explains_no_mail(self):
         at = self.run_app("un_cashflow.py", {})
         _STATE["signup_mode"] = "already_registered_success"
+        _open_un_signup(at)
         at.text_input(key="su_email").set_value("existing@example.com")
         at.text_input(key="su_pw").set_value("secret123")
         at.text_input(key="su_pw2").set_value("secret123")
@@ -2275,6 +2334,7 @@ class EmailConfirmationGateTest(_AppSmokeBase):
             },
             query_params={"ref": "K7QM2345"},
         )
+        _open_un_signup(at)
         at.text_input(key="su_email").set_value("invited@example.com")
         at.text_input(key="su_pw").set_value("secret123")
         at.text_input(key="su_pw2").set_value("secret123")

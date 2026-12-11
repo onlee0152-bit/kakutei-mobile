@@ -89,14 +89,15 @@ class TypographyScaleTest(unittest.TestCase):
 
     def test_auth_selection_is_visually_explicit(self):
         pro = (REPO / "kakutei_pro.py").read_text(encoding="utf-8")
-        self.assertIn('.st-key-pro_auth_mode [data-testid="stButtonGroup"]', pro)
+        self.assertIn('.st-key-pro_signup_plan [data-testid="stButtonGroup"]', pro)
+        self.assertIn(".pro-entry-divider", pro)
         self.assertIn('button[data-variant="segmented_control"][data-selected]', pro)
         self.assertIn('button[data-variant="segmented_control"][aria-pressed="true"]', pro)
         self.assertIn("background: #211D19 !important", pro)
 
         un = (REPO / "un_cashflow.py").read_text(encoding="utf-8")
-        self.assertIn('key="un_auth_tabs"', un)
-        self.assertIn('.st-key-un_auth_tabs [data-testid="stTab"][aria-selected="false"]', un)
+        self.assertIn('key="un_entry_open_signup"', un)
+        self.assertIn(".un-entry-divider", un)
         self.assertIn('.stTabs [data-testid="stTab"][aria-selected="true"]', un)
         self.assertIn("background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%)", un)
 
