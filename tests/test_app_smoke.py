@@ -1378,7 +1378,7 @@ class LoginPersistenceTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("UN Member", text)
-        self.assertIn("UN メンバーシップ有効中", text)
+        self.assertIn("レシー撮る メンバーシップ有効中", text)
 
     def test_pro_expired_cookie_defaults_entry_to_login(self):
         # ログイン Cookie はあるが失効していた人＝登録済みの人。
