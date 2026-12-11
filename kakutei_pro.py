@@ -601,6 +601,24 @@ _PRO_THEME_CSS = """
         flex: 1;
         border-top: 1px solid #D8D2C4;
     }
+    /* ロゴ画像が読めないときの入口タイトル（ロゴの代わり） */
+    .pro-entry-brand {
+        text-align: center;
+        font-size: var(--un-fs-note, 0.85rem);
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: #8A6D3B;
+        margin-top: 10px;
+    }
+    .pro-entry-title {
+        text-align: center;
+        font-size: 1.9rem;
+        font-weight: 800;
+        color: #211D19;
+        margin: 2px 0 18px;
+    }
+    /* 登録画面の下部に置く説明ブロックとの間隔 */
+    .pro-signup-intro { margin-top: 26px; }
 
     /* --- 新規登録時の FREE / Standard 比較カード（選択中を強調） --- */
     .pro-plan-grid {
@@ -2933,28 +2951,22 @@ def render_signup_plan_choice(key: str) -> str:
     return choice
 
 
-def render_free_entry() -> None:
-    """無料入口。メール確認が完了してから「月300件」の無料枠を始める。"""
-    fix_auth_autocomplete()
-    # 入口は縦型メインロゴを大きく置く（スペース上きつければ横型へ）。
-    # ロゴが読めない場合は写真ヒーロー内の文字タイトルに戻す。
-    _entry_logo = _pro_logo_html("vertical", "pro-logo-vertical", "")
-    _entry_title = (
-        ""
-        if _entry_logo
-        else '<div class="pro-photo-brand">確定申告 × UN</div>'
-        '<div class="pro-photo-title">レシー撮る</div>'
-    )
-    # 注意: この HTML は行頭インデントなしで書く。空行（ロゴのみで
-    # _entry_title が空のとき）のあとに4スペース以上インデントした行が
-    # 続くと Markdown のコードブロック扱いになり、生タグが画面に出る
-    # （2026-12-11 実画面）。
+def _render_pro_signup_intro(entry_title: str) -> None:
+    """新規会員登録画面の中に置く説明（写真ヒーロー＋3ステップ＋注記）。
+
+    最初の画面はロゴ＋ログイン＋FREEボタンだけに絞る（2026-12-11 Kim 指示）。
+    説明はすべて FREE ボタンの先（登録画面）へ移し、登録フォームの下に置く。
+    注意: この HTML は行頭インデントなしで書く。空行（ロゴのみで
+    entry_title が空のとき）のあとに4スペース以上インデントした行が
+    続くと Markdown のコードブロック扱いになり、生タグが画面に出る
+    （2026-12-11 実画面）。
+    """
     st.markdown(
-        f"""{_entry_logo}
+        f"""<div class="pro-signup-intro">
 <div class="pro-photo-hero">
 <div class="pro-photo-badge">{html.escape(monthly_free_badge_text(FREE_MONTHLY_LIMIT))}</div>
 <div class="pro-photo-body">
-{_entry_title}
+{entry_title}
 <div class="pro-photo-sub">レシートを撮るだけ、確定申告。<br>日付・店名・金額まで、その場で明細になります。</div>
 </div>
 </div>
@@ -2976,9 +2988,37 @@ def render_free_entry() -> None:
 </div>
 </div>
 <div class="free-note">登録後、確認メールのリンクを開くと使い始められます。FREEはクレジットカード不要で月{FREE_MONTHLY_LIMIT}件まで（毎月1日・日本時間にリセット）。Standardを選んだ方は、確認とログインのあと最終確認へ進みます。</div>
+</div>
 """,
         unsafe_allow_html=True,
     )
+
+
+def render_free_entry() -> None:
+    """無料入口。メール確認が完了してから「月300件」の無料枠を始める。
+
+    最初の画面はロゴ＋ログイン＋「FREE 月300件まで 新規会員登録」ボタン
+    だけ。ヒーロー写真・3ステップ・説明文は登録画面の中へ移した
+    （2026-12-11 Kim 指示）。
+    """
+    fix_auth_autocomplete()
+    # 入口は縦型メインロゴを大きく置く（スペース上きつければ横型へ）。
+    # ロゴが読めない場合は文字タイトルをロゴの代わりに置く。
+    _entry_logo = _pro_logo_html("vertical", "pro-logo-vertical", "")
+    _entry_title = (
+        ""
+        if _entry_logo
+        else '<div class="pro-photo-brand">確定申告 × UN</div>'
+        '<div class="pro-photo-title">レシー撮る</div>'
+    )
+    if _entry_logo:
+        st.markdown(_entry_logo, unsafe_allow_html=True)
+    else:
+        st.markdown(
+            '<div class="pro-entry-brand">確定申告 × UN</div>'
+            '<div class="pro-entry-title">レシー撮る</div>',
+            unsafe_allow_html=True,
+        )
 
     if pending_referral_code():
         st.info(
@@ -3028,6 +3068,37 @@ def render_free_entry() -> None:
         if st.button("ログインへ戻る", key="pro_entry_back_to_login", width="stretch"):
             st.session_state["_pro_entry_view"] = "login"
             st.rerun()
+        # 説明（ヒーロー・3ステップ・プラン注記）は登録画面の中だけに出す。
+        # フォームが埋もれないよう、フォームと戻る導線の下に置く。
+        _render_pro_signup_intro(_entry_title)
+        st.markdown(
+            f'<div class="free-foot">FREE：月{FREE_MONTHLY_LIMIT}件まで'
+            f'　／　<strong>Standard：月{PAID_MONTHLY_LIMIT:,}件まで</strong>'
+            "（月額 500円／年額 5,000円・税込）。</div>",
+            unsafe_allow_html=True,
+        )
+        _help_expander(
+            "Standardについて",
+            "新規登録時にStandardを選ぶと、メール確認とログインのあとに"
+            "お申し込み前の最終確認へ進みます。FREEで登録した方も、"
+            "アカウント・設定からいつでもお申し込みいただけます。"
+            "「UN | 金持ちのキャッシュフロー」は別プランです。",
+        )
+        valid_codes = get_valid_passcodes()
+        if valid_codes:
+            with st.expander("招待パスコードをお持ちの方"):
+                entered_code = st.text_input(
+                    "招待パスコード", type="password", key="unlock_code_entry_input"
+                )
+                if st.button("パスコードを有効化", key="unlock_code_entry", width="stretch"):
+                    if entered_code.strip() in valid_codes:
+                        st.session_state["is_pro"] = True
+                        st.session_state["pro_plan_label"] = "Standard有効中（パスコード認証）"
+                        st.session_state["pro_membership_kind"] = MEMBERSHIP_PASSCODE
+                        st.session_state["last_status"] = ("success", "Standardを有効化しました。")
+                        st.rerun()
+                    else:
+                        st.error("パスコードが一致しません。")
     else:
         render_member_login_form("pro_gate_login_form", prefill_email=saved_free_email)
         st.markdown(
@@ -3042,35 +3113,8 @@ def render_free_entry() -> None:
             st.session_state["_pro_entry_view"] = "signup"
             st.rerun()
 
-    un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
-    st.markdown(
-        f'<div class="free-foot">FREE：月{FREE_MONTHLY_LIMIT}件まで'
-        f'　／　<strong>Standard：月{PAID_MONTHLY_LIMIT:,}件まで</strong>'
-        "（月額 500円／年額 5,000円・税込）。</div>",
-        unsafe_allow_html=True,
-    )
-    _help_expander(
-        "Standardについて",
-        "新規登録時にStandardを選ぶと、メール確認とログインのあとに"
-        "お申し込み前の最終確認へ進みます。FREEで登録した方も、"
-        "アカウント・設定からいつでもお申し込みいただけます。"
-        "「UN | 金持ちのキャッシュフロー」は別プランです。",
-    )
-    valid_codes = get_valid_passcodes()
-    if valid_codes:
-        with st.expander("招待パスコードをお持ちの方"):
-            entered_code = st.text_input(
-                "招待パスコード", type="password", key="unlock_code_entry_input"
-            )
-            if st.button("パスコードを有効化", key="unlock_code_entry", width="stretch"):
-                if entered_code.strip() in valid_codes:
-                    st.session_state["is_pro"] = True
-                    st.session_state["pro_plan_label"] = "Standard有効中（パスコード認証）"
-                    st.session_state["pro_membership_kind"] = MEMBERSHIP_PASSCODE
-                    st.session_state["last_status"] = ("success", "Standardを有効化しました。")
-                    st.rerun()
-                else:
-                    st.error("パスコードが一致しません。")
+    # 最初の画面はここまで（ロゴ＋ログイン＋FREEボタン）。規約だけは
+    # ログイン前でも開けるよう最小限残す。
     render_legal_toggle("pro_legal_entry")
 
 

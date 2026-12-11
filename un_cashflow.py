@@ -1050,6 +1050,26 @@ _UN_THEME_CSS = """
         flex: 1;
         border-top: 1px solid rgba(200, 169, 107, 0.28);
     }
+    /* 入口タイトル（最初の画面はタイトル＋ログイン＋新規ボタンだけ） */
+    .un-entry-brand {
+        text-align: center;
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 30px;
+        font-weight: 700;
+        letter-spacing: 0.34em;
+        text-indent: 0.34em;
+        color: var(--gold-bright);
+        margin: 18px 0 2px;
+    }
+    .un-entry-subtitle {
+        text-align: center;
+        font-size: 1.05rem;
+        font-weight: 700;
+        color: var(--text-main, #F3EAD8);
+        margin: 0 0 22px;
+    }
+    /* 登録画面の下部に置く説明ブロックとの間隔 */
+    .un-signup-intro { margin-top: 26px; }
 
     /* --- 上部バー（1行：左に☰・真ん中にブランド・右に招待） ---
        レシー撮ると同じシェル。ボタンは小さなクロムとして統一体系の
@@ -3317,15 +3337,22 @@ elif st.session_state.get("un_pending_email_confirmation"):
     st.stop()
 
 if not st.session_state["user_email"] or not st.session_state["access_token"]:
-    st.markdown(hero_html(), unsafe_allow_html=True)
+    # 最初の画面はタイトル＋ログイン＋新規会員登録ボタンだけに絞る
+    # （レシー撮ると同じ原則、2026-12-11 Kim 指示）。写真ヒーローと
+    # 説明は新規会員登録画面の中へ移した。
+    _un_entry_view = st.session_state.get("_un_entry_view", "login")
+    if _un_entry_view != "signup":
+        st.markdown(
+            '<div class="un-entry-brand">UN</div>'
+            '<div class="un-entry-subtitle">金持ちのキャッシュフロー</div>',
+            unsafe_allow_html=True,
+        )
     if st.query_params.get("verified") == "1":
         st.success("メールアドレスの確認が完了しました。下のフォームからログインしてください。")
     _login_note = st.session_state.get("_un_login_note", "")
     if _login_note:
         st.info(_login_note)
-    # 入口はログイン主役（レシー撮ると同じ原則）。新規登録はボタンから
-    # 開く別画面にする。
-    _un_entry_view = st.session_state.get("_un_entry_view", "login")
+    # 入口はログイン主役。新規登録はボタンから開く別画面にする。
     if _un_entry_view != "signup":
         with st.form("login_form"):
             # key は fix_auth_autocomplete() が DOM でログイン欄を見分けるために付ける
@@ -3418,6 +3445,18 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
         if st.button("ログインへ戻る", key="un_entry_back_to_login", width="stretch"):
             st.session_state["_un_entry_view"] = "login"
             st.rerun()
+        # 説明（写真ヒーロー等）は登録画面の中だけに出す。フォームが
+        # 埋もれないよう、フォームと戻る導線の下に置く。
+        st.markdown(
+            f'<div class="un-signup-intro">{hero_html()}</div>',
+            unsafe_allow_html=True,
+        )
+        st.caption("共用端末では、使い終わりにログアウトしてください。")
+        _help_expander(
+            "ログイン状態について",
+            "このブラウザは30日間ログインしたまま開けます（別の端末では再ログインが必要です）。"
+            "共用の端末では、使い終わりに「ログアウト」を押してください。",
+        )
     else:
         st.markdown(
             '<div class="un-entry-divider"><span>はじめての方</span></div>',
@@ -3428,34 +3467,30 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
         ):
             st.session_state["_un_entry_view"] = "signup"
             st.rerun()
-    with st.expander("パスワードを忘れた方"):
-        st.caption(
-            "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
-            "メールを開いたあとは、この画面でログインし直し、「設定」の"
-            "「パスワード変更」から新しいパスワードに変えてください。"
-        )
-        _reset_email = st.text_input(
-            "メールアドレス", placeholder="example@gmail.com", key="un_pw_reset_email"
-        )
-        if st.button("再設定メールを送る", key="un_pw_reset_send", width="stretch"):
-            if "@" not in str(_reset_email or ""):
-                st.warning("正しいメールアドレスを入力してください。")
-            else:
-                try:
-                    sb_send_password_reset(_reset_email)
-                    st.success(
-                        "再設定のご案内メールを送りました。届かない場合は、迷惑メールフォルダもご確認ください。"
-                    )
-                except Exception as exc:
-                    st.error(f"送信できませんでした：{auth_error_hint(exc)}")
+    if _un_entry_view != "signup":
+      with st.expander("パスワードを忘れた方"):
+          st.caption(
+              "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
+              "メールを開いたあとは、この画面でログインし直し、「設定」の"
+              "「パスワード変更」から新しいパスワードに変えてください。"
+          )
+          _reset_email = st.text_input(
+              "メールアドレス", placeholder="example@gmail.com", key="un_pw_reset_email"
+          )
+          if st.button("再設定メールを送る", key="un_pw_reset_send", width="stretch"):
+              if "@" not in str(_reset_email or ""):
+                  st.warning("正しいメールアドレスを入力してください。")
+              else:
+                  try:
+                      sb_send_password_reset(_reset_email)
+                      st.success(
+                          "再設定のご案内メールを送りました。届かない場合は、迷惑メールフォルダもご確認ください。"
+                      )
+                  except Exception as exc:
+                      st.error(f"送信できませんでした：{auth_error_hint(exc)}")
+    # 規約だけはログイン前でも開けるよう最小限残す。
     with st.expander("利用規約・プライバシー・解約条件"):
         st.markdown(legal_markdown())
-    st.caption("共用端末では、使い終わりにログアウトしてください。")
-    _help_expander(
-        "ログイン状態について",
-        "このブラウザは30日間ログインしたまま開けます（別の端末では再ログインが必要です）。"
-        "共用の端末では、使い終わりに「ログアウト」を押してください。",
-    )
     render_pending_deletes()  # 「ログアウトした」等で消す予約があれば、ここで実行する
     st.stop()
 
