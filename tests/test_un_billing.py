@@ -150,7 +150,7 @@ class PlanAndCheckoutTest(unittest.TestCase):
         self.assertEqual(get_plan(APP_UN, "month").amount_jpy, 880)
         self.assertEqual(get_plan(APP_UN, "year").amount_jpy, 8800)
 
-    def test_checkout_params_use_inline_price_and_60_day_trial(self):
+    def test_reshitoru_checkout_params_use_inline_price_without_trial(self):
         plan = get_plan(APP_RESHITORU, "year")
         params = build_checkout_params(
             plan,
@@ -160,7 +160,8 @@ class PlanAndCheckoutTest(unittest.TestCase):
         self.assertEqual(params["mode"], "subscription")
         self.assertEqual(params["payment_method_collection"], "always")
         self.assertEqual(params["customer_email"], "user@example.com")
-        self.assertEqual(params["subscription_data"]["trial_period_days"], 60)
+        self.assertNotIn("trial_period_days", params["subscription_data"])
+        self.assertEqual(params["metadata"]["billing_terms"], "paid_1000_per_month_cancel_at_period_end")
         self.assertEqual(params["metadata"]["app"], APP_RESHITORU)
         self.assertEqual(params["subscription_data"]["metadata"]["user_email"], "user@example.com")
         price_data = params["line_items"][0]["price_data"]
@@ -215,10 +216,35 @@ class PlanAndCheckoutTest(unittest.TestCase):
         self.assertTrue(checkout_success_url("https://a.example/", APP_UN).startswith("https://a.example/?"))
         self.assertIn("billing_app=reshitoru", checkout_cancel_url("https://a.example", APP_RESHITORU))
 
-    def test_confirmation_lines_state_price_trial_auto_charge_and_deadline(self):
+    def test_un_checkout_params_keep_60_day_trial(self):
+        params = build_checkout_params(
+            get_plan(APP_UN, "month"),
+            email="user@example.com",
+            app_url="https://un.example",
+        )
+        self.assertEqual(params["subscription_data"]["trial_period_days"], 60)
+        self.assertEqual(
+            params["metadata"]["billing_terms"], "trial_60d_cancel_deadline_15d"
+        )
+
+    def test_reshitoru_confirmation_lines_state_immediate_charge_and_limit(self):
         start = datetime(2026, 12, 11, tzinfo=UTC)
         text = "\n".join(confirmation_lines(get_plan(APP_RESHITORU, "month"), start_at=start))
         self.assertIn("月額 500円（税込）", text)
+        self.assertIn("無料プランは月300件まで", text)
+        self.assertIn("有料プランでは月1,000件まで", text)
+        self.assertIn("無料体験はありません", text)
+        self.assertIn("初回料金 500円（税込）は、お申し込み時", text)
+        self.assertIn("に課金されます", text)
+        self.assertIn("解約はいつでも申請できます", text)
+        self.assertIn("更新課金日の7日前", text)
+        self.assertNotIn("2ヶ月", text)
+        self.assertNotIn("15日前", text)
+
+    def test_un_confirmation_lines_state_trial_auto_charge_and_deadline(self):
+        start = datetime(2026, 12, 11, tzinfo=UTC)
+        text = "\n".join(confirmation_lines(get_plan(APP_UN, "month"), start_at=start))
+        self.assertIn("月額 880円（税込）", text)
         self.assertIn("最初の2ヶ月間（60日間）は無料", text)
         self.assertIn("自動で課金", text)
         self.assertIn("課金日の15日前", text)
@@ -329,10 +355,25 @@ class CancellationTest(unittest.TestCase):
     def test_yearly_after_deadline_ends_one_year_after_charge(self):
         charge_at = datetime(2028, 2, 29, 12, tzinfo=UTC)
         snapshot = subscription_snapshot(
-            make_sub(app=APP_RESHITORU, interval="year", status="active", period_end=charge_at)
+            make_sub(app=APP_UN, interval="year", status="active", period_end=charge_at)
         )
         decision = cancellation_decision(snapshot, requested_at=charge_at - timedelta(days=1))
         self.assertEqual(decision.effective_at, datetime(2029, 2, 28, 12, tzinfo=UTC))
+
+    def test_reshitoru_cancels_anytime_effective_at_period_end(self):
+        charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
+        snapshot = subscription_snapshot(
+            make_sub(app=APP_RESHITORU, status="active", period_end=charge_at)
+        )
+        self.assertIsNone(snapshot.cancellation_deadline)
+        # 課金日の前日でも、次回課金なしで期間末に効力が生じる
+        decision = cancellation_decision(
+            snapshot, requested_at=charge_at - timedelta(days=1)
+        )
+        self.assertEqual(decision.action, "cancel_at_period_end")
+        self.assertFalse(decision.next_charge_will_occur)
+        self.assertEqual(decision.effective_at, charge_at)
+        self.assertIn("更新課金は行われず", decision.message())
 
     def test_request_cancellation_records_requested_at_in_metadata(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
@@ -377,6 +418,16 @@ class NoticeScheduleTest(unittest.TestCase):
         self.assertEqual(notices[1].scheduled_at, charge_at - timedelta(days=7))
         self.assertEqual(notices[0].email, "user@example.com")
         self.assertEqual(notices[0].amount_jpy, 880)
+
+    def test_reshitoru_schedule_has_only_d7_reminder(self):
+        charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
+        snapshot = subscription_snapshot(
+            make_sub(app=APP_RESHITORU, status="active", period_end=charge_at)
+        )
+        notices = notice_schedule(snapshot)
+        self.assertEqual([n.kind for n in notices], ["charge_reminder"])
+        self.assertEqual(notices[0].scheduled_at, charge_at - timedelta(days=7))
+        self.assertEqual(notices[0].amount_jpy, 500)
 
     def test_due_and_upcoming_targets(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)

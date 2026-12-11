@@ -579,7 +579,7 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         text = _ui_text(at)
 
         # メール登録ずみの無料ユーザーのステータス（残り件数は「今月」の登録数で数える）
-        self.assertIn("無料お試し 今月残り 300/300 件", text)
+        self.assertIn("無料プラン 今月残り 300/300 件", text)
         self.assertIn("メール登録済み", text)
         self.assertIn("レシー撮る", text)
         self.assertNotIn("撮るだけ確定申告 Pro", text)
@@ -604,7 +604,7 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertIn("「金持ちのキャッシュフロー（UN）」を使うと、撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わり", text)
         self.assertIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
         self.assertIn(
-            "すでにメンバーの方はこちら（ログインして枚数無制限に）",
+            "すでにアカウントをお持ちの方はこちら（ログイン）",
             [e.label for e in at.expander],
         )
         self.assertIn("メンバーログイン", [t.label for t in at.tabs])
@@ -1093,7 +1093,7 @@ class KakuteiProLoginTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         # 最初の画面は「メールで登録して無料300件」の入口
-        self.assertIn("無料お試し ・ 月300件まで", text)
+        self.assertIn("無料プラン ・ 月300件まで", text)
         # 入口のヒーローも新しいサービス名「レシー撮る」で出す
         self.assertIn("レシー撮る", text)
         self.assertIn("レシートを撮るだけ、確定申告。", text)
@@ -1134,7 +1134,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し ・ 月300件まで", text)
+        self.assertIn("無料プラン ・ 月300件まで", text)
         self.assertIn("メールで登録すると、次回からも続けられます", text)
         self.assertIn("ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります", text)
         # 初めての人は「新規登録」が既定で、出るフォームは登録用だけ
@@ -1193,7 +1193,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
             "redirect_to=https%3A%2F%2Fkakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app%2F%3Fverified%3D1",
             _STATE["signups"][0],
         )
-        self.assertIn("無料お試し 今月残り 300/300 件 ・ メール登録済み", text)
+        self.assertIn("無料プラン 今月残り 300/300 件 ・ メール登録済み", text)
         # 作業台が開き、既定の「登録」セクションが見えている（☰ と「出力」ボタン）
         self.assertIn("☰", [b.label for b in at.button])
         self.assertIn("出力", [b.label for b in at.button])
@@ -1208,8 +1208,8 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
 
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("は登録済みでした。無料お試しをそのまま使えます", text)
-        self.assertIn("無料お試し 今月残り 300/300 件", text)
+        self.assertIn("は登録済みでした。無料プランをそのまま使えます", text)
+        self.assertIn("無料プラン 今月残り 300/300 件", text)
 
     def test_short_password_is_rejected_and_nothing_is_stored(self):
         at = self.run_app("kakutei_pro.py", {})
@@ -1231,7 +1231,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         )
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し 今月残り 300/300 件", text)
+        self.assertIn("無料プラン 今月残り 300/300 件", text)
         self.assertNotIn("無料ではじめる", [b.label for b in at.button])
 
     def test_member_and_logged_in_users_skip_the_entry(self):
@@ -1452,8 +1452,8 @@ class ProMonthlyFreeLimitTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", self._free_state(300, _jst_month()))
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し 今月残り 0/300 件", text)
-        self.assertIn("今月の無料お試し（月300件）に達しました", text)
+        self.assertIn("無料プラン 今月残り 0/300 件", text)
+        self.assertIn("今月の無料プラン（月300件）に達しました", text)
         # 上限に達した月は、撮影・選択の口を出さない
         self.assertEqual([], list(at.file_uploader))
 
@@ -1462,16 +1462,16 @@ class ProMonthlyFreeLimitTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", self._free_state(10, _jst_month()))
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し 今月残り 290/300 件", text)
-        self.assertNotIn("今月の無料お試し（月300件）に達しました", text)
+        self.assertIn("無料プラン 今月残り 290/300 件", text)
+        self.assertNotIn("今月の無料プラン（月300件）に達しました", text)
         self.assertTrue(len(at.file_uploader) > 0)
 
     def test_previous_month_usage_resets_to_300(self):
         at = self.run_app("kakutei_pro.py", self._free_state(300, _jst_month(-1)))
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("無料お試し 今月残り 300/300 件", text)
-        self.assertNotIn("今月の無料お試し（月300件）に達しました", text)
+        self.assertIn("無料プラン 今月残り 300/300 件", text)
+        self.assertNotIn("今月の無料プラン（月300件）に達しました", text)
         self.assertTrue(len(at.file_uploader) > 0)
 
     def test_members_are_not_limited(self):
@@ -1489,7 +1489,7 @@ class ProMonthlyFreeLimitTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("UN メンバーシップ有効中", text)
-        self.assertNotIn("今月の無料お試し（月300件）に達しました", text)
+        self.assertNotIn("今月の無料プラン（月300件）に達しました", text)
         self.assertTrue(len(at.file_uploader) > 0)
 
 
@@ -1538,7 +1538,7 @@ class ProStatusZoneTest(_AppSmokeBase):
         self.assertIn('class="pro-usage-bar"', text)
         self.assertNotIn("3 出力", [b.label for b in at.button])
 
-        # 会員は無制限なので使用量バーは出さない
+        # 有料会員も月1,000件上限の使用量バーを出す（n/1,000）
         state = dict(self.FREE_USER)
         state.update(
             {
@@ -1551,7 +1551,10 @@ class ProStatusZoneTest(_AppSmokeBase):
         )
         at = self.run_app("kakutei_pro.py", state)
         self.assertEqual([], list(at.exception))
-        self.assertNotIn('class="pro-usage-bar"', _ui_text(at))
+        member_text = _ui_text(at)
+        self.assertIn('class="pro-usage-bar"', member_text)
+        self.assertIn("/1,000 件", member_text)
+        self.assertNotIn("枚数無制限", member_text)
 
 
 class ProReferralTest(_AppSmokeBase):
@@ -1640,11 +1643,11 @@ class ProReferralTest(_AppSmokeBase):
         # 招待コードは1回だけ使う
         self.assertEqual([{"p_code": "K7QM2345"}], _STATE["claims"])
         self.assertIn("友達紹介の特典を受け取りました", text)
-        # 体験中は UN メンバーと同じく枚数無制限
+        # 紹介体験中は有料会員扱い（月1,000件まで）
         self.assertTrue(at.session_state["is_pro"])
         self.assertIn("UN Member", text)
         self.assertIn("友達紹介トライアル 残り", text)
-        self.assertNotIn("今月の無料お試し（月300件）に達しました", text)
+        self.assertNotIn("今月の無料プラン（月300件）に達しました", text)
 
     def test_self_referral_is_rejected(self):
         at = self.run_app(

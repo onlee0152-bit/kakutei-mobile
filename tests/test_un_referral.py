@@ -19,6 +19,7 @@ from un_common import (
 from un_referral import (
     FREE_DAILY_LIMIT,
     FREE_MONTHLY_LIMIT,
+    PAID_MONTHLY_LIMIT,
     bump_monthly_usage,
     bump_usage,
     claim,
@@ -119,6 +120,7 @@ class MonthlyLimitTest(unittest.TestCase):
 
     def test_limit_is_300_and_daily_stays_10_for_un(self):
         self.assertEqual(FREE_MONTHLY_LIMIT, 300)
+        self.assertEqual(PAID_MONTHLY_LIMIT, 1000)
         # UN 側の日割りは据え置き（同じモジュールを共有するため壊さない）
         self.assertEqual(FREE_DAILY_LIMIT, 10)
 
@@ -173,14 +175,17 @@ class MonthlyLimitTest(unittest.TestCase):
         self.assertEqual(count_registered_this_month(rows, NOW), 3)
 
     def test_status_texts(self):
-        self.assertEqual(monthly_status_text(120), "無料お試し 今月残り 180/300 件")
+        self.assertEqual(monthly_status_text(120), "無料プラン 今月残り 180/300 件")
         self.assertEqual(
             monthly_status_text(0, suffix=" ・ UN自動同期中"),
-            "無料お試し 今月残り 300/300 件 ・ UN自動同期中",
+            "無料プラン 今月残り 300/300 件 ・ UN自動同期中",
         )
-        self.assertEqual(monthly_free_badge_text(), "無料お試し ・ 月300件まで")
+        self.assertEqual(monthly_free_badge_text(), "無料プラン ・ 月300件まで")
         self.assertIn("月300件", monthly_limit_reached_text())
+        self.assertIn("有料プラン", monthly_limit_reached_text())
         self.assertIn("毎月1日（日本時間）", monthly_limit_reached_text())
+        paid_text = monthly_limit_reached_text(1000, paid=True)
+        self.assertIn("有料プラン上限（月1,000件）", paid_text)
 
 
 class ReferralCodeTest(unittest.TestCase):
