@@ -20,19 +20,32 @@ if [ -n "${THEME_FILE:-}" ]; then
 fi
 
 echo "[start] app=${APP_FILE} port=${PORT}"
-# xsrfCookieSameSite=none は必須: 両アプリともホーム画面シェル
-# (onlee0152-bit.github.io) の iframe 内で開かれるため、既定の Lax では
-# XSRF Cookie が送られず st.file_uploader のアップロードがサーバーに届かない
-# (2026-12-11 実機で確認)。XSRF トークン検証自体は有効のまま。
-# xsrfCookiePartitioned は付けない: Safari 18.5〜26.1 が Partitioned 付き
-# Cookie を拒否し、iPhone で逆にアップロードが失敗するため。
+# XSRF 保護は無効化する (2026-12-11 判断):
+# 両アプリともホーム画面シェル (onlee0152-bit.github.io) の iframe 内で
+# 開かれるため、XSRF Cookie が第三者 Cookie 扱いになる。
+# xsrfCookieSameSite=none を入れても iPhone 実機ではアップロードが
+# XSRF 検証で弾かれ続け (iOS の第三者 Cookie ブロック)、
+# st.file_uploader の撮影・選択がサーバーに届かなかった。
+# シェルを経由しない導線への切替は公開形態の変更になるため、
+# まずは保護を切ってアップロードを通す。
+#
+# セキュリティ上の影響:
+# - Streamlit の XSRF トークン検証 (Cookie とヘッダーの一致) が無くなる。
+#   防御は CORS 設定と、アプリ側の認証に依る形になる。
+# - 認証自体は Supabase の access/refresh トークンで守られ、トークンは
+#   localStorage ミラー + Cookie で保持される。攻撃者サイトはトークン値を
+#   読めないため、被害者の認証済みセッションとして操作を偽造することは
+#   できない (トークンなしの要求は未ログインセッションになる)。
+# - 残るリスクは、認証を伴わない範囲での cross-site な要求
+#   (アップロード試行等) をブラウザ側で止める層が薄くなること。
+# 将来シェルを同一ドメイン化するか Flutter アプリへ移行したら、
+# --server.enableXsrfProtection true に戻すこと。
 exec python3 -m streamlit run "${APP_FILE}" \
   --server.port "${PORT}" \
   --server.address 0.0.0.0 \
   --server.headless true \
   --server.fileWatcherType none \
   --server.enableCORS true \
-  --server.enableXsrfProtection true \
-  --server.xsrfCookieSameSite none \
+  --server.enableXsrfProtection false \
   --browser.gatherUsageStats false \
   ${THEME_ARGS[@]+"${THEME_ARGS[@]}"}
