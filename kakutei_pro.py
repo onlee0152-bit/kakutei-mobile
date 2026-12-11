@@ -37,16 +37,22 @@ from un_common import (
     dedupe_row_hashes,
     ios_download_note,
     legal_markdown,
-    lookup_membership,
     make_row_hash,
     membership_portal_note,
     normalize_date,
     ocr_error_is_busy,
-    parse_id_list,
     parse_yen,
     records_signature,
     safe_email_html,
     transaction_patch_payload,
+)
+from un_billing import (
+    APP_RESHITORU,
+    configured_price_ids,
+    lookup_billing_subscription,
+    membership_status_label,
+    render_cancellation_controls,
+    render_checkout_offer,
 )
 from un_receipt import (
     JOURNAL_CSV_FORMATS,
@@ -1091,15 +1097,6 @@ def maybe_claim_referral() -> None:
         mark_session_cookie_deleted(REF_COOKIE)
 
 
-def build_checkout_url(base_url: str, email: str = "") -> str:
-    if not base_url:
-        return ""
-    if not email:
-        return base_url
-    sep = "&" if "?" in base_url else "?"
-    return f"{base_url}{sep}prefilled_email={urllib.parse.quote(normalize_email(email))}"
-
-
 def get_admin_emails() -> set[str]:
     """管理者メールは Secrets の ADMIN_EMAILS のみで管理する。"""
     emails: set[str] = set()
@@ -1134,14 +1131,31 @@ def get_valid_passcodes() -> list[str]:
     return codes
 
 
-def get_membership_price_ids() -> list[str]:
-    """Secrets の STRIPE_PRICE_IDS（カンマ区切り）。未設定なら空 list（従来互換）。"""
-    return parse_id_list(get_secret("STRIPE_PRICE_IDS"))
+def fetch_pro_billing_snapshot(email: str):
+    """レシー撮る単体の Stripe 契約を引く（UN の契約とは混ぜない）。"""
+    api_key = get_secret("STRIPE_SECRET_KEY")
+    if not api_key or stripe is None:
+        return None
+    snapshot = lookup_billing_subscription(
+        stripe,
+        api_key,
+        app=APP_RESHITORU,
+        email=normalize_email(email),
+        price_ids=configured_price_ids(APP_RESHITORU, get_secret),
+        product_ids=(),
+    )
+    st.session_state["pro_billing_snapshot"] = snapshot
+    return snapshot
 
 
-def get_membership_product_ids() -> list[str]:
-    """Secrets の STRIPE_PRODUCT_IDS（カンマ区切り）。未設定なら空 list（従来互換）。"""
-    return parse_id_list(get_secret("STRIPE_PRODUCT_IDS"))
+def current_pro_billing_snapshot(email: str):
+    snapshot = st.session_state.get("pro_billing_snapshot")
+    if snapshot is not None and normalize_email(getattr(snapshot, "email", "")) == normalize_email(email):
+        return snapshot
+    try:
+        return fetch_pro_billing_snapshot(email)
+    except Exception:
+        return None
 
 
 def pro_app_url() -> str:
@@ -1487,30 +1501,26 @@ def un_rest_get_all(path: str, params: dict = None, page_size: int = 1000, max_p
 def verify_email_subscription(email: str, trial_ends_at: str = "") -> tuple[bool, str, str, str]:
     """Pro 側の会員判定。戻り値は (会員か, プラン表示, メッセージ, 会員の種類)。
 
-    判定規則は un_common.lookup_membership（UN と完全共通）。Stripe の契約者が
-    MEMBERSHIP_STRIPE、Stripe 契約のないモニター枠が MEMBERSHIP_MONITOR。
-    友達紹介の無料体験中（trial_ends_at が未来）は MEMBERSHIP_TRIAL として、
-    Stripe 契約と同じく枚数無制限・UN の全機能を使える。
+    判定規則は un_billing.lookup_billing_subscription。metadata.app が
+    reshitoru の Stripe 契約者だけを MEMBERSHIP_STRIPE とし、UN の契約とは
+    混ぜない。Stripe 契約のないモニター枠は MEMBERSHIP_MONITOR、友達紹介の
+    無料体験中（trial_ends_at が未来）は MEMBERSHIP_TRIAL として扱う。
     """
     em = normalize_email(email)
     if not em or "@" not in em:
         return False, "", "有効なメールアドレスを入力してください。", ""
 
     stripe_member = False
-    plan_label = ""
+    billing_snapshot = None
     api_key = get_secret("STRIPE_SECRET_KEY")
     if api_key and stripe is not None:
         try:
-            stripe_member, plan_label = lookup_membership(
-                stripe,
-                api_key,
-                em,
-                price_ids=get_membership_price_ids(),
-                product_ids=get_membership_product_ids(),
-            )
+            billing_snapshot = fetch_pro_billing_snapshot(em)
+            stripe_member = bool(billing_snapshot and billing_snapshot.is_member)
         except Exception as exc:
             # 照合失敗でもモニター枠の判定は続ける（決済障害で締め出さない）
-            stripe_member, plan_label = False, ""
+            stripe_member = False
+            st.session_state["pro_billing_snapshot"] = None
             api_error = f"契約照合エラー: {exc}"
         else:
             api_error = ""
@@ -1526,12 +1536,12 @@ def verify_email_subscription(email: str, trial_ends_at: str = "") -> tuple[bool
     if kind == MEMBERSHIP_STRIPE:
         return (
             True,
-            f"UN メンバーシップ有効中（{plan_label}）",
+            membership_status_label(billing_snapshot, APP_RESHITORU),
             "契約を確認しました。",
             kind,
         )
     if kind == MEMBERSHIP_MONITOR:
-        return True, "UN メンバーシップ有効中（特別枠）", "特別メンバー枠で確認しました。", kind
+        return True, "レシー撮る メンバーシップ有効中（特別枠）", "特別メンバー枠で確認しました。", kind
     if kind == MEMBERSHIP_TRIAL:
         return (
             True,
@@ -2189,11 +2199,11 @@ def render_free_entry() -> None:
 
     un_url = get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL
     st.markdown(
-        '<div class="free-foot"><strong>UN メンバーシップなら枚数無制限</strong>'
-        "（月額 880円／年額 8,800円・税込）。"
-        "1つの契約で、この「レシー撮る」の枚数無制限と"
+        '<div class="free-foot"><strong>有料プランなら枚数無制限</strong>'
+        "（月額 500円／年額 5,000円・税込、最初の2ヶ月無料）。"
+        "アカウント登録後、アカウント・設定から決済手段を登録してお申し込みいただけます。"
         f'「<a href="{html.escape(un_url)}" target="_blank" rel="noopener">金持ちのキャッシュフロー（UN）</a>」'
-        "の全機能が使えます。</div>",
+        "は別プランです。</div>",
         unsafe_allow_html=True,
     )
     render_legal_toggle("pro_legal_entry")
@@ -2206,6 +2216,7 @@ def init_session():
         "pro_email": "",
         "pro_plan_label": "",
         "pro_membership_kind": "",
+        "pro_billing_snapshot": None,
         "un_sync_email": "",
         "un_access_token": "",
         "un_refresh_token": "",
@@ -3320,20 +3331,18 @@ if _section == "account":
             ),
         ):
             if not st.session_state["is_pro"]:
-                st.caption("UN メンバーシップ（年額 8,800円・2ヶ月分お得 ／ 月額 880円・税込）")
-                st.caption(
-                    "1つの契約で「レシー撮る（枚数無制限）」と「UN｜金持ちのキャッシュフロー」の両方が使えます。"
+                render_checkout_offer(
+                    st,
+                    stripe_module=stripe,
+                    api_key=get_secret("STRIPE_SECRET_KEY"),
+                    app=APP_RESHITORU,
+                    email=logged_email,
+                    app_url=pro_app_url(),
+                    get_secret=get_secret,
+                    key_prefix="pro_billing",
+                    title="レシー撮る 有料プラン（枚数無制限）",
                 )
-                yearly_url = build_checkout_url(
-                    get_secret("STRIPE_URL_YEARLY", get_secret("STRIPE_URL")), logged_email
-                )
-                monthly_url = build_checkout_url(get_secret("STRIPE_URL_MONTHLY"), logged_email)
-                c_y, c_m = st.columns(2)
-                if yearly_url:
-                    c_y.link_button("年額 8,800円（2ヶ月分お得）", yearly_url, width="stretch")
-                if monthly_url:
-                    c_m.link_button("月額 880円", monthly_url, width="stretch")
-                if st.button("決済完了後にステータスを更新する", width="stretch"):
+                if st.button("登録完了後にステータスを更新する", width="stretch"):
                     ok, plan_label, msg, kind = verify_email_subscription(logged_email)
                     if ok:
                         st.session_state["is_pro"] = True
@@ -3350,9 +3359,19 @@ if _section == "account":
                     # モニター特別枠など Stripe で決済していない枠には請求管理リンクを出さない
                     st.caption(membership_portal_note(kind) or "現在の枠では Stripe 決済は不要です。")
                 else:
+                    render_cancellation_controls(
+                        st,
+                        stripe_module=stripe,
+                        api_key=get_secret("STRIPE_SECRET_KEY"),
+                        subscription=current_pro_billing_snapshot(logged_email),
+                        key_prefix="pro_billing",
+                        on_cancelled=lambda _decision: st.session_state.__setitem__(
+                            "pro_billing_snapshot", None
+                        ),
+                    )
                     portal_url = get_secret("STRIPE_PORTAL_URL")
                     if portal_url:
-                        st.caption("お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちら")
+                        st.caption("お支払い方法の変更はこちら")
                         st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
 
             st.markdown("**パスワード変更**")
@@ -3432,14 +3451,10 @@ if _section == "account":
                             except Exception as exc:
                                 st.error(f"登録できませんでした：{auth_error_hint(exc)}")
 
-            st.caption("メンバーシップのお申し込み（1つの契約で、レシー撮るの枚数無制限と UN の全機能が使えます）")
-            yearly_url = build_checkout_url(get_secret("STRIPE_URL_YEARLY", get_secret("STRIPE_URL")))
-            monthly_url = build_checkout_url(get_secret("STRIPE_URL_MONTHLY"))
-            c1, c2 = st.columns(2)
-            if yearly_url:
-                c1.link_button("年額 8,800円（2ヶ月分お得）", yearly_url, width="stretch")
-            if monthly_url:
-                c2.link_button("月額 880円", monthly_url, width="stretch")
+            st.caption(
+                "レシー撮る有料プラン（月額 500円／年額 5,000円・税込、最初の2ヶ月無料）は、"
+                "アカウント登録・ログイン後、アカウント・設定から決済手段を登録してお申し込みいただけます。"
+            )
 
             render_legal_toggle("pro_legal_checkout")
 

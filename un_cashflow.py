@@ -44,18 +44,24 @@ from un_common import (
     ios_download_note,
     is_missing,
     legal_markdown,
-    lookup_membership,
     make_row_hash,
     membership_portal_note,
     needs_onboarding,
     normalize_date,
     normalize_fixed_items,
     normalize_essential_items,
-    parse_id_list,
     parse_yen,
     safe_email_html,
     should_show_stripe_portal,
     summarize_fixed_items,
+)
+from un_billing import (
+    APP_UN,
+    configured_price_ids,
+    lookup_billing_subscription,
+    membership_status_label,
+    render_cancellation_controls,
+    render_checkout_offer,
 )
 from un_edit import (
     FLOW_OPTIONS,
@@ -1143,16 +1149,6 @@ def get_monitor_emails() -> set[str]:
     return emails
 
 
-def get_membership_price_ids() -> list[str]:
-    """Secrets の STRIPE_PRICE_IDS（カンマ区切り）。未設定なら空 list。"""
-    return parse_id_list(get_secret("STRIPE_PRICE_IDS"))
-
-
-def get_membership_product_ids() -> list[str]:
-    """Secrets の STRIPE_PRODUCT_IDS（カンマ区切り）。未設定なら空 list。"""
-    return parse_id_list(get_secret("STRIPE_PRODUCT_IDS"))
-
-
 # ==========================================
 # フラッシュメッセージ（rerun で消えない通知）
 # ==========================================
@@ -1180,19 +1176,46 @@ def show_flash_messages() -> None:
             renderers[level](message)
 
 
-def build_checkout_url(base_url: str, email: str) -> str:
-    if not base_url:
-        return ""
-    sep = "&" if "?" in base_url else "?"
-    return f"{base_url}{sep}prefilled_email={urllib.parse.quote(email.strip().lower())}"
+def un_app_url() -> str:
+    """UN 自身の公開 URL（Stripe Checkout の戻り先）。"""
+    return (get_secret("UN_APP_URL") or "https://un-cashflow.onrender.com").rstrip("/")
+
+
+def fetch_un_billing_snapshot(email: str):
+    """UN 単体の Stripe 契約を引く（レシー撮るの契約とは混ぜない）。"""
+    api_key = get_secret("STRIPE_SECRET_KEY")
+    if not api_key or stripe is None:
+        return None
+    return lookup_billing_subscription(
+        stripe,
+        api_key,
+        app=APP_UN,
+        email=email.strip().lower(),
+        price_ids=configured_price_ids(APP_UN, get_secret),
+        product_ids=(),
+    )
+
+
+def current_un_billing_snapshot(email: str):
+    """アカウント画面用に、セッション内で1回だけ契約詳細を引く。"""
+    em = email.strip().lower()
+    cached = st.session_state.get("un_billing_snapshot_cache")
+    if isinstance(cached, dict) and cached.get("email") == em:
+        return cached.get("snapshot")
+    try:
+        snapshot = fetch_un_billing_snapshot(em)
+    except Exception:
+        snapshot = None
+    st.session_state["un_billing_snapshot_cache"] = {"email": em, "snapshot": snapshot}
+    return snapshot
 
 
 @st.cache_data(ttl=120, show_spinner=False)
 def check_un_membership(email: str, trial_ends_at: str = "") -> tuple[bool, str, str]:
     """UN 会員判定。戻り値は (会員か, 表示ラベル, 会員の種類)。
 
-    判定規則は un_common.lookup_membership（Pro と完全共通）。Stripe の契約が
-    確認できた人を MEMBERSHIP_STRIPE、契約なしで MONITOR_EMAILS に載っている人を
+    判定規則は un_billing.lookup_billing_subscription。metadata.app が un の
+    Stripe 契約が確認できた人を MEMBERSHIP_STRIPE、契約なしで MONITOR_EMAILS に載っている人を
     MEMBERSHIP_MONITOR として区別する（モニターに請求管理リンクを出さないため）。
     友達紹介の無料体験中（trial_ends_at が未来）は MEMBERSHIP_TRIAL として、
     Stripe 契約と同じく全機能を使える。
@@ -1202,20 +1225,15 @@ def check_un_membership(email: str, trial_ends_at: str = "") -> tuple[bool, str,
         return False, "無料プレビュー", MEMBERSHIP_FREE
 
     stripe_member = False
-    plan_label = ""
+    billing_snapshot = None
     api_key = get_secret("STRIPE_SECRET_KEY")
     if api_key and stripe is not None:
         try:
-            stripe_member, plan_label = lookup_membership(
-                stripe,
-                api_key,
-                em,
-                price_ids=get_membership_price_ids(),
-                product_ids=get_membership_product_ids(),
-            )
+            billing_snapshot = fetch_un_billing_snapshot(em)
+            stripe_member = bool(billing_snapshot and billing_snapshot.is_member)
         except Exception:
             # 照合できなくてもモニター枠の判定は続ける（決済障害で締め出さない）
-            stripe_member, plan_label = False, ""
+            stripe_member, billing_snapshot = False, None
 
     kind = classify_membership(
         em,
@@ -1224,7 +1242,7 @@ def check_un_membership(email: str, trial_ends_at: str = "") -> tuple[bool, str,
         trial_active=trial_active(trial_ends_at),
     )
     if kind == MEMBERSHIP_STRIPE:
-        return True, f"UN メンバーシップ有効中（{plan_label}）", kind
+        return True, membership_status_label(billing_snapshot, APP_UN), kind
     if kind == MEMBERSHIP_MONITOR:
         return True, "UN メンバーシップ（特別枠）", kind
     if kind == MEMBERSHIP_TRIAL:
@@ -1464,34 +1482,37 @@ def checkout_returned() -> bool:
 
 
 def render_upgrade_gate(email: str, feature_name: str):
-    yearly_url = build_checkout_url(get_secret("STRIPE_URL_YEARLY", get_secret("STRIPE_URL")), email)
-    monthly_url = build_checkout_url(get_secret("STRIPE_URL_MONTHLY"), email)
-
     st.markdown(
         f"""
         <div class="upgrade-box">
           <div class="upgrade-title">UN メンバーシップ限定機能：{feature_name}</div>
           <div class="upgrade-desc">
-            1つのアカウントで<strong>「レシー撮る（枚数無制限）」</strong>と
-            <strong>「UN｜金持ちのキャッシュフロー（全機能）」</strong>の両方がすべて解放されます。<br>
-            年間プランは更新日の<strong>1ヶ月前まで</strong>いつでもマイページから自動更新を停止できます。
+            <strong>「UN｜金持ちのキャッシュフロー（全機能）」</strong>が解放されます。<br>
+            最初の2ヶ月間は無料です。解約は課金日の15日前まで申請できます。
           </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    c1, c2 = st.columns(2)
-    if yearly_url:
-        c1.link_button("年額 8,800円（税込・2ヶ月分お得）", yearly_url, width="stretch")
-    if monthly_url:
-        c2.link_button("月額 880円（税込）", monthly_url, width="stretch")
+    gate_key = "un_billing_" + hashlib.sha256(feature_name.encode("utf-8")).hexdigest()[:8]
+    render_checkout_offer(
+        st,
+        stripe_module=stripe,
+        api_key=get_secret("STRIPE_SECRET_KEY"),
+        app=APP_UN,
+        email=email,
+        app_url=un_app_url(),
+        get_secret=get_secret,
+        key_prefix=gate_key,
+        title="UN 有料プラン",
+    )
 
     st.markdown(
         f'<div class="account-line">※ 決済画面ではログイン中の「<span class="un-email">{safe_email_html(email)}</span>」が自動入力されます。</div>',
         unsafe_allow_html=True,
     )
-    if st.button("決済完了後にステータスを更新する", key=f"recheck_{feature_name}", width="stretch"):
+    if st.button("登録完了後にステータスを更新する", key=f"recheck_{feature_name}", width="stretch"):
         # 2分キャッシュを捨ててその場で再判定し、結果を次の描画で知らせる
         check_un_membership.clear()
         ok, label, _kind = check_un_membership(email, referral_trial_end())
@@ -3417,7 +3438,7 @@ if _section == VIEW_DASH:
         st.markdown(
             '<div class="decision-grid single preview"><div class="decision-card">'
             '<div class="preview-pill">メンバーシップで全機能が開きます</div>'
-            '<div class="decision-note">貯蓄できるお金・納税リザーブ・UN SCORE・2つの余白・レシート撮影まで、1つの契約で使えます。</div>'
+            '<div class="decision-note">貯蓄できるお金・納税リザーブ・UN SCORE・2つの余白・レシート撮影まで、UNの有料プランで使えます。</div>'
             "</div></div>",
             unsafe_allow_html=True,
         )
@@ -3533,7 +3554,7 @@ if _section == VIEW_DASH:
         )
 
     if not is_member:
-        render_upgrade_gate(current_email, "全機能の解放（レシー撮る無制限 ＋ UN フル機能）")
+        render_upgrade_gate(current_email, "UN フル機能の解放")
         with st.expander("利用規約・プライバシー・解約条件"):
             st.markdown(legal_markdown())
 
@@ -4635,9 +4656,18 @@ if _section == VIEW_SETTINGS:
         st.markdown('<div class="footer-divider"></div>', unsafe_allow_html=True)
         with st.expander("ご契約・お支払い情報の確認"):
             if should_show_stripe_portal(membership_kind):
-                st.caption(
-                    "お支払い方法の変更や、更新1ヶ月前までの自動更新停止はこちらからお手続きいただけます。"
+                render_cancellation_controls(
+                    st,
+                    stripe_module=stripe,
+                    api_key=get_secret("STRIPE_SECRET_KEY"),
+                    subscription=current_un_billing_snapshot(current_email),
+                    key_prefix="un_billing_account",
+                    on_cancelled=lambda _decision: (
+                        st.session_state.pop("un_billing_snapshot_cache", None),
+                        check_un_membership.clear(),
+                    ),
                 )
+                st.caption("お支払い方法の変更はこちらからお手続きいただけます。")
                 portal_url = get_secret("STRIPE_PORTAL_URL")
                 if portal_url:
                     st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
