@@ -644,12 +644,12 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         # アカウント・設定セクション自体には置かない
         next(b for b in at.button if b.label == "☰").click().run()
         self.assertIn(
-            "金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button]
+            "UN | 金持ちのキャッシュフローを開く", [b.label for b in at.link_button]
         )
         next(b for b in at.button if b.label == "アカウント・設定").click().run()
         self.assertEqual([], list(at.exception))
         self.assertNotIn(
-            "金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button]
+            "UN | 金持ちのキャッシュフローを開く", [b.label for b in at.link_button]
         )
         self.assertIn("アカウント管理・プラン変更 / ログアウト", [e.label for e in at.expander])
         self.assertNotIn("契約管理・停止画面を開く", [b.label for b in at.link_button])
@@ -701,11 +701,11 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         next(b for b in at.button if b.label == "☰").click().run()
         text = _ui_text(at)
         self.assertIn("撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わります", text)
-        self.assertIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
+        self.assertIn("UN | 金持ちのキャッシュフローを開く", [b.label for b in at.link_button])
         next(b for b in at.button if b.label == "アカウント・設定").click().run()
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertNotIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
+        self.assertNotIn("UN | 金持ちのキャッシュフローを開く", [b.label for b in at.link_button])
         self.assertIn(
             "アカウント管理・プラン変更 / ログアウト",
             [e.label for e in at.expander],
@@ -866,6 +866,13 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertIn("出力", labels)
         # 状態ゾーンのカードに今月の件数・残りが集約されている
         self.assertIn("今月登録", _ui_text(at))
+        # 項目ごとに1行ずつの縦並び（左ラベル・右値）で、
+        # 「・」区切りの横並びにはなっていない
+        ui = _ui_text(at)
+        for label in ("プラン", "残り", "登録済み"):
+            self.assertIn(label, ui)
+        self.assertIn("pro-status-row", ui)
+        self.assertNotIn("・ 今月登録", ui)
         # 副次要素（スポットライト等）はメインに出さない
         self.assertNotIn("レシートを撮るだけで終わらせない", _ui_text(at))
 
@@ -931,7 +938,7 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertFalse(at.session_state["pro_menu_open"])
         # UN案内はアカウント画面にはなく、すぐ設定内容が見える
         self.assertNotIn(
-            "金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button]
+            "UN | 金持ちのキャッシュフローを開く", [b.label for b in at.link_button]
         )
         self.assertEqual([], list(at.file_uploader))
 
@@ -1769,7 +1776,7 @@ class ProStatusZoneTest(_AppSmokeBase):
         # 最小高さを持ち、内容を上下へ分散させる（固定高さにはしない）。
         # CSS は画面テキストに含まれないのでソースで確認する。
         source = (REPO / "kakutei_pro.py").read_text(encoding="utf-8")
-        self.assertIn("--pro-status-min-h: clamp(136px, 21dvh, 180px)", source)
+        self.assertIn("--pro-status-min-h: clamp(208px, 27dvh, 248px)", source)
         self.assertIn("justify-content: space-between", source)
 
         # 有料会員も月1,000件上限の使用量バーを出す（n/1,000）
@@ -1787,7 +1794,7 @@ class ProStatusZoneTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         member_text = _ui_text(at)
         self.assertIn('class="pro-usage-bar"', member_text)
-        self.assertIn("/1,000 件", member_text)
+        self.assertIn("/ 1,000 件", member_text)
         self.assertNotIn("枚数無制限", member_text)
 
 
