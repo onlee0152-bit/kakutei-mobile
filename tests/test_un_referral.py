@@ -1,4 +1,4 @@
-"""un_referral（1日10件／月300件の無料枠・招待コード・1ヶ月体験の上限）の純粋ロジック。
+"""un_referral（無料枠・招待コード・アプリ別紹介特典の確定条件と上限）の純粋ロジック。
 
 画面を動かさずに確かめられる部分をまとめる。Streamlit の画面そのものは
 tests/test_app_smoke.py の ProMonthlyFreeLimitTest / ProReferralTest で見ている。
@@ -17,12 +17,23 @@ from un_common import (
     membership_portal_note,
 )
 from un_referral import (
+    APP_RESHITORU,
+    APP_UN,
     FREE_DAILY_LIMIT,
     FREE_MONTHLY_LIMIT,
     PAID_MONTHLY_LIMIT,
+    REWARD_CREDIT,
+    REWARD_STRIPE_TRIAL,
+    REWARD_TRIAL,
+    apply_stripe_reward,
     bump_monthly_usage,
     bump_usage,
+    card_body,
     claim,
+    confirm_ready,
+    credit_amount_yen,
+    customer_outstanding_credit_yen,
+    decide_reward_mode,
     count_registered_this_month,
     count_registered_today,
     daily_remaining,
@@ -45,6 +56,7 @@ from un_referral import (
     normalize_monthly_usage,
     normalize_usage,
     parse_claim,
+    parse_confirm,
     parse_status,
     referral_link,
     share_targets,
@@ -206,13 +218,17 @@ class ReferralCodeTest(unittest.TestCase):
         self.assertEqual(referral_link("", "K7QM2345"), "")
         self.assertEqual(referral_link("https://kakutei.example.app", ""), "")
 
-        targets = share_targets(link)
+        targets = share_targets(link, APP_RESHITORU)
         self.assertIn("line.me", targets["line"])
         self.assertIn("twitter.com/intent/tweet", targets["x"])
         self.assertTrue(targets["mail"].startswith("mailto:?"))
-        self.assertIn("K7QM2345", share_text(link))
-        self.assertIn("レシー撮る", share_text(link))
-        self.assertNotIn("撮るだけ確定申告", share_text(link))
+        self.assertIn("K7QM2345", share_text(link, APP_RESHITORU))
+        self.assertIn("レシー撮る", share_text(link, APP_RESHITORU))
+        self.assertIn("Standard 1ヶ月無料", share_text(link, APP_RESHITORU))
+        self.assertNotIn("撮るだけ確定申告", share_text(link, APP_RESHITORU))
+        # UN の共有文は UN の条件（支払い登録で無料期間延長）
+        self.assertIn("無料期間が1ヶ月延びます", share_text(link, APP_UN))
+        self.assertNotIn("Standard", share_text(link, APP_UN))
         self.assertEqual(share_targets(""), {})
 
     def test_self_referral_is_detected(self):
@@ -263,7 +279,24 @@ class TrialGrantTest(unittest.TestCase):
         self.assertIn("残り 12日", trial_summary(end, 2, NOW))
         self.assertIn("招待 2人", trial_summary(end, 2, NOW))
         self.assertIn("終了しました", trial_summary(NOW - timedelta(days=1), 2, NOW))
-        self.assertIn("まだ無料体験は始まっていません", trial_summary(None, 0, NOW))
+        self.assertIn("まだ特典は始まっていません", trial_summary(None, 0, NOW))
+        self.assertIn("お支払い方法を登録", trial_summary(None, 0, NOW, app=APP_UN))
+        self.assertIn(
+            "最初のレシートを登録",
+            trial_summary(None, 0, NOW, app=APP_RESHITORU),
+        )
+        self.assertIn(
+            "Standard無料期間中",
+            trial_summary(end, 1, NOW, app=APP_RESHITORU),
+        )
+        self.assertIn(
+            "最初のレシート登録で",
+            trial_summary(None, 0, NOW, app=APP_RESHITORU, claim_status="pending"),
+        )
+        self.assertIn(
+            "お支払い方法の登録で",
+            trial_summary(None, 0, NOW, app=APP_UN, claim_status="pending"),
+        )
 
 
 class TrialMembershipTest(unittest.TestCase):
@@ -285,7 +318,195 @@ class TrialMembershipTest(unittest.TestCase):
             classify_membership("m@example.com", ["m@example.com"], trial_active=True),
             MEMBERSHIP_MONITOR,
         )
-        self.assertIn("無料体験中", membership_portal_note(MEMBERSHIP_TRIAL))
+        self.assertIn("特典期間中", membership_portal_note(MEMBERSHIP_TRIAL))
+
+
+class ConfirmConditionTest(unittest.TestCase):
+    """確定条件はアプリ別（レシー撮る: 最初のレシート登録 / UN: 支払い登録）。"""
+
+    def test_reshitoru_confirms_on_first_receipt(self):
+        self.assertFalse(confirm_ready(APP_RESHITORU, receipt_count=0))
+        self.assertTrue(confirm_ready(APP_RESHITORU, receipt_count=1))
+        self.assertTrue(confirm_ready(APP_RESHITORU, receipt_count=300))
+        # 支払い登録だけでは確定しない（無料登録＋最初の1件が条件）
+        self.assertFalse(
+            confirm_ready(APP_RESHITORU, receipt_count=0, billing_status="active")
+        )
+
+    def test_un_confirms_on_payment_registration(self):
+        for status in ("trialing", "active", "past_due"):
+            self.assertTrue(confirm_ready(APP_UN, billing_status=status))
+        for status in ("", "incomplete", "canceled", "unpaid"):
+            self.assertFalse(confirm_ready(APP_UN, billing_status=status))
+        # レシート登録だけでは確定しない
+        self.assertFalse(confirm_ready(APP_UN, receipt_count=10))
+
+
+class RewardModeTest(unittest.TestCase):
+    """特典の渡し方: 無料期間延長 / Stripe trial_end 延長 / 残高クレジット。"""
+
+    def test_un_trialing_extends_stripe_trial(self):
+        self.assertEqual(decide_reward_mode(APP_UN, "trialing"), REWARD_STRIPE_TRIAL)
+
+    def test_paying_users_get_credit(self):
+        # すでに課金中の人は無料期間を延ばしても意味がないため次回請求から差し引く
+        self.assertEqual(decide_reward_mode(APP_UN, "active"), REWARD_CREDIT)
+        self.assertEqual(decide_reward_mode(APP_RESHITORU, "active"), REWARD_CREDIT)
+        self.assertEqual(decide_reward_mode(APP_RESHITORU, "past_due"), REWARD_CREDIT)
+
+    def test_free_users_get_trial_period(self):
+        self.assertEqual(decide_reward_mode(APP_RESHITORU, ""), REWARD_TRIAL)
+        self.assertEqual(decide_reward_mode(APP_UN, ""), REWARD_TRIAL)
+        self.assertEqual(decide_reward_mode(APP_UN, "canceled"), REWARD_TRIAL)
+
+    def test_credit_is_capped_at_three_months_outstanding(self):
+        # レシー撮る Standard 月500円・UN 月880円。未使用クレジットは最大3ヶ月分
+        self.assertEqual(credit_amount_yen(APP_RESHITORU, 0), 500)
+        self.assertEqual(credit_amount_yen(APP_RESHITORU, 1000), 500)
+        self.assertEqual(credit_amount_yen(APP_RESHITORU, 1300), 200)
+        self.assertEqual(credit_amount_yen(APP_RESHITORU, 1500), 0)
+        self.assertEqual(credit_amount_yen(APP_RESHITORU, 9999), 0)
+        self.assertEqual(credit_amount_yen(APP_UN, 0), 880)
+        self.assertEqual(credit_amount_yen(APP_UN, 2640), 0)
+
+    def test_card_bodies_are_per_app(self):
+        self.assertIn("Standard（月1,000件まで）", card_body(APP_RESHITORU))
+        self.assertIn("最初のレシートを登録", card_body(APP_RESHITORU))
+        self.assertNotIn("UN を1ヶ月", card_body(APP_RESHITORU))
+        self.assertIn("お支払い方法の登録", card_body(APP_UN))
+        self.assertIn("2ヶ月→3ヶ月", card_body(APP_UN))
+
+
+class _FakeStripe:
+    """Stripe の代役。呼び出しを記録するだけ（実 API には接続しない）。"""
+
+    api_key = ""
+
+    def __init__(self, balance=0):
+        self.balance = balance
+        self.modified = []
+        self.credits = []
+        outer = self
+
+        class Subscription:
+            @staticmethod
+            def modify(subscription_id, **params):
+                outer.modified.append((subscription_id, params))
+
+        class Customer:
+            @staticmethod
+            def retrieve(customer_id):
+                return {"id": customer_id, "balance": outer.balance}
+
+            @staticmethod
+            def create_balance_transaction(customer_id, **params):
+                outer.credits.append((customer_id, params))
+
+        self.Subscription = Subscription
+        self.Customer = Customer
+
+
+class _Snapshot:
+    def __init__(self, subscription_id="sub_1", customer_id="cus_1", trial_end=None):
+        self.subscription_id = subscription_id
+        self.customer_id = customer_id
+        self.trial_end = trial_end
+
+
+class ApplyStripeRewardTest(unittest.TestCase):
+    def test_stripe_trial_extends_to_absolute_end_once(self):
+        stripe = _FakeStripe()
+        target = NOW + timedelta(days=90)
+        reward = {
+            "kind": REWARD_STRIPE_TRIAL,
+            "ends_at": target.isoformat(),
+            "side": "invitee",
+            "invitee_email": "b@example.com",
+            "app": APP_UN,
+        }
+        snapshot = _Snapshot(trial_end=NOW + timedelta(days=60))
+        self.assertTrue(apply_stripe_reward(stripe, "sk_test", reward, snapshot))
+        self.assertEqual(len(stripe.modified), 1)
+        self.assertEqual(stripe.modified[0][1]["trial_end"], int(target.timestamp()))
+        # すでに延びていれば二重に延ばさない
+        snapshot2 = _Snapshot(trial_end=target)
+        self.assertTrue(apply_stripe_reward(stripe, "sk_test", reward, snapshot2))
+        self.assertEqual(len(stripe.modified), 1)
+
+    def test_credit_uses_idempotency_key(self):
+        stripe = _FakeStripe()
+        reward = {
+            "kind": REWARD_CREDIT,
+            "amount_jpy": 500,
+            "side": "inviter",
+            "invitee_email": "b@example.com",
+            "app": APP_RESHITORU,
+        }
+        self.assertTrue(apply_stripe_reward(stripe, "sk_test", reward, _Snapshot()))
+        customer_id, params = stripe.credits[0]
+        self.assertEqual(customer_id, "cus_1")
+        self.assertEqual(params["amount"], -500)
+        self.assertEqual(params["currency"], "jpy")
+        self.assertTrue(params["idempotency_key"].startswith("referral-reshitoru-inviter-"))
+
+    def test_trial_reward_needs_no_stripe(self):
+        self.assertTrue(
+            apply_stripe_reward(None, "", {"kind": REWARD_TRIAL}, None)
+        )
+
+    def test_outstanding_credit_reads_negative_balance(self):
+        stripe = _FakeStripe(balance=-1000)
+        self.assertEqual(
+            customer_outstanding_credit_yen(stripe, "sk_test", "cus_1"), 1000
+        )
+        stripe.balance = 300
+        self.assertEqual(
+            customer_outstanding_credit_yen(stripe, "sk_test", "cus_1"), 0
+        )
+
+
+class ParseConfirmTest(unittest.TestCase):
+    def test_parse_confirm_and_status_pending_rewards(self):
+        end = (NOW + timedelta(days=90)).isoformat()
+        result = parse_confirm(
+            {
+                "ok": True,
+                "reason": "confirmed",
+                "inviter_email": "a@example.com",
+                "trial_ends_at": end,
+                "invite_count": 1,
+                "pending_rewards": [
+                    {
+                        "side": "invitee",
+                        "kind": "stripe_trial",
+                        "amount_jpy": 0,
+                        "ends_at": end,
+                        "invitee_email": "b@example.com",
+                        "inviter_email": "a@example.com",
+                    }
+                ],
+            },
+            APP_UN,
+        )
+        self.assertTrue(result["ok"])
+        self.assertIn("無料期間が1ヶ月延びました", result["message"])
+        self.assertEqual(len(result["pending_rewards"]), 1)
+        self.assertEqual(result["pending_rewards"][0]["kind"], "stripe_trial")
+
+        status = parse_status(
+            {
+                "code": "K7QM2345",
+                "trial_ends_at": end,
+                "invite_count": 2,
+                "invited_by": "a@example.com",
+                "claim_status": "pending",
+                "pending_rewards": [],
+            },
+            APP_RESHITORU,
+        )
+        self.assertEqual(status["app"], APP_RESHITORU)
+        self.assertEqual(status["claim_status"], "pending")
+        self.assertEqual(status["invite_count"], 2)
 
 
 class StatusPayloadTest(unittest.TestCase):
@@ -306,9 +527,16 @@ class StatusPayloadTest(unittest.TestCase):
         self.assertEqual(parse_status(None)["invite_count"], 0)
 
     def test_parse_claim(self):
-        ok = parse_claim({"ok": True, "reason": "ok", "trial_ends_at": "", "invite_count": 1})
-        self.assertTrue(ok["ok"])
-        self.assertIn("受け取りました", ok["message"])
+        # 受付（pending）では特典はまだ付かない。確定条件の案内を出す
+        pending = parse_claim(
+            {"ok": True, "reason": "pending", "inviter_email": "A@Example.com"},
+            APP_RESHITORU,
+        )
+        self.assertTrue(pending["ok"])
+        self.assertIn("最初のレシートを登録", pending["message"])
+        self.assertEqual(pending["inviter_email"], "a@example.com")
+        pending_un = parse_claim({"ok": True, "reason": "pending"}, APP_UN)
+        self.assertIn("お支払い方法の登録", pending_un["message"])
         self_referral = parse_claim({"ok": False, "reason": "self_referral"})
         self.assertFalse(self_referral["ok"])
         self.assertIn("自分の招待リンク", self_referral["message"])
