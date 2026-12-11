@@ -65,17 +65,25 @@ from un_receipt import (
     receipt_to_record,
 )
 from un_referral import (
-    CARD_BODY,
-    CARD_TITLE,
+    APP_RESHITORU as REFERRAL_APP,
     FREE_MONTHLY_LIMIT,
     PAID_MONTHLY_LIMIT,
     ReferralUnavailable,
+    apply_stripe_reward,
     bump_monthly_usage,
+    card_body,
+    card_title,
     claim as claim_referral,
+    confirm as confirm_referral,
+    confirm_ready,
     count_registered_this_month,
+    credit_amount_yen,
+    customer_outstanding_credit_yen,
+    decide_reward_mode,
     fetch_status as fetch_referral_status,
     is_monthly_limit_reached,
     is_valid_code,
+    mark_reward_applied,
     monthly_free_badge_text,
     monthly_limit_reached_text,
     monthly_status_text,
@@ -1074,7 +1082,7 @@ def refresh_referral_status(force: bool = False) -> dict:
     if not force and current.get("email") == email and current.get("loaded"):
         return current
     base_url, api_key = supabase_creds()
-    status = fetch_referral_status(base_url, api_key, token)
+    status = fetch_referral_status(base_url, api_key, token, app=REFERRAL_APP)
     if status is None:
         # deploy/referral.sql がまだの環境：画面は「準備中」に落とす（止めない）
         stored = {"email": email, "loaded": True, "available": False}
@@ -1156,11 +1164,156 @@ def clear_referral_query_param() -> None:
     )
 
 
-def maybe_claim_referral() -> None:
-    """?ref= の招待コードを、ログイン済みの本人のアカウントで1回だけ使う。
+def _referral_billing_snapshot(email: str):
+    """紹介特典の渡し方を決めるため、その人のレシー撮る契約を引く。"""
+    em = normalize_email(email)
+    if not em:
+        return None
+    if em == normalize_email(st.session_state.get("un_sync_email", "")):
+        try:
+            return current_pro_billing_snapshot(em)
+        except Exception:
+            return None
+    api_key = get_secret("STRIPE_SECRET_KEY")
+    if not api_key or stripe is None:
+        return None
+    try:
+        return lookup_billing_subscription(
+            stripe,
+            api_key,
+            app=APP_RESHITORU,
+            email=em,
+            price_ids=configured_price_ids(APP_RESHITORU, get_secret),
+            product_ids=(),
+        )
+    except Exception:
+        return None
 
-    被招待者の無料体験（1ヶ月）は Supabase の RPC が付け、招待した人の分も
-    同時に延ばす。SQL 未適用の環境では何も付けず「準備中」とだけ伝える。
+
+def _apply_referral_rewards(rewards) -> None:
+    """確定済み特典の Stripe 側処理（残高クレジット等）を行い、印を付ける。
+
+    冪等キー付きなので、途中で失敗しても次の描画で再試行できる。
+    """
+    if not rewards:
+        return
+    base_url, api_key = supabase_creds()
+    token = st.session_state.get("un_access_token", "")
+    stripe_key = get_secret("STRIPE_SECRET_KEY")
+    for reward in rewards:
+        if not isinstance(reward, dict):
+            continue
+        target_email = (
+            reward.get("invitee_email")
+            if reward.get("side") == "invitee"
+            else reward.get("inviter_email")
+        )
+        snapshot = _referral_billing_snapshot(target_email or "")
+        try:
+            applied = apply_stripe_reward(stripe, stripe_key, reward, snapshot)
+        except Exception:
+            applied = False
+        if applied and token:
+            mark_reward_applied(
+                base_url,
+                api_key,
+                token,
+                REFERRAL_APP,
+                reward.get("invitee_email", ""),
+                reward.get("side", ""),
+            )
+
+
+def maybe_confirm_referral() -> None:
+    """確定条件（最初のレシート登録）を満たしていれば紹介特典を確定する。
+
+    受付（pending）のままの招待だけが対象。特典は両方に Standard 1ヶ月。
+    すでに Standard 課金中の人には、次回請求から1ヶ月分を差し引く
+    残高クレジットで渡す（decide_reward_mode）。
+    """
+    email = normalize_email(st.session_state.get("un_sync_email", ""))
+    token = st.session_state.get("un_access_token", "")
+    if not email or not token:
+        return
+    status = referral_status()
+    if status.get("claim_status") != "pending":
+        return
+    if not confirm_ready(
+        REFERRAL_APP, receipt_count=len(st.session_state.get("records") or [])
+    ):
+        return
+    done_key = f"referral_confirm_done::{email}"
+    if st.session_state.get(done_key):
+        return
+    st.session_state[done_key] = True
+
+    inviter_email = normalize_email(status.get("invited_by", ""))
+    invitee_snapshot = _referral_billing_snapshot(email)
+    inviter_snapshot = _referral_billing_snapshot(inviter_email)
+    invitee_mode = decide_reward_mode(
+        REFERRAL_APP, getattr(invitee_snapshot, "status", "")
+    )
+    inviter_mode = decide_reward_mode(
+        REFERRAL_APP, getattr(inviter_snapshot, "status", "")
+    )
+
+    def _credit(mode, snapshot):
+        if mode != "credit" or snapshot is None:
+            return 0
+        try:
+            outstanding = customer_outstanding_credit_yen(
+                stripe, get_secret("STRIPE_SECRET_KEY"), snapshot.customer_id
+            )
+        except Exception:
+            outstanding = 0
+        return credit_amount_yen(REFERRAL_APP, outstanding)
+
+    base_url, api_key = supabase_creds()
+    try:
+        result = confirm_referral(
+            base_url,
+            api_key,
+            token,
+            REFERRAL_APP,
+            invitee_mode=invitee_mode,
+            inviter_mode=inviter_mode,
+            invitee_credit_jpy=_credit(invitee_mode, invitee_snapshot),
+            inviter_credit_jpy=_credit(inviter_mode, inviter_snapshot),
+        )
+    except Exception:
+        # 次の描画・次の登録で再試行できるよう、済み印を外す
+        st.session_state.pop(done_key, None)
+        return
+    if not result.get("ok"):
+        return
+    _apply_referral_rewards(result.get("pending_rewards"))
+    refresh_referral_status(force=True)
+    apply_membership_state(email)
+    if result.get("reason") == "confirmed":
+        st.session_state["referral_claim_note"] = ("success", result.get("message") or "")
+
+
+def maybe_apply_pending_rewards() -> None:
+    """Stripe 側の処理が残っている確定済み特典を、このセッションで1回処理する。"""
+    status = referral_status()
+    rewards = status.get("pending_rewards") or []
+    if not rewards:
+        return
+    email = normalize_email(st.session_state.get("un_sync_email", ""))
+    done_key = f"referral_rewards_done::{email}"
+    if st.session_state.get(done_key):
+        return
+    st.session_state[done_key] = True
+    _apply_referral_rewards(rewards)
+    refresh_referral_status(force=True)
+
+
+def maybe_claim_referral() -> None:
+    """?ref= の招待コードを、ログイン済みの本人のアカウントで1回だけ受け付ける。
+
+    受付時点では特典は付かない。最初のレシートを登録した時点で
+    maybe_confirm_referral() が両方へ Standard 1ヶ月を付与する。
+    SQL 未適用の環境では何も付けず「準備中」とだけ伝える。
     """
     email = normalize_email(st.session_state.get("un_sync_email", ""))
     token = st.session_state.get("un_access_token", "")
@@ -1173,7 +1326,7 @@ def maybe_claim_referral() -> None:
     st.session_state[done_key] = True
     base_url, api_key = supabase_creds()
     try:
-        result = claim_referral(base_url, api_key, token, code)
+        result = claim_referral(base_url, api_key, token, code, app=REFERRAL_APP)
     except ReferralUnavailable:
         st.session_state["referral_claim_note"] = (
             "info",
@@ -1193,11 +1346,12 @@ def maybe_claim_referral() -> None:
     )
     if result.get("ok"):
         refresh_referral_status(force=True)
-        apply_membership_state(email)
         clear_referral_query_param()
         # 使った招待コードは残さない（次回のログインで二重に使わない）
         st.session_state["referral_code"] = ""
         mark_session_cookie_deleted(REF_COOKIE)
+        # すでにレシートを登録済みの人なら、その場で確定する
+        maybe_confirm_referral()
 
 
 def get_admin_emails() -> set[str]:
@@ -1644,12 +1798,12 @@ def verify_email_subscription(email: str, trial_ends_at: str = "") -> tuple[bool
             kind,
         )
     if kind == MEMBERSHIP_MONITOR:
-        return True, "レシー撮る メンバーシップ有効中（特別枠）", "特別メンバー枠で確認しました。", kind
+        return True, "Standard有効中（特別枠）", "特別メンバー枠で確認しました。", kind
     if kind == MEMBERSHIP_TRIAL:
         return (
             True,
-            trial_label(trial_ends_at or trial_end_for(em)),
-            "友達紹介の無料体験を確認しました。",
+            trial_label(trial_ends_at or trial_end_for(em), app=REFERRAL_APP),
+            "友達紹介のStandard無料期間を確認しました。",
             kind,
         )
     if api_error:
@@ -2164,11 +2318,11 @@ def render_referral_section() -> None:
     if not email:
         return
     status = refresh_referral_status()
-    with st.expander(CARD_TITLE, expanded=False):
+    with st.expander(card_title(REFERRAL_APP), expanded=False):
         st.markdown(
-            f'<div class="referral-copy">{html.escape(CARD_BODY)}</div>'
+            f'<div class="referral-copy">{html.escape(card_body(REFERRAL_APP))}</div>'
             f'<div class="referral-state">'
-            f'{html.escape(trial_summary(status.get("trial_ends_at"), status.get("invite_count")))}'
+            f'{html.escape(trial_summary(status.get("trial_ends_at"), status.get("invite_count"), app=REFERRAL_APP, claim_status=status.get("claim_status", "")))}'
             f'</div>',
             unsafe_allow_html=True,
         )
@@ -2187,7 +2341,7 @@ def render_referral_section() -> None:
             f'<div class="referral-link">{html.escape(link)}</div>', unsafe_allow_html=True
         )
         render_referral_copy_button(link)
-        targets = share_targets(link)
+        targets = share_targets(link, REFERRAL_APP)
         columns = st.columns(3)
         for column, label, key in zip(
             columns, ("LINE", "X", "メール"), ("line", "x", "mail")
@@ -2239,8 +2393,8 @@ def render_free_entry() -> None:
 
     if pending_referral_code():
         st.info(
-            "友達からの招待で来ました。登録すると、お互いに UN が1ヶ月無料になります"
-            "（最大3ヶ月まで）。"
+            "友達からの招待で来ました。登録して最初のレシートを登録すると、"
+            "お互いにStandard 1ヶ月無料になります（最大3ヶ月まで）。"
         )
 
     vnote = verified_note()
@@ -2433,6 +2587,8 @@ else:
 refresh_referral_status()
 remember_referral_code()
 maybe_claim_referral()
+maybe_confirm_referral()
+maybe_apply_pending_rewards()
 
 # --- 無料お試しの入口 ------------------------------------------------------------
 # 未ログインで、まだメール登録をしていない人は、まずメールで登録してもらう。
@@ -2727,6 +2883,8 @@ def _register_prepared(prep: dict, parsed: dict) -> dict:
     st.session_state["export_dirty"] = True
     # 月の無料枠（日本時間の今月）に1件数える
     remember_monthly_use(1)
+    # 友達紹介の確定条件は「最初のレシート登録」。受付済みならここで確定する
+    maybe_confirm_referral()
     return row
 
 
@@ -2975,11 +3133,11 @@ total_records = len(st.session_state["records"])
 used_this_month = monthly_used()
 
 if st.session_state["is_pro"]:
-    status_text = st.session_state.get("pro_plan_label") or "Pro版有効中"
-    status_badge = '<span class="un-member-badge">◆ UN Member</span>' if logged_in else ""
+    status_text = st.session_state.get("pro_plan_label") or "Standard有効中"
+    status_badge = '<span class="un-member-badge">◆ Standard</span>' if logged_in else ""
 elif logged_in:
     status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ UN自動同期中")
-    status_badge = ""
+    status_badge = '<span class="un-member-badge">◆ FREE</span>'
 else:
     status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ メール登録済み")
     status_badge = ""
@@ -3567,9 +3725,9 @@ if _section == "account":
                 if st.button("パスコードを有効化", width="stretch"):
                     if entered_code.strip() in valid_codes:
                         st.session_state["is_pro"] = True
-                        st.session_state["pro_plan_label"] = "Pro版有効中（パスコード認証）"
+                        st.session_state["pro_plan_label"] = "Standard有効中（パスコード認証）"
                         st.session_state["pro_membership_kind"] = MEMBERSHIP_PASSCODE
-                        st.session_state["last_status"] = ("success", "Pro版を有効化しました。")
+                        st.session_state["last_status"] = ("success", "Standardを有効化しました。")
                         st.rerun()
                     else:
                         st.error("パスコードが一致しません。")
