@@ -144,7 +144,9 @@ class UnDrawerShellTest(unittest.TestCase):
 
     def test_deploy_button_stays_hidden(self):
         src = _source("un_cashflow.py")
-        self.assertIn('[data-testid="stAppDeployButton"],\n    #MainMenu,', src)
+        self.assertIn('[data-testid="stAppDeployButton"],', src)
+        self.assertIn('[data-testid="stSidebarCollapsedControl"],', src)
+        self.assertIn("#MainMenu,", src)
 
     def test_pro_has_no_un_drawer_keys(self):
         src = _source("kakutei_pro.py")
