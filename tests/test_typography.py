@@ -75,6 +75,31 @@ class TypographyScaleTest(unittest.TestCase):
             self.assertIn("base_css", source, f"{name} が un_common.base_css を読み込んでいない")
             self.assertIn("st.markdown(base_css(), unsafe_allow_html=True)", source)
 
+    def test_apps_use_one_step_calmer_scale_without_input_zoom(self):
+        """ログイン直後の拡大感を抑えつつ、入力欄だけはiOS自動拡大を防ぐ。"""
+        for name in APP_FILES:
+            source = (REPO / name).read_text(encoding="utf-8")
+            self.assertIn("--un-fs-body: 15px", source, name)
+            self.assertIn("--un-fs-caption: 14px", source, name)
+            self.assertIn("--un-fs-note: 13px", source, name)
+            self.assertIn("--un-fs-number: 36px", source, name)
+            self.assertIn("max-width: 680px", source, name)
+            self.assertIn("1.25rem", source, name)
+            self.assertIn("font-size: 16px !important", source, name)
+
+    def test_auth_selection_is_visually_explicit(self):
+        pro = (REPO / "kakutei_pro.py").read_text(encoding="utf-8")
+        self.assertIn('.st-key-pro_auth_mode [data-testid="stButtonGroup"]', pro)
+        self.assertIn('button[data-variant="segmented_control"][data-selected]', pro)
+        self.assertIn('button[data-variant="segmented_control"][aria-pressed="true"]', pro)
+        self.assertIn("background: #211D19 !important", pro)
+
+        un = (REPO / "un_cashflow.py").read_text(encoding="utf-8")
+        self.assertIn('key="un_auth_tabs"', un)
+        self.assertIn('.st-key-un_auth_tabs [data-testid="stTab"][aria-selected="false"]', un)
+        self.assertIn('.stTabs [data-testid="stTab"][aria-selected="true"]', un)
+        self.assertIn("background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%)", un)
+
     def test_no_font_below_minimum(self):
         offenders = []
         for name in APP_FILES + ("un_common.py",):
