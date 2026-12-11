@@ -158,16 +158,11 @@ _UN_THEME_CSS = """
         --bg-card: #101E2A;
         --bg-soft: #142533;
         --text-main: #F4EFE6;
-        --text-muted: #9CAAB8;
+        --text-muted: #B9C7D5;
         --gold: #C8A96B;
         --gold-bright: #E7CE9A;
         --gold-dim: rgba(200, 169, 107, 0.22);
         --border: rgba(200, 169, 107, 0.16);
-        /* Streamlit Cloud が画面右下に重ねる浮動バッジ（アバターと赤いボタン）
-           の高さ。下タブはこの分だけ持ち上げて、バッジと重ならないようにする。
-           バッジはホスト側の要素でアプリの DOM の外にあるため、CSS では
-           消せず、避けるしかない（2026-12-08 実画面で「設定」が隠れた）。 */
-        --cloud-badge-clearance: 56px;
     }
 
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
@@ -184,13 +179,15 @@ _UN_THEME_CSS = """
     footer {
         display: none !important;
     }
-    /* 下の固定ナビにコンテンツが隠れないよう、下に余白を残す。
-       ナビは Cloud バッジ回避のため --cloud-badge-clearance 分浮いているので、
-       余白にもその分を足す（そうしないと最下部のコンテンツが隠れる）。 */
     .block-container {
-        padding-top: 1.1rem !important;
-        padding-bottom: calc(6.4rem + var(--cloud-badge-clearance)) !important;
+        padding-top: 0.5rem !important;
+        padding-bottom: 1.8rem !important;
         max-width: 720px !important;
+    }
+    /* 縦のリズムはレシー撮ると同じく均一に詰める（余白は最小限）。 */
+    .block-container > [data-testid="stVerticalBlock"],
+    .block-container > div > [data-testid="stVerticalBlock"] {
+        gap: 0.9rem !important;
     }
 
     /* ==========================================
@@ -198,10 +195,10 @@ _UN_THEME_CSS = """
        ========================================== */
     .un-hero {
         position: relative;
-        min-height: 462px;
+        min-height: 400px;
         border-radius: 26px;
         overflow: hidden;
-        margin: 0 0 18px;
+        margin: 0 0 10px;
         display: flex;
         flex-direction: column;
         border: 1px solid rgba(200, 169, 107, 0.20);
@@ -270,7 +267,7 @@ _UN_THEME_CSS = """
     }
     .un-hero-meta {
         font-size: 13px;
-        color: #9CAAB8;
+        color: #C3D0DC;
         margin-top: 11px;
         letter-spacing: 0.02em;
     }
@@ -332,7 +329,7 @@ _UN_THEME_CSS = """
         font-size: 19px;
         font-weight: 600;
         color: var(--text-main);
-        margin: 24px 0 10px;
+        margin: 14px 0 8px;
         letter-spacing: 0.05em;
     }
     .section-kicker {
@@ -347,8 +344,8 @@ _UN_THEME_CSS = """
     .decision-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
-        gap: 10px;
-        margin: 0 0 14px;
+        gap: 8px;
+        margin: 0 0 8px;
     }
     .decision-grid.two { grid-template-columns: repeat(2, 1fr); }
     /* カードが1枚だけの行は全幅にする（3列グリッドの1列目だけに
@@ -709,17 +706,29 @@ _UN_THEME_CSS = """
         background: transparent !important;
         padding: 0 !important;
         min-height: 0 !important;
-        width: fit-content !important;
+        width: 100% !important;
         max-width: 100% !important;
     }
+    /* アップローダのボタンも他と同じ体系（高さ 3.2rem・角丸 14px・全幅）。
+       撮影＝1次（ゴールドの塗り）、選択系＝2次（濃い面＋線）。
+       UN は夜テーマなので、2次の「白」はカード面色に置き換える。 */
     [data-testid="stFileUploader"] button[data-pro-btn] {
         font-size: 0 !important;
         line-height: 0 !important;
+        width: 100% !important;
+        min-height: 3.2rem !important;
+        background-color: var(--bg-card) !important;
+        color: var(--text-main) !important;
+        border: 1px solid rgba(200, 169, 107, 0.38) !important;
+        border-radius: 14px !important;
+        padding: 11px 20px !important;
+        box-shadow: none !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"] {
+        background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
         background-color: var(--gold) !important;
         color: #1A1408 !important;
-        border: none !important;
-        border-radius: 999px !important;
-        padding: 11px 20px !important;
+        border-color: #C8A96B !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn] > *,
     [data-testid="stFileUploader"] button[data-pro-btn] svg,
@@ -730,10 +739,13 @@ _UN_THEME_CSS = """
         display: inline-block;
         font-size: var(--un-fs-body) !important;
         line-height: 1.4 !important;
-        font-weight: 600;
+        font-weight: 700;
+        color: var(--text-main);
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after {
+        content: "撮影";
         color: #1A1408;
     }
-    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after { content: "撮影"; }
     [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after { content: "画像・PDFを選択"; }
     [data-testid="stFileUploader"] button[data-pro-btn="screenshot"]::after { content: "スクショを選択"; }
     [data-testid="stFileUploader"] button[data-pro-btn="excel"]::after { content: "Excel・CSVを選択"; }
@@ -808,12 +820,13 @@ _UN_THEME_CSS = """
     .stLinkButton > a {
         background-color: var(--bg-card) !important;
         color: var(--text-main) !important;
-        border: 1px solid rgba(200, 169, 107, 0.24) !important;
-        border-radius: 999px !important;
+        border: 1px solid rgba(200, 169, 107, 0.38) !important;
+        border-radius: 14px !important;
         padding: 0.62rem 1.2rem !important;
-        font-weight: 600 !important;
+        font-weight: 700 !important;
         letter-spacing: 0.03em !important;
-        min-height: var(--un-tap) !important;
+        min-height: 3.2rem !important;
+        box-shadow: none !important;
         transition: all 0.2s ease !important;
     }
     .stButton > button:hover,
@@ -964,92 +977,102 @@ _UN_THEME_CSS = """
         color: var(--gold-bright) !important;
     }
 
-    /* --- 下タブ（画面下に固定するナビ） ---
-       Streamlit のタブそのものを使い、st.container(key="un_nav") の内側だけを
-       固定バーにする（ログイン画面のタブは普通のまま）。
-       バーは最下部ではなく --cloud-badge-clearance 分上に置く。Streamlit
-       Cloud が右下に重ねる浮動バッジと「設定」タブが重なって押せなくなる
-       ため（2026-12-08 実画面）。バーの下に空く帯は、下の body::after の
-       不透明な帯で塞ぐ。 */
-
-    /* バーの下の帯を不透明に塞ぐ。帯を透明なままにすると、スクロールする
-       本文が透けて見え、その上に浮く Cloud バッジ（赤・緑）が悪目立ちした
-       （2026-12-08 実画面）。画面最下部に --bg-main の固定帯を敷いて本文を
-       透かさない。バッジ自体はホスト側要素で消せないが、無地の暗い帯の
-       上に乗るので目立たなくなる。帯の高さはバーの浮き量と連動させ、
-       バーの border-bottom と帯で一続きの塊に見せる。z-index はバー
-       （100000）未満・本文より上。クリックは素通しさせる。
-       ログイン画面でも同じ帯が出るが、.block-container の下余白
-       （6.4rem + clearance）が帯より大きいため、実コンテンツが帯の裏に
-       隠れることはない。 */
-    body::after {
-        content: "";
-        position: fixed;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        height: var(--cloud-badge-clearance);
-        background-color: var(--bg-main);
-        z-index: 99999;
-        pointer-events: none;
+    /* --- 上部バー（1行：左に☰・真ん中にブランド・右に招待） ---
+       レシー撮ると同じシェル。ボタンは小さなクロムとして統一体系の
+       例外にする（高さ 38px・折り返し禁止で「招待」が切れない）。 */
+    .st-key-un_topbar {
+        position: relative;
+        z-index: 999995;
     }
-    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] {
-        position: fixed;
-        left: 0;
-        right: 0;
-        bottom: var(--cloud-badge-clearance);
-        z-index: 100000;
-        max-width: 720px;
-        margin: 0 auto;
-        display: flex;
-        justify-content: space-between;
-        gap: 0;
-        background: rgba(8, 15, 22, 0.96);
-        border: none !important;
-        border-top: 1px solid rgba(200, 169, 107, 0.22) !important;
-        border-bottom: 1px solid rgba(200, 169, 107, 0.22) !important;
-        border-radius: 0 !important;
-        padding: 0 6px calc(5px + env(safe-area-inset-bottom)) !important;
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
+    .st-key-un_topbar [data-testid="stHorizontalBlock"] {
+        flex-wrap: nowrap !important;
+        align-items: center;
     }
-    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] > [data-testid="stTab"] {
-        flex: 1 1 0;
-        min-width: 0;
-        min-height: 52px;
-        padding: 9px 2px 8px !important;
-        border: none !important;
-        border-radius: 0 !important;
-        background: transparent !important;
-        box-shadow: none !important;
-        font-size: 13px !important;
-        font-weight: 500 !important;
-        letter-spacing: 0.06em;
-        color: #8FA0B0 !important;
+    .st-key-un_topbar [data-testid="stColumn"] {
+        min-width: 0 !important;
+    }
+    .un-topbar-brand {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: 0.34em;
+        color: var(--gold-bright);
         white-space: nowrap;
     }
-    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] > [data-testid="stTab"][aria-selected="true"] {
-        color: var(--gold-bright) !important;
-        background: transparent !important;
-        box-shadow: inset 0 2px 0 var(--gold) !important;
+    .st-key-un_topbar [data-testid="stButton"] button {
+        min-height: 38px !important;
+        padding: 4px 8px !important;
+        background: var(--bg-card) !important;
+        border: 1px solid rgba(200, 169, 107, 0.38) !important;
+        border-radius: 14px !important;
+        color: var(--text-main) !important;
+        box-shadow: none !important;
+        white-space: nowrap !important;
     }
-    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] {
-        border-radius: 0 !important;
+    .st-key-un_topbar [data-testid="stButton"] button p {
+        white-space: nowrap !important;
     }
 
-    /* 5つ並ぶ下タブで「記録・取込」だけが長いので、表示だけ「記録」に短くする
-       （タブの値は「記録・取込」のまま。状態の復元・テストはそのまま動く）。 */
-    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] > [data-testid="stTab"]:nth-child(3),
-    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] > [data-testid="stTab"]:nth-child(3) * {
-        font-size: 0 !important;
-        letter-spacing: 0 !important;
+    /* --- メニュー: 左からかぶさるドロワー（本文を押し下げない） ---
+       レシー撮ると同じ方式。☰ を押すと画面左に固定されたドロワーが
+       本文の上に重なって開く。上部バーはドロワーより手前に残し、
+       ☰ の再押下でも閉じられる。背景は半透明の幕で覆って触れない
+       ようにし、開いている間は背後のスクロールを止める
+       （:has が使えるブラウザのみ）。 */
+    body:has(.st-key-un_menu)::after {
+        content: "";
+        position: fixed;
+        inset: 0;
+        background: rgba(4, 8, 12, 0.55);
+        z-index: 999980;
     }
-    .st-key-un_nav [data-testid="stTabs"].st-key-un_view > div > [role="tablist"] > [data-testid="stTab"]:nth-child(3)::after {
-        content: "記録";
-        font-size: 13px;
-        font-weight: 500;
-        letter-spacing: 0.06em;
-        color: inherit;
+    body:has(.st-key-un_menu) {
+        overflow: hidden !important;
+    }
+    [data-testid="stAppViewContainer"]:has(.st-key-un_menu) {
+        overflow: hidden !important;
+    }
+    .st-key-un_menu {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: min(82vw, 340px);
+        height: 100dvh;
+        z-index: 999990;
+        background: #0D1A26;
+        border-right: 1px solid rgba(200, 169, 107, 0.28);
+        box-shadow: 8px 0 32px rgba(0, 0, 0, 0.45);
+        padding: 84px 16px 24px;
+        overflow-y: auto;
+    }
+    .st-key-un_menu [data-testid="stButton"] button {
+        min-height: 3.6rem !important;
+        border-radius: 14px !important;
+        font-size: 1.05rem !important;
+        justify-content: flex-start;
+        text-align: left;
+        margin-bottom: 0.35rem;
+        background: var(--bg-card) !important;
+        border: 1px solid rgba(200, 169, 107, 0.30) !important;
+        color: var(--text-main) !important;
+        box-shadow: none !important;
+    }
+    /* いまいるセクションの行だけゴールドで示す */
+    .st-key-un_menu [data-testid="stButton"] button[kind="primary"],
+    .st-key-un_menu [data-testid="stBaseButton-primary"] {
+        background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
+        background-color: var(--gold) !important;
+        border-color: #C8A96B !important;
+        color: #1A1408 !important;
+    }
+    /* ドロワー先頭の「閉じる」行だけ静かな見た目にする */
+    .st-key-un_menu .st-key-un_menu_close button {
+        min-height: 2.6rem !important;
+        background: transparent !important;
+        border: none !important;
+        color: var(--text-muted) !important;
+        font-size: 0.95rem !important;
+        margin-bottom: 0.6rem;
     }
 
     @media (max-width: 520px) {
@@ -1060,7 +1083,7 @@ _UN_THEME_CSS = """
         .un-wordmark small { display: none; }
         .decision-value { font-size: 25px; }
         .decision-value.compact { font-size: 16px; }
-        .un-hero { min-height: 440px; }
+        .un-hero { min-height: 380px; }
         .un-hero-value { font-size: calc(var(--un-fs-number) * 1.32); }
         .un-hero-body { padding: 0 18px 22px; }
     }
@@ -1381,7 +1404,7 @@ def render_referral_copy_button(link: str) -> None:
 
 
 def render_referral_card() -> None:
-    """設定タブの友達紹介（招待リンクのコピー・共有と、無料体験の残り）。"""
+    """友達紹介（招待リンクのコピー・共有と、無料体験の残り）。"""
     email = str(st.session_state.get("user_email", "")).strip().lower()
     if not email:
         return
@@ -3221,56 +3244,113 @@ if not df_all.empty:
         )
         prev_delta = savings_available - _prev_net
 
-# タブの選択を st.session_state に覚えさせ、st.rerun() の後も
-# 作業中のタブ（記録・明細）にそのまま留まるようにする。
-# ラベルは件数を含めない（件数が変わると選択が失われるため）。
-VIEW_DASH = "流れ"
+# セクションの選択を st.session_state["un_view"] に覚えさせ、st.rerun() の
+# 後も作業中のセクション（記録・明細）にそのまま留まるようにする。
+# ナビはレシー撮ると同じシェル：上部バー（左☰・ブランド・右「招待」）＋
+# 左からかぶさるドロワー。旧・下タブの5つ（流れ／撮影／記録・取込／
+# 明細／設定）は、メイン／撮影／記録・取込／明細／友達紹介／
+# アカウント・設定 の6行に漏れなく対応させる（設定の中にあった友達紹介を
+# 独立した行にし、残りをアカウント・設定に寄せた）。
+VIEW_DASH = "メイン"
 VIEW_CAPTURE = "撮影"
 VIEW_RECORD = "記録・取込"
 VIEW_VESSELS = "3つの器"
 VIEW_DETAIL = "明細"
-VIEW_SETTINGS = "設定"
+VIEW_REFERRAL = "友達紹介"
+VIEW_SETTINGS = "アカウント・設定"
 VIEW_ADMIN = "UNモニター"
 
-# 画面下の固定ナビ。3つの器は「流れ」の中の写真バンドから開き、
-# 運営モニターは「設定」の中に置く（ナビは常に5つで揃える）。
-view_labels = [VIEW_DASH, VIEW_CAPTURE, VIEW_RECORD, VIEW_DETAIL, VIEW_SETTINGS]
+view_labels = [
+    VIEW_DASH,
+    VIEW_CAPTURE,
+    VIEW_RECORD,
+    VIEW_DETAIL,
+    VIEW_REFERRAL,
+    VIEW_SETTINGS,
+]
 
 
 def _persistent_tabs(labels, key, default):
-    """選択したタブを覚える st.tabs（古い Streamlit では通常のタブにフォールバック）。"""
+    """選択したタブを覚える st.tabs（古い Streamlit では通常のタブにフォールバック）。
+
+    ログイン画面と、撮影セクション内の「登録／出力」だけが使う。
+    外側のナビはドロワー（下のシェル）に置き換えた。
+    """
     try:
         return st.tabs(labels, key=key, default=default, on_change="rerun")
     except TypeError:
         return st.tabs(labels)
 
 
-# 招待ボタン（ログイン後のメイン画面の最上部・右端に常設）。
-# 以前は友達紹介が「設定」タブの中にしかなく、気づかれにくかった。
-# ボタンのすぐ下に、既存の紹介カードをそのまま開く（内容は設定タブと共通）。
+# 旧セッションに残った下タブ時代の値（流れ／設定）は、新しい行名に寄せる。
+_LEGACY_VIEW = {"流れ": VIEW_DASH, "設定": VIEW_SETTINGS}
+if st.session_state.get("un_view") in _LEGACY_VIEW:
+    st.session_state["un_view"] = _LEGACY_VIEW[st.session_state["un_view"]]
+if st.session_state.get("un_view") not in view_labels:
+    st.session_state["un_view"] = VIEW_DASH
+_section = st.session_state["un_view"]
+
+# 上部バー（1行だけ）：左に「☰」、真ん中にブランド（小さく）、右に「招待」。
+# どちらも小さなボタンに絞る（全幅にはしない）。招待パネルはこのバーの
+# すぐ下に開く（内容は友達紹介セクションと共通）。
 # ここはログイン画面を st.stop() で抜けた後にしか来ないため、常に出してよい。
-_invite_spacer, _invite_col = st.columns([4, 1])
-if _invite_col.button("招待", key="un_top_invite", width="stretch"):
-    st.session_state["un_invite_open"] = not st.session_state.get(
-        "un_invite_open", False
+with st.container(key="un_topbar"):
+    _menu_col, _brand_col, _invite_col = st.columns(
+        [1, 3, 1.5], vertical_alignment="center"
     )
-    st.rerun()
+    if _menu_col.button("☰", key="un_top_menu", width="stretch"):
+        _opening = not st.session_state.get("un_menu_open", False)
+        st.session_state["un_menu_open"] = _opening
+        if _opening:
+            # ドロワーと招待パネルが重ならないよう、開くときは招待を閉じる
+            st.session_state["un_invite_open"] = False
+        st.rerun()
+    _brand_col.markdown(
+        '<div class="un-topbar-brand">UN</div>', unsafe_allow_html=True
+    )
+    if _invite_col.button("招待", key="un_top_invite", width="stretch"):
+        st.session_state["un_invite_open"] = not st.session_state.get(
+            "un_invite_open", False
+        )
+        st.rerun()
 if st.session_state.get("un_invite_open"):
     render_referral_card()
 
-# st.container(key=...) の内側だけを、CSS で画面下の固定ナビにする
-# （ログイン画面のタブは普通のタブのまま）。
-with st.container(key="un_nav"):
-    _tabs = _persistent_tabs(view_labels, "un_view", VIEW_DASH)
-tab_dash, tab_capture, tab_import, tab_data, tab_settings = _tabs[:5]
+# ☰ メニューは左からかぶさるドロワー（_UN_THEME_CSS で .st-key-un_menu
+# を position: fixed にして本文の上に重ねる。本文は押し下げない）。
+# 先頭の「✕ 閉じる」か、上部バーの ☰ の再押下で閉じる。行を選ぶと
+# そのセクションへ移動してドロワーは閉じる。いまいるセクションの行は
+# ゴールド（primary）で示す。
+if st.session_state.get("un_menu_open"):
+    with st.container(key="un_menu"):
+        if st.button("✕ 閉じる", key="un_menu_close", width="stretch"):
+            st.session_state["un_menu_open"] = False
+            st.rerun()
+        for _label, _key in [
+            (VIEW_DASH, "un_menu_dash"),
+            (VIEW_CAPTURE, "un_menu_capture"),
+            (VIEW_RECORD, "un_menu_record"),
+            (VIEW_DETAIL, "un_menu_detail"),
+            (VIEW_REFERRAL, "un_menu_referral"),
+            (VIEW_SETTINGS, "un_menu_settings"),
+        ]:
+            if st.button(
+                _label,
+                key=_key,
+                width="stretch",
+                type="primary" if _section == _label else "secondary",
+            ):
+                st.session_state["un_view"] = _label
+                st.session_state["un_menu_open"] = False
+                st.rerun()
 
 # ==========================================
-# タブ1：流れ（ダッシュボード）
+# メイン：流れ（ダッシュボード）
 # ==========================================
-with tab_dash:
-    # ヒーローカード（貯蓄できるお金）は「流れ」タブだけに表示する。
-    # 以前はタブの外に置かれていたため全タブの最上部に出て、撮影タブでは
-    # レシート撮影がファーストビューから押し出されていた（2026-12-09 指摘）。
+if _section == VIEW_DASH:
+    # ヒーローカード（貯蓄できるお金）はメインだけに表示する。
+    # 以前は全画面の最上部に出て、撮影画面ではレシート撮影が
+    # ファーストビューから押し出されていた（2026-12-09 指摘）。
     st.markdown(
         member_hero(
             savings_available,
@@ -3459,7 +3539,7 @@ with tab_dash:
 
     # --- ゴールドの主ボタン（撮影へ） ------------------------------------
     def _open_capture_view() -> None:
-        # コールバックで先にタブの値を変える（rerun 後に「流れ」へ戻らないように）
+        # コールバックで先にセクションの値を変える（rerun 後にメインへ戻らないように）
         st.session_state["un_view"] = VIEW_CAPTURE
 
     st.button(
@@ -3502,7 +3582,7 @@ with tab_dash:
     # --- 月ごとの流れ（グラフは折りたたみ） ------------------------------
     if df_all.empty:
         with st.expander("月ごとの流れ・支出の質を見る"):
-            st.info("「撮影」タブでレシートを撮るか、「記録・取込」から登録すると、ここに推移が描かれます。")
+            st.info("メニューの「撮影」でレシートを撮るか、「記録・取込」から登録すると、ここに推移が描かれます。")
     else:
         monthly_in = df_all[df_all["区分"] == "入金"].groupby("年月")["金額"].sum()
         monthly_out = df_all[df_all["区分"] == "出金"].groupby("年月")["金額"].sum()
@@ -3701,9 +3781,9 @@ with tab_dash:
                 "医療・税務のアドバイスでもありません。"
             )
 
-# タブ2：撮影（レシー撮る一体型）
+# 撮影（レシー撮る一体型）
 # ==========================================
-with tab_capture:
+if _section == VIEW_CAPTURE:
     st.markdown(
         '<div class="section-title">レシートを撮る（レシー撮る）</div>',
         unsafe_allow_html=True,
@@ -3747,7 +3827,7 @@ with tab_capture:
                 "ZIP で保存しておくと安心です（画面を閉じると消えます／サーバーには保存していません）。"
             )
 
-        # Pro と同じ「登録 / 出力」の2ビュー。外側のタブ選択は保ったまま切り替える。
+        # Pro と同じ「登録 / 出力」の2ビュー。外側のセクション選択は保ったまま切り替える。
         tab_register, tab_output = _persistent_tabs(
             ["登録", "出力"], "un_capture_view", "登録"
         )
@@ -4009,7 +4089,7 @@ with tab_capture:
                 )
                 st.caption(
                     f"この画面から登録した経費：{pro_summary['count']} 件 / "
-                    f"合計 ¥{pro_summary['total']:,}　（明細タブで修正・削除できます）"
+                    f"合計 ¥{pro_summary['total']:,}　（明細で修正・削除できます）"
                 )
                 st.dataframe(
                     pro_df.drop(columns=["ID", "年月", "CF属性"]),
@@ -4063,9 +4143,9 @@ with tab_capture:
                 st.caption(ios_download_note(zip_file=un_zip_shown))
 
 # ==========================================
-# タブ3：記録・取込
+# 記録・取込
 # ==========================================
-with tab_import:
+if _section == VIEW_RECORD:
     if not is_member:
         render_upgrade_gate(current_email, "決済スクショ読取・入金記録・手元資金設定")
     else:
@@ -4354,9 +4434,9 @@ with tab_import:
                     st.info("取り込める明細が見つかりませんでした。")
 
 # ==========================================
-# タブ5：明細・編集・出力・UN履歴
+# 明細・編集・出力・UN履歴
 # ==========================================
-with tab_data:
+if _section == VIEW_DETAIL:
     st.markdown(
         '<div class="section-title">入出金の記録一覧（その場で修正・削除できます）</div>',
         unsafe_allow_html=True,
@@ -4503,10 +4583,17 @@ with tab_data:
 
 # ==========================================
 # ==========================================
-# タブ5：設定（アカウント・契約・運営モニター）
+# 友達紹介（旧・設定の中にあった紹介カードを独立セクションに）
 # ==========================================
-with tab_settings:
-    st.markdown('<div class="section-title">設定</div>', unsafe_allow_html=True)
+if _section == VIEW_REFERRAL:
+    st.markdown('<div class="section-title">友達紹介</div>', unsafe_allow_html=True)
+    render_referral_card()
+
+# ==========================================
+# アカウント・設定（アカウント・契約・運営モニター）
+# ==========================================
+if _section == VIEW_SETTINGS:
+    st.markdown('<div class="section-title">アカウント・設定</div>', unsafe_allow_html=True)
     st.markdown(
         f'<div class="account-line"><span class="un-email">{safe_email_html(current_email)}</span> ・ {html.escape(member_label)}</div>',
         unsafe_allow_html=True,
@@ -4520,7 +4607,7 @@ with tab_settings:
         clear_login_state()
         st.rerun()
     st.caption(
-        "レシート撮影は「撮影」タブから、この画面のまま行えます（別アプリへの移動・再ログインは不要）。"
+        "レシート撮影はメニューの「撮影」から、この画面のまま行えます（別アプリへの移動・再ログインは不要）。"
         "このブラウザは30日間ログインしたまま開けます。共用の端末では、使い終わりにログアウトしてください。"
     )
 
@@ -4543,10 +4630,6 @@ with tab_settings:
 
     with st.expander("利用規約・プライバシー・解約条件"):
         st.markdown(legal_markdown())
-
-    # 友達紹介：無料の人にも会員にも出す（招待1人でお互いに1ヶ月、最大3ヶ月）。
-    st.markdown('<div class="footer-divider"></div>', unsafe_allow_html=True)
-    render_referral_card()
 
     if is_member:
         st.markdown('<div class="footer-divider"></div>', unsafe_allow_html=True)
