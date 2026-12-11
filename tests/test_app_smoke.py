@@ -640,13 +640,20 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertNotIn(
             "アカウント管理・プラン変更 / ログアウト", [e.label for e in at.expander]
         )
+        # UN案内はドロワー（アカウント・設定ボタンの下）にあり、
+        # アカウント・設定セクション自体には置かない
         next(b for b in at.button if b.label == "☰").click().run()
+        self.assertIn(
+            "金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button]
+        )
         next(b for b in at.button if b.label == "アカウント・設定").click().run()
         self.assertEqual([], list(at.exception))
-        text = _ui_text(at)
-        self.assertIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
+        self.assertNotIn(
+            "金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button]
+        )
         self.assertIn("アカウント管理・プラン変更 / ログアウト", [e.label for e in at.expander])
         self.assertNotIn("契約管理・停止画面を開く", [b.label for b in at.link_button])
+        text = _ui_text(at)
         self.assertIn("Stripe ご契約管理ページを開く", text)
 
         self.assertNotIn(MEMBER_EMAIL, text)
@@ -689,13 +696,16 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         )
         self.assertGreater(toggle_index, topbar_index)
 
-        # アカウント・設定セクションにスポットライトとログイン導線がある
+        # UN案内はドロワー（アカウント・設定ボタンの下）にあり、
+        # アカウント・設定セクションはすぐ設定内容が見える
         next(b for b in at.button if b.label == "☰").click().run()
+        text = _ui_text(at)
+        self.assertIn("撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わります", text)
+        self.assertIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
         next(b for b in at.button if b.label == "アカウント・設定").click().run()
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("「金持ちのキャッシュフロー（UN）」を使うと、撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わり", text)
-        self.assertIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
+        self.assertNotIn("金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button])
         self.assertIn(
             "アカウント管理・プラン変更 / ログアウト",
             [e.label for e in at.expander],
@@ -894,7 +904,8 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertIn("出力", labels)
         self.assertEqual([], list(at.data_editor))
 
-        # ドロワー先頭の「✕ 閉じる」でも閉じて、メイン画面に戻る
+        # ドロワー最下部の「✕ 閉じる」でも閉じて、メイン画面に戻る
+        # （ログイン状態・セクションはそのまま）
         next(b for b in at.button if b.label == "✕ 閉じる").click().run()
         self.assertEqual([], list(at.exception))
         self.assertFalse(at.session_state["pro_menu_open"])
@@ -918,7 +929,10 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         self.assertEqual("account", at.session_state["pro_section"])
         self.assertFalse(at.session_state["pro_menu_open"])
-        self.assertIn("レシートを撮るだけで終わらせない", _ui_text(at))
+        # UN案内はアカウント画面にはなく、すぐ設定内容が見える
+        self.assertNotIn(
+            "金持ちのキャッシュフロー（UN）を開く", [b.label for b in at.link_button]
+        )
         self.assertEqual([], list(at.file_uploader))
 
         # アカウント画面の「メインに戻る」でも撮影へ戻れる
