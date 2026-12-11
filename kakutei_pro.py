@@ -395,6 +395,10 @@ _PRO_THEME_CSS = """
     .pro-hero .pro-status {
         margin-top: 10px;
     }
+    /* メイン画面：トップバーのロゴと STANDARD バーの間を少し空ける */
+    .pro-status-main {
+        margin-top: 14px;
+    }
     .pro-status .un-member-badge {
         flex: 0 0 auto;
         padding: 2px 8px;
@@ -840,6 +844,11 @@ _PRO_THEME_CSS = """
         /* 段階の区切りとして上を広く取り、番号・ラベルの下にも
            余白を入れて、次のブロックに張り付かないようにする。 */
         margin: 0.75rem 2px 0.4rem;
+    }
+    /* メイン画面の最初の段階（①撮影）は、上の STANDARD バーとの
+       間を少し広く取る */
+    .pro-step-label-first {
+        margin-top: 1.4rem;
     }
     .pro-step-label::after {
         content: "";
@@ -3754,8 +3763,9 @@ def _step_label(num: int, text: str) -> str:
 
     数字はボタンの外に置く（「3 出力」のようにボタンへ入れない）。
     """
+    first = " pro-step-label-first" if num == 1 else ""
     return (
-        f'<div class="pro-step-label">'
+        f'<div class="pro-step-label{first}">'
         f'<span class="pro-step-num">{num}</span>'
         f"<span>{html.escape(text)}</span></div>"
     )
@@ -3956,7 +3966,7 @@ if logged_in:
     # 会員状態だけを1行のピルに圧縮して、上部バーのすぐ下に出す。
     st.markdown(
         f"""
-        <div class="pro-status">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
+        <div class="pro-status pro-status-main">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
         """,
         unsafe_allow_html=True,
     )
