@@ -905,6 +905,14 @@ class ProMenuNavTest(_AppSmokeBase):
         source = (REPO / "kakutei_pro.py").read_text(encoding="utf-8")
         self.assertIn(".st-key-pro_top_menu button::before", source)
         self.assertIn(".st-key-pro_top_menu button::after", source)
+        # 開閉どちらでも常に2本線だけ。×への切替CSSは置かない
+        # （条件付き<style>や:hasでの回転は使わない）
+        self.assertNotIn(
+            "body:has(.st-key-pro_menu) .st-key-pro_top_menu", source
+        )
+        self.assertNotIn('".st-key-pro_top_menu button::before{', source)
+        # UN案内はドロワー最下部（margin-top:auto）に置く
+        self.assertIn(".st-key-pro_menu_un { margin-top: auto; }", source)
         self.assertIn("min-height: 44px", source)
         # 状態ゾーンのカードに今月の件数・残りが集約されている
         self.assertIn("今月登録", _ui_text(at))
@@ -926,8 +934,9 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertEqual(1, len(at.data_editor))
         self.assertEqual([], list(at.file_uploader))
 
-        # 出力セクションの「撮影に戻る」で撮影へ戻れる
-        next(b for b in at.button if b.label == "撮影に戻る").click().run()
+        # 出力セクションの「メイン登録」でメインへ戻れる（表記統一）
+        self.assertNotIn("撮影に戻る", [b.label for b in at.button])
+        next(b for b in at.button if b.label == "メイン登録").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
@@ -956,7 +965,7 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertIn("出力", labels)
         self.assertEqual([], list(at.data_editor))
 
-        # メニューボタン（×表示）の再押下で閉じて、メイン画面に戻る
+        # メニューボタンの再押下で閉じて、メイン画面に戻る
         # （ログイン状態・セクションはそのまま）。招待も戻る
         next(b for b in at.button if b.label == "メニュー").click().run()
         self.assertEqual([], list(at.exception))
@@ -988,8 +997,9 @@ class ProMenuNavTest(_AppSmokeBase):
         )
         self.assertEqual([], list(at.file_uploader))
 
-        # アカウント画面の「メインに戻る」でも撮影へ戻れる
-        next(b for b in at.button if b.label == "メインに戻る").click().run()
+        # アカウント画面の「メイン登録」でもメインへ戻れる（表記統一）
+        self.assertNotIn("メインに戻る", [b.label for b in at.button])
+        next(b for b in at.button if b.label == "メイン登録").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
