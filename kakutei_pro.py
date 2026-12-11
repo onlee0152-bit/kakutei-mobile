@@ -2045,12 +2045,13 @@ def render_member_login_form(
                                 synced_existing = sync_records_to_un(st.session_state["records"])
                             except Exception:
                                 pass
-                        note = (
-                            f"（登録済みの {synced_existing} 件をUNへ同期しました）"
-                            if synced_existing > 0
-                            else ""
-                        )
-                        st.session_state["last_status"] = ("success", f"ログインしました{note}")
+                        # ログイン成功そのものの案内は出さない（メイン画面が
+                        # 見えることで分かる）。同期が起きたときだけ知らせる。
+                        if synced_existing > 0:
+                            st.session_state["last_status"] = (
+                                "success",
+                                f"登録済みの {synced_existing} 件をUNへ同期しました",
+                            )
                         st.rerun()
                     else:
                         st.session_state["pro_login_error"] = "サーバーからログイン情報が返りませんでした。"
