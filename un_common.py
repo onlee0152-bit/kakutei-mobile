@@ -1567,6 +1567,17 @@ def build_share_button(
   }} catch (e) {{ file = null; }}
   if (!file || !navigator.canShare || !navigator.canShare({{ files: [file] }})) {{
     btn.style.display = "none";
+    // ボタンだけ隠すと components.html の iframe（height=45）が
+    // 空白として残るため、枠ごと畳む（出力ページの大きな余白対策）。
+    try {{
+      var frame = window.frameElement;
+      if (frame) {{
+        var wrap = frame.closest('[data-testid="stElementContainer"]')
+          || frame.parentElement;
+        if (wrap) wrap.style.display = "none";
+        frame.style.height = "0";
+      }}
+    }} catch (e) {{}}
     return;
   }}
   btn.addEventListener("click", function () {{

@@ -689,7 +689,8 @@ _PRO_THEME_CSS = """
         border: 1px solid #D9C49A;
         border-radius: 14px;
         padding: 14px 14px 12px;
-        margin: 14px 0 8px;
+        /* 紹介文と下の開くボタンの間を少しだけ空ける */
+        margin: 14px 0 16px;
     }
     .pro-spotlight-kicker {
         font-size: var(--un-fs-body);
