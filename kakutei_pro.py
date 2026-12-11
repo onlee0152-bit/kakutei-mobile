@@ -102,6 +102,7 @@ from un_referral import (
 )
 from un_session import (
     forget_pending_deletes,
+    is_expired_refresh_error,
     keep_session_cookie,
     mark_session_cookie_deleted,
     read_cookies,
@@ -2001,29 +2002,37 @@ def un_auth_current_user(access_token: str) -> dict:
         raise RuntimeError(msg)
 
 
-def un_refresh_session() -> bool:
-    """refresh_token で access_token を更新する。成功したら True。
+def un_refresh_session_status() -> str:
+    """refresh_token で access_token を更新する。
+
+    戻り値: "ok" / "expired"（もう使えない）/ "error"（一時的な失敗）/ "none"。
+    一時的な失敗でログイン状態を消さないための区別（消すと再接続のたびに
+    ログイン画面へ落ちる）。
 
     Supabase は更新のたびに refresh token を回すので、Cookie も最新にそろえる。
     """
     refresh_token = st.session_state.get("un_refresh_token", "")
     if not refresh_token:
-        return False
+        return "none"
     try:
         res = un_auth_request("token?grant_type=refresh_token", {"refresh_token": refresh_token})
-    except Exception:
-        return False
+    except Exception as exc:
+        return "expired" if is_expired_refresh_error(exc) else "error"
     new_token = (res or {}).get("access_token", "")
     if not new_token:
-        return False
+        return "expired"
     st.session_state["un_access_token"] = new_token
     if res.get("refresh_token"):
         st.session_state["un_refresh_token"] = res["refresh_token"]
     state = email_confirmation_state(res)
     if state is not None:
         set_email_confirmation_state(state, new_token)
-    return True
+    return "ok"
 
+
+
+def un_refresh_session() -> bool:
+    return un_refresh_session_status() == "ok"
 
 def un_send_password_reset(email: str) -> dict:
     """パスワード再設定メールを送る（C3）。戻り先はこのアプリ自身。
@@ -2164,12 +2173,19 @@ def un_rest_request(
         return headers
 
     status, body = _un_send(method, url, _headers(token), data)
-    if status == 401 and un_refresh_session():
-        status, body = _un_send(method, url, _headers(st.session_state["un_access_token"]), data)
+    refresh_status = ""
+    if status == 401:
+        refresh_status = un_refresh_session_status()
+        if refresh_status == "ok":
+            status, body = _un_send(method, url, _headers(st.session_state["un_access_token"]), data)
     if status >= 400:
         if status == 401:
-            clear_un_login_state()
-            raise RuntimeError("セッションの有効期限が切れました。もう一度メンバーログインしてください。")
+            if refresh_status in ("ok", "expired"):
+                # 更新できても通らない／refresh token 自体が失効＝本当に切れている
+                clear_un_login_state()
+                raise RuntimeError("セッションの有効期限が切れました。もう一度メンバーログインしてください。")
+            # 一時的な通信失敗ではログイン状態を消さない（次の描画で戻れる）
+            raise RuntimeError("ログイン状態を確認できませんでした（通信エラー）。少し待ってからもう一度お試しください。")
         raise RuntimeError(f"UN通信エラー ({status}): {body}")
     return json.loads(body) if body else []
 

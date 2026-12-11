@@ -14,6 +14,13 @@ Cookie の読み書きを Python から直接は行えない。
 CookieManager）に読み書きを任せる。このパッケージが無い・動かない環境では、
 Cookie を使わず「その画面だけのログイン」に静かに戻る（アプリは壊れない）。
 
+ホーム画面シェル（別ドメインの iframe）の中では、Cookie は第三者 Cookie として
+扱われ、iPhone Safari では保存自体がブロックされる。そのため同じ内容を
+localStorage にもミラーする。localStorage は iframe のオリジンごとに
+（シェル経由ではシェルごとに）分かれて保持されるので、シェルの中でも
+再接続・再読み込みのあとにログインを戻せる。Cookie は SameSite=None; Secure
+にして、第三者 Cookie を許すブラウザでもシェル内で使えるようにする。
+
 テスト（AppTest）ではブラウザの JS が動かないため、st.session_state の
 TEST_COOKIE_KEY に辞書を入れると Cookie の代わりにそれを使う。
 """
@@ -22,6 +29,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import os
 import time
 from datetime import datetime, timedelta
 
@@ -100,6 +108,100 @@ def _manager(manager_key: str):
         return None
 
 
+# --- localStorage ミラー -------------------------------------------------------
+# シェル iframe では Cookie が第三者扱いで保存できないことがあるため、同じ
+# 文字列を localStorage にも置く。読み取りは Cookie と合わせて 1 つの辞書に
+# まとめ、競合したら localStorage 側（token 回転のたびに書き直される側）を取る。
+_STORAGE_COMPONENT = None
+_STORAGE_COMPONENT_TRIED = False
+
+
+def _storage_component():
+    """localStorage を読み書きする自前コンポーネント。使えなければ None。"""
+    global _STORAGE_COMPONENT, _STORAGE_COMPONENT_TRIED
+    if _STORAGE_COMPONENT_TRIED:
+        return _STORAGE_COMPONENT
+    _STORAGE_COMPONENT_TRIED = True
+    path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "components", "session_storage"
+    )
+    if not os.path.isfile(os.path.join(path, "index.html")):
+        return None
+    try:
+        import streamlit.components.v1 as components
+
+        _STORAGE_COMPONENT = components.declare_component(
+            "un_session_storage", path=path
+        )
+    except Exception:
+        _STORAGE_COMPONENT = None
+    return _STORAGE_COMPONENT
+
+
+def _storage_call(action: str, key: str, entries=None, names=None):
+    """localStorage コンポーネントを 1 回描く。応答前は None。"""
+    component = _storage_component()
+    if component is None:
+        return {} if action == "read" else "error"
+    try:
+        return component(
+            action=action,
+            entries=entries or {},
+            names=names or [],
+            key=key,
+            default=None,
+        )
+    except Exception:
+        return {} if action == "read" else "error"
+
+
+def probe_storage(manager_key: str = "un_storage_read") -> dict | None:
+    """localStorage の保存内容を読む。応答前は None、無ければ {}。"""
+    override = st.session_state.get(TEST_COOKIE_KEY)
+    if isinstance(override, dict):
+        return dict(override)
+    value = _storage_call("read", manager_key)
+    if isinstance(value, dict):
+        return {str(k): v for k, v in value.items() if isinstance(v, str)}
+    counter_key = f"{manager_key}::probes"
+    probes = int(st.session_state.get(counter_key, 0) or 0)
+    st.session_state[counter_key] = probes + 1
+    return None if probes < MAX_COOKIE_PROBES else {}
+
+
+def wait_for_storage(manager_key: str = "un_storage_read") -> dict:
+    """localStorage が読めるまで、短い待ち＋描き直しで待ってから返す。"""
+    stored = probe_storage(manager_key)
+    if stored is not None:
+        return stored
+    time.sleep(PROBE_SLEEP_SECONDS)
+    st.rerun()
+    return {}  # st.rerun() でここには来ない
+
+
+def merge_cookie_snapshots(cookies: dict, stored: dict) -> dict:
+    """Cookie と localStorage の保存内容をまとめる（localStorage を優先）。"""
+    merged = dict(cookies or {})
+    merged.update(stored or {})
+    return merged
+
+
+def _write_storage_value(cookie_name: str, value: str, key: str) -> None:
+    override = st.session_state.get(TEST_COOKIE_KEY)
+    if isinstance(override, dict):
+        override[cookie_name] = value
+        return
+    _storage_call("write", key, entries={cookie_name: value})
+
+
+def _delete_storage_value(cookie_name: str, key: str) -> None:
+    override = st.session_state.get(TEST_COOKIE_KEY)
+    if isinstance(override, dict):
+        override.pop(cookie_name, None)
+        return
+    _storage_call("delete", key, names=[cookie_name])
+
+
 def _next_operation_id() -> int:
     """同じ描画の中で同じ key を 2 度使わないための連番。"""
     current = int(st.session_state.get("_un_cookie_ops", 0) or 0)
@@ -165,9 +267,11 @@ def _write_cookie_value(
 
     op = 0 if stable else _next_operation_id()
     suffix = "" if stable else f"_{op}"
+    # Cookie が保存できないシェル iframe でも戻れるよう localStorage にも置く
+    _write_storage_value(cookie_name, value, f"{manager_prefix}_storage{suffix}")
     manager = _manager(f"{manager_prefix}_get{suffix}")
     if manager is None:
-        return False
+        return True
     try:
         manager.set(
             cookie_name,
@@ -176,7 +280,8 @@ def _write_cookie_value(
             path="/",
             expires_at=datetime.now() + timedelta(days=COOKIE_MAX_AGE_DAYS),
             max_age=COOKIE_MAX_AGE_DAYS * 24 * 60 * 60,
-            same_site="lax",
+            same_site="none",
+            secure=True,
         )
         return True
     except Exception:
@@ -276,6 +381,7 @@ def clear_session_cookie(
 
     op = 0 if stable else _next_operation_id()
     suffix = "" if stable else f"_{op}"
+    _delete_storage_value(cookie_name, f"{manager_prefix}_storage_del{suffix}")
     manager = _manager(f"{manager_prefix}_get{suffix}")
     if manager is None:
         return
@@ -287,7 +393,8 @@ def clear_session_cookie(
             path="/",
             expires_at=datetime.now() - timedelta(days=1),
             max_age=0,
-            same_site="lax",
+            same_site="none",
+            secure=True,
         )
     except Exception:
         # 消せなくても、期限切れの token は次回の復元で失敗するだけ（アプリは止めない）
@@ -322,7 +429,9 @@ def read_cookies(manager_key: str = "un_cookie_read") -> dict:
 
     ログイン復元と無料お試しの記憶を 1 回の読み取りで済ませるために使う。
     """
-    return wait_for_session_cookies(manager_key)
+    cookies = wait_for_session_cookies(manager_key)
+    stored = wait_for_storage()
+    return merge_cookie_snapshots(cookies, stored)
 
 
 def refresh_from_cookie(cookie_name: str, refresh, cookies: dict | None = None) -> tuple[str, dict]:
