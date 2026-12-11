@@ -934,8 +934,8 @@ class UnIntegratedProTest(_AppSmokeBase):
         at = self._run(FREE_EMAIL)
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("レシート撮影と経費入力は UN メンバーシップの機能です", text)
-        self.assertIn("10 件まで無料で使えます", text)
+        self.assertIn("UN メンバーシップ限定機能：レシート撮影・経費入力", text)
+        self.assertIn("月300件まで無料で使えます", text)
         self.assertIn("kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app", text)
         self.assertFalse(at.camera_input)
         self.assertNotIn("撮影", [u.label for u in at.file_uploader])
@@ -1586,7 +1586,7 @@ class ProReferralTest(_AppSmokeBase):
         self.assertIn(f"{PRO_URL}/?ref=K7QM2345", text)
         self.assertIn("LINE", [b.label for b in at.link_button])
         self.assertIn("メール", [b.label for b in at.link_button])
-        self.assertIn("招待1人ごとに1ヶ月、最大3ヶ月まで", text)
+        self.assertIn("招待1人ごとに1ヶ月ずつ延びて、最大3ヶ月（90日）まで", text)
         self.assertIn("まだ無料体験は始まっていません", text)
 
     def test_top_invite_button_toggles_panel(self):
