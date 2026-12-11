@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import re
 import threading
 import time
@@ -45,6 +46,93 @@ DEFAULT_MAX_WORKERS = 4
 # キーは (api_key, timeout_ms)。genai.Client はスレッドセーフに使える。
 _CLIENT_CACHE: dict = {}
 _CLIENT_CACHE_LOCK = threading.Lock()
+
+# 読み取り失敗の切り分け用ログ（2026-12-11 追加）。
+# 画面には親切なエラー表示だけを出し、生の API エラー文は出さない方針のため、
+# 原因（キーの無効・権限／混雑／タイムアウト／パース失敗）はサーバーログ側で
+# 判別できるようにする。API キーと画像データは絶対にログへ出さない。
+logger = logging.getLogger("un_receipt")
+
+
+def _error_status_code(exc: Exception) -> int | None:
+    """google-genai 等の例外から HTTP ステータスらしき値を拾う。"""
+    for attr in ("code", "status_code", "status"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int) and 100 <= value <= 599:
+            return value
+    response = getattr(exc, "response", None)
+    value = getattr(response, "status_code", None)
+    if isinstance(value, int) and 100 <= value <= 599:
+        return value
+    return None
+
+
+def classify_ocr_error(exc: Exception) -> str:
+    """読み取り例外をログ・再試行判定用のカテゴリに分ける。
+
+    - key_or_permission: API キー無効・権限不足（再試行しても直らない）
+    - quota_or_busy: レート制限・混雑・一時障害（時間を置けば直りうる）
+    - timeout: タイムアウト
+    - parse: 応答が空・JSON として読めない
+    - other: その他
+    """
+    status = _error_status_code(exc)
+    text = str(exc).lower()
+    if status in (401, 403) or any(
+        marker in text
+        for marker in (
+            "api key not valid",
+            "api_key_invalid",
+            "invalid api key",
+            "permission denied",
+            "permission_denied",
+            "unauthenticated",
+        )
+    ):
+        return "key_or_permission"
+    if status == 400 and "api key" in text:
+        return "key_or_permission"
+    if status in (429, 500, 502, 503, 504) or any(
+        marker in text
+        for marker in ("resource_exhausted", "quota", "overloaded", "unavailable")
+    ):
+        return "quota_or_busy"
+    if "timeout" in text or "timed out" in text or "deadline" in text:
+        return "timeout"
+    if isinstance(exc, (ValueError, json.JSONDecodeError)) or "empty response" in text:
+        return "parse"
+    return "other"
+
+
+def _log_ocr_failure(
+    exc: Exception,
+    *,
+    api_key: str,
+    model: str,
+    mime_type: str,
+    data_len: int,
+    attempt: int,
+    attempts: int,
+) -> str:
+    """失敗1回分をサーバーログへ出す（キー・画像は出さない）。カテゴリを返す。"""
+    category = classify_ocr_error(exc)
+    message = str(exc)
+    if api_key:
+        message = message.replace(api_key, "<redacted>")
+    logger.warning(
+        "receipt OCR failed: category=%s error_type=%s status=%s "
+        "model=%s mime=%s bytes=%d attempt=%d/%d message=%s",
+        category,
+        type(exc).__name__,
+        _error_status_code(exc),
+        model,
+        mime_type,
+        data_len,
+        attempt + 1,
+        attempts,
+        message[:300],
+    )
+    return category
 
 
 def _shared_client(api_key: str, timeout_ms: int):
@@ -327,7 +415,16 @@ def _generate_content_text(
             temperature=0.1,
         ),
     )
-    return getattr(response, "text", "") or ""
+    text = getattr(response, "text", "") or ""
+    if not text.strip():
+        # 空応答（安全フィルタ・途中終了など）。パース失敗として切り分けるため、
+        # finish_reason だけを添えて例外にする（応答本文はログに出さない）。
+        finish_reason = ""
+        candidates = getattr(response, "candidates", None) or []
+        if candidates:
+            finish_reason = str(getattr(candidates[0], "finish_reason", "") or "")
+        raise ValueError(f"empty response from Gemini (finish_reason={finish_reason})")
+    return text
 
 
 def analyze_receipt_bytes(
@@ -371,9 +468,30 @@ def analyze_receipt_bytes(
                 raw_text = client.analyze(
                     data_bytes, mime_type, model, prompt, receipt_schema()
                 )
-            return parse_json_text(raw_text)
+            parsed = parse_json_text(raw_text)
+            logger.info(
+                "receipt OCR ok: model=%s mime=%s bytes=%d attempt=%d/%d",
+                model,
+                mime_type,
+                len(data_bytes or b""),
+                attempt + 1,
+                attempts,
+            )
+            return parsed
         except Exception as exc:  # 再試行のために握って、最後に投げ直す
             last_error = exc
+            category = _log_ocr_failure(
+                exc,
+                api_key=api_key,
+                model=model,
+                mime_type=mime_type,
+                data_len=len(data_bytes or b""),
+                attempt=attempt,
+                attempts=attempts,
+            )
+            # キー無効・権限不足は再試行しても直らないので、すぐ諦める。
+            if category == "key_or_permission":
+                break
             if attempt + 1 < attempts:
                 sleep_fn(RETRY_BACKOFF_SECONDS * (attempt + 1))
     raise last_error  # type: ignore[misc]
