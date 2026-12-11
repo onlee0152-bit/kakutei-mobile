@@ -351,8 +351,8 @@ def _open_un_signup(at):
 
 
 def _open_un_section(at, label: str):
-    """UN の左ドロワー（☰）を開いて行を選び、そのセクションへ移る。"""
-    next(b for b in at.button if b.label == "☰").click().run()
+    """UN の左ドロワーを開いて行を選び、そのセクションへ移る。"""
+    next(b for b in at.button if b.label == "メニュー").click().run()
     next(b for b in at.button if b.label == label).click().run()
     return at
 
@@ -490,21 +490,26 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("納税リザーブ目安", text)
         self.assertIn("安心の余白（Runway）", text)
         self.assertIn("レシートを撮る", [b.label for b in at.button])
-        # 上部バーは ☰ と招待だけ。旧・下タブは左ドロワーの行に置き換えた
-        self.assertIn("☰", [b.label for b in at.button])
+        # 上部バーはメニュー（2本線）と招待だけ。旧・下タブは左ドロワーの行に置き換えた
+        self.assertIn("メニュー", [b.label for b in at.button])
         self.assertIn("招待", [b.label for b in at.button])
         self.assertEqual(
             [],
             [t.label for t in at.tabs if t.label in ("流れ", "記録・取込", "明細", "設定")],
         )
-        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "メニュー").click().run()
         self.assertEqual([], list(at.exception))
         for label in ("メイン", "撮影", "記録・取込", "明細", "友達紹介", "アカウント・設定"):
             self.assertIn(label, [b.label for b in at.button])
         # ドロワーが開いていてもメインは隠れない
         self.assertIn("貯蓄できるお金", _ui_text(at))
-        next(b for b in at.button if b.label == "✕ 閉じる").click().run()
+        # ドロワー内に「閉じる」行はなく、開いている間は招待も消える
+        self.assertNotIn("✕ 閉じる", [b.label for b in at.button])
+        self.assertNotIn("招待", [b.label for b in at.button])
+        next(b for b in at.button if b.label == "メニュー").click().run()
         self.assertNotIn("アカウント・設定", [b.label for b in at.button])
+        # 閉じたら招待が戻る
+        self.assertIn("招待", [b.label for b in at.button])
 
         # UN Score と 2つのRunway（今のまま / 会社を辞めたら）
         self.assertIn("UN SCORE", text)
@@ -673,7 +678,7 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         )
         # UN案内はドロワー（アカウント・設定ボタンの下）にあり、
         # アカウント・設定セクション自体には置かない
-        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "メニュー").click().run()
         self.assertIn(
             "UN | 金持ちのキャッシュフローを開く", [b.label for b in at.link_button]
         )
@@ -719,7 +724,7 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertNotIn("レシートを撮るだけで終わらせない", text)
         # 「画像もZIPに同梱する」は登録セクションの中（上部バーより前には置かない）
         order = _main_order(at)
-        topbar_index = next(i for i, (_, label) in enumerate(order) if label == "☰")
+        topbar_index = next(i for i, (_, label) in enumerate(order) if label == "メニュー")
         toggle_index = next(
             i
             for i, (kind, label) in enumerate(order)
@@ -729,7 +734,7 @@ class KakuteiProSmokeTest(_AppSmokeBase):
 
         # UN案内はドロワー（アカウント・設定ボタンの下）にあり、
         # アカウント・設定セクションはすぐ設定内容が見える
-        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "メニュー").click().run()
         text = _ui_text(at)
         self.assertIn("撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わります", text)
         self.assertIn("UN | 金持ちのキャッシュフローを開く", [b.label for b in at.link_button])
@@ -772,7 +777,7 @@ class KakuteiProSmokeTest(_AppSmokeBase):
 
         self.assertIn("◆ Standard", text)
         # 契約まわりはアカウント・設定セクションの先で確認する
-        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "メニュー").click().run()
         next(b for b in at.button if b.label == "アカウント・設定").click().run()
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
@@ -858,7 +863,7 @@ class ProZipCsvTest(_AppSmokeBase):
 
 
 class ProMenuNavTest(_AppSmokeBase):
-    """☰ メニュー型ナビ：メニューは左からかぶさるドロワー（本文は押し下げない）。
+    """メニュー型ナビ：メニューは左からかぶさるドロワー（本文は押し下げない）。
 
     メインは撮影だけ、出力は下のボタン、その他はドロワーの先。
     """
@@ -891,10 +896,16 @@ class ProMenuNavTest(_AppSmokeBase):
         # 既定は「登録（撮影）」セクション（アップローダが見え、明細表は出ない）
         self.assertTrue(len(at.file_uploader) > 0)
         self.assertEqual([], list(at.data_editor))
-        # 上部バーに ☰、撮影ブロックの下に「出力」ボタン（基本動線）
+        # 上部バーにメニュー、撮影ブロックの下に「出力」ボタン（基本動線）
         labels = [b.label for b in at.button]
-        self.assertIn("☰", labels)
+        self.assertIn("メニュー", labels)
         self.assertIn("出力", labels)
+        # メニューボタンはCSSで描く2本線（少し大きく44px）。
+        # CSSは画面テキストに含まれないためソースで確認する
+        source = (REPO / "kakutei_pro.py").read_text(encoding="utf-8")
+        self.assertIn(".st-key-pro_top_menu button::before", source)
+        self.assertIn(".st-key-pro_top_menu button::after", source)
+        self.assertIn("min-height: 44px", source)
         # 状態ゾーンのカードに今月の件数・残りが集約されている
         self.assertIn("今月登録", _ui_text(at))
         # 項目ごとに1行ずつの縦並び（左ラベル・右値）で、
@@ -925,11 +936,14 @@ class ProMenuNavTest(_AppSmokeBase):
     def test_menu_opens_and_section_switches(self):
         at = self._run()
         # メニューを開くと左ドロワーが出て、メイン画面はそのまま残る
-        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "メニュー").click().run()
         self.assertEqual([], list(at.exception))
         self.assertTrue(at.session_state["pro_menu_open"])
         labels = [b.label for b in at.button]
-        self.assertIn("✕ 閉じる", labels)
+        # ドロワー内に「閉じる」行は置かない（戻る導線を増やさない）
+        self.assertNotIn("✕ 閉じる", labels)
+        # ドロワーが開いている間は上部バーの招待が消える
+        self.assertNotIn("招待", labels)
         self.assertIn("メイン登録", labels)
         self.assertIn("アカウント・設定", labels)
         # 出力はドロワーの行に入れない（「出力」ボタンはメイン画面の
@@ -942,17 +956,18 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertIn("出力", labels)
         self.assertEqual([], list(at.data_editor))
 
-        # ドロワー最下部の「✕ 閉じる」でも閉じて、メイン画面に戻る
-        # （ログイン状態・セクションはそのまま）
-        next(b for b in at.button if b.label == "✕ 閉じる").click().run()
+        # メニューボタン（×表示）の再押下で閉じて、メイン画面に戻る
+        # （ログイン状態・セクションはそのまま）。招待も戻る
+        next(b for b in at.button if b.label == "メニュー").click().run()
         self.assertEqual([], list(at.exception))
         self.assertFalse(at.session_state["pro_menu_open"])
         self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
+        self.assertIn("招待", [b.label for b in at.button])
 
-        # もう一度 ☰ を押すとドロワーだけが閉じて、メイン画面に戻る
-        next(b for b in at.button if b.label == "☰").click().run()
-        next(b for b in at.button if b.label == "☰").click().run()
+        # もう一度メニューボタンを押すとドロワーだけが閉じて、メイン画面に戻る
+        next(b for b in at.button if b.label == "メニュー").click().run()
+        next(b for b in at.button if b.label == "メニュー").click().run()
         self.assertEqual([], list(at.exception))
         self.assertFalse(at.session_state["pro_menu_open"])
         labels = [b.label for b in at.button]
@@ -962,7 +977,7 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertTrue(len(at.file_uploader) > 0)
 
         # 「アカウント・設定」を選ぶとパネルが閉じ、そのセクションへ移動する
-        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "メニュー").click().run()
         next(b for b in at.button if b.label == "アカウント・設定").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("account", at.session_state["pro_section"])
@@ -980,7 +995,7 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertTrue(len(at.file_uploader) > 0)
 
         # メニューから「メイン登録」へも戻れる
-        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "メニュー").click().run()
         next(b for b in at.button if b.label == "メイン登録").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("input", at.session_state["pro_section"])
@@ -1223,10 +1238,10 @@ class UnTabStateTest(_AppSmokeBase):
         self.assertEqual("明細", at.session_state["un_view"])
         self.assertFalse(at.session_state.get("un_menu_open"))
         self.assertIn("入出金の記録一覧（その場で修正・削除できます）", _ui_text(at))
-        # ☰ の再押下でもドロワーは閉じ、今いるセクションに戻る
-        next(b for b in at.button if b.label == "☰").click().run()
+        # メニューボタンの再押下でもドロワーは閉じ、今いるセクションに戻る
+        next(b for b in at.button if b.label == "メニュー").click().run()
         self.assertTrue(at.session_state.get("un_menu_open"))
-        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "メニュー").click().run()
         self.assertFalse(at.session_state.get("un_menu_open"))
         self.assertEqual("明細", at.session_state["un_view"])
 
@@ -1369,7 +1384,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertIn("既に登録済みの場合はメールは届きません", text)
         self.assertIn("ログインをお試しください", text)
         self.assertIn("確認メールを再送する", [b.label for b in at.button])
-        self.assertNotIn("☰", [b.label for b in at.button])
+        self.assertNotIn("メニュー", [b.label for b in at.button])
         self.assertNotIn("出力", [b.label for b in at.button])
         self.assertEqual([], list(at.file_uploader))
         # 確認メールのリンクは Pro に戻る（?verified=1）
@@ -1907,7 +1922,7 @@ class ProReferralTest(_AppSmokeBase):
         self.assertNotIn(
             "友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander]
         )
-        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "メニュー").click().run()
         next(b for b in at.button if b.label == "友達紹介").click().run()
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
@@ -2089,7 +2104,7 @@ class ProReferralTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", dict(self.LOGGED_IN))
         self.assertEqual([], list(at.exception))
         # 準備中の注記も「友達紹介」セクションの中で見る
-        next(b for b in at.button if b.label == "☰").click().run()
+        next(b for b in at.button if b.label == "メニュー").click().run()
         next(b for b in at.button if b.label == "友達紹介").click().run()
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)

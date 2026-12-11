@@ -102,7 +102,7 @@ class UnSelectboxClosedStateColorTest(unittest.TestCase):
 class UnDrawerShellTest(unittest.TestCase):
     """UN のナビは下タブから、レシー撮ると同じ左ドロワーへ置き換えた。
 
-    上部バー（左☰・ブランド・右「招待」）＋左からかぶさる固定ドロワー。
+    上部バー（左メニュー・ブランド・右「招待」）＋左からかぶさる固定ドロワー。
     旧・下タブ用の固定バー／Cloud バッジ回避の帯は残さない。
     """
 
