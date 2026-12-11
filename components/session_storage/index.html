@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>session storage</title></head>
+<body>
+<script>
+(function () {
+  var PREFIX = "un_session_storage:";
+  function send(type, extra) {
+    var msg = { isStreamlitMessage: true, type: type };
+    for (var k in extra) msg[k] = extra[k];
+    window.parent.postMessage(msg, "*");
+  }
+  function setValue(value) {
+    send("streamlit:setComponentValue", { value: value, dataType: "json" });
+  }
+  function readAll() {
+    var out = {};
+    try {
+      for (var i = 0; i < window.localStorage.length; i++) {
+        var key = window.localStorage.key(i);
+        if (key && key.indexOf(PREFIX) === 0) {
+          out[key.slice(PREFIX.length)] = window.localStorage.getItem(key);
+        }
+      }
+    } catch (e) { /* 保存できない環境では空を返し、Cookie 側に任せる */ }
+    return out;
+  }
+  window.addEventListener("message", function (event) {
+    var data = event.data || {};
+    if (data.type !== "streamlit:render") return;
+    var args = data.args || {};
+    try {
+      if (args.action === "write") {
+        var entries = args.entries || {};
+        for (var name in entries) {
+          window.localStorage.setItem(PREFIX + name, String(entries[name]));
+        }
+        setValue("ok");
+      } else if (args.action === "delete") {
+        (args.names || []).forEach(function (name) {
+          window.localStorage.removeItem(PREFIX + name);
+        });
+        setValue("ok");
+      } else {
+        setValue(readAll());
+      }
+    } catch (e) {
+      setValue(args.action === "read" ? {} : "error");
+    }
+    send("streamlit:setFrameHeight", { height: 0 });
+  });
+  send("streamlit:componentReady", { apiVersion: 1 });
+  send("streamlit:setFrameHeight", { height: 0 });
+})();
+</script>
+</body>
+</html>
