@@ -12,7 +12,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from un_session import decode_session, encode_session, is_expired_refresh_error
+from un_session import (
+    decode_session,
+    encode_session,
+    is_expired_refresh_error,
+    refresh_from_cookie,
+)
 
 
 class SessionCookieEncodingTest(unittest.TestCase):
@@ -70,6 +75,28 @@ class ExpiredRefreshTest(unittest.TestCase):
             "",
         ):
             self.assertFalse(is_expired_refresh_error(message), message)
+
+
+class RefreshFromCookieTest(unittest.TestCase):
+    def test_restored_session_keeps_user_for_email_confirmation_gate(self):
+        cookies = {
+            "un_login": encode_session("member@example.com", "refresh-old")
+        }
+        status, restored = refresh_from_cookie(
+            "un_login",
+            lambda refresh_token: {
+                "access_token": "access-new",
+                "refresh_token": "refresh-new",
+                "user": {
+                    "email": "member@example.com",
+                    "email_confirmed_at": None,
+                },
+            },
+            cookies=cookies,
+        )
+        self.assertEqual("ok", status)
+        self.assertEqual("access-new", restored["access_token"])
+        self.assertIsNone(restored["user"]["email_confirmed_at"])
 
 
 if __name__ == "__main__":

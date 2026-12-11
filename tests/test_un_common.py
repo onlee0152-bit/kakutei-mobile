@@ -14,15 +14,21 @@ from un_common import (  # noqa: E402
     FIXED_FLOW_EXPENSE,
     FIXED_FLOW_INCOME,
     LEGACY_FIXED_INCOME_ID,
+    EMAIL_CONFIRMATION_SENT_MESSAGE,
+    EMAIL_NOT_CONFIRMED_MESSAGE,
     MONITOR_PORTAL_NOTE,
     auth_error_hint,
+    auth_response_user,
     calculate_dual_runway,
     calculate_un_score,
     classify_cf_attribute,
     classify_membership,
     clean_text,
     dedupe_row_hashes,
+    email_confirmation_state,
     friendly_ocr_error,
+    is_already_registered_error,
+    is_email_not_confirmed_error,
     is_missing,
     lookup_membership,
     make_row_hash,
@@ -835,3 +841,50 @@ class FlowTypePatchTest(unittest.TestCase):
         self.assertEqual(payload["flow_type"], "入金")
         self.assertEqual(payload["cf_attribute"], "入金・売上")
         self.assertEqual(payload["row_hash"], "newhash")
+
+
+class EmailConfirmationStateTest(unittest.TestCase):
+    """メール確認前は使用権を渡さないための判定材料。"""
+
+    def test_token_response_with_confirmed_user(self):
+        response = {
+            "access_token": "token",
+            "user": {
+                "email": "member@example.com",
+                "email_confirmed_at": "2026-12-01T00:00:00Z",
+            },
+        }
+        self.assertEqual("member@example.com", auth_response_user(response)["email"])
+        self.assertIs(True, email_confirmation_state(response))
+
+    def test_direct_user_with_null_confirmation_is_unconfirmed(self):
+        self.assertIs(
+            False,
+            email_confirmation_state(
+                {"email": "new@example.com", "email_confirmed_at": None}
+            ),
+        )
+        self.assertIs(
+            False,
+            email_confirmation_state({"user": {"confirmed_at": ""}}),
+        )
+
+    def test_missing_confirmation_fields_are_unknown_not_confirmed(self):
+        self.assertIsNone(email_confirmation_state({"access_token": "token"}))
+        self.assertIsNone(email_confirmation_state({"user": {"email": "a@example.com"}}))
+        self.assertIsNone(email_confirmation_state(None))
+        self.assertEqual({}, auth_response_user(None))
+
+    def test_auth_error_classification(self):
+        self.assertTrue(is_email_not_confirmed_error("Email not confirmed"))
+        self.assertTrue(is_email_not_confirmed_error(RuntimeError("email_not_confirmed")))
+        self.assertFalse(is_email_not_confirmed_error("Invalid login credentials"))
+        self.assertTrue(is_already_registered_error("User already registered"))
+        self.assertTrue(is_already_registered_error("email_exists"))
+        self.assertFalse(is_already_registered_error("Email not confirmed"))
+
+    def test_signup_copy_explains_registered_email_gets_no_mail(self):
+        self.assertIn("確認メールを送信しました", EMAIL_CONFIRMATION_SENT_MESSAGE)
+        self.assertIn("既に登録済みの場合はメールは届きません", EMAIL_CONFIRMATION_SENT_MESSAGE)
+        self.assertIn("ログインをお試しください", EMAIL_CONFIRMATION_SENT_MESSAGE)
+        self.assertIn("メール確認が完了していません", EMAIL_NOT_CONFIRMED_MESSAGE)
