@@ -152,14 +152,21 @@ _PRO_THEME_CSS = """
         display: none !important;
     }
     .block-container {
-        padding-top: 0.4rem !important;
-        padding-bottom: 1.6rem !important;
+        padding-top: 0.25rem !important;
+        padding-bottom: 1.25rem !important;
+    }
+    /* 高さ0の埋め込み（CSS・JS補助）は場所を取らない。
+       そのまま置くと要素間の gap だけが積み上がり、上部や
+       トグルと撮影ボタンの間に理由のない空白ができる。 */
+    [data-testid="stElementContainer"]:has(style),
+    [data-testid="stElementContainer"]:has(iframe[height="0"]) {
+        display: none !important;
     }
     /* 縦のリズム：主要ブロックの間隔は均一に保ちつつ、1画面に収まる
        よう詰める（余白は最小限。個別マージンもこの gap に寄せる）。 */
     .block-container > [data-testid="stVerticalBlock"],
     .block-container > div > [data-testid="stVerticalBlock"] {
-        gap: 0.9rem !important;
+        gap: 1rem !important;
     }
     /* 文字サイズは un_common.base_css() の基準（16px / 14px / 13px / 44px）に
        一本化したので、ここでは個別に指定しない。 */
@@ -296,22 +303,37 @@ _PRO_THEME_CSS = """
         line-height: 1.7;
         letter-spacing: 0.01em;
     }
+    /* 会員状態は1行のコンパクトなバーに圧縮する（バッジと文句が
+       折り返して大きな楕円になり、右側が空く形にしない）。 */
     .pro-status {
-        margin-top: 10px;
-        display: inline-flex;
+        display: flex;
         align-items: center;
         gap: 8px;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         background: #F2EFE9;
         border: 1px solid #E7E2D9;
-        border-radius: 999px;
-        padding: 5px 12px;
+        border-radius: 14px;
+        padding: 7px 12px;
         max-width: 100%;
+        min-height: 40px;
+        box-sizing: border-box;
+    }
+    .pro-hero .pro-status {
+        margin-top: 10px;
+    }
+    .pro-status .un-member-badge {
+        flex: 0 0 auto;
+        padding: 2px 8px;
+        letter-spacing: 0.08em;
+        white-space: nowrap;
     }
     .pro-status-text {
         font-size: var(--un-fs-label);
         color: #4B443B;
         letter-spacing: 0.01em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
     .pro-hero .un-member-badge {
         color: #8C6B3B;
@@ -507,7 +529,7 @@ _PRO_THEME_CSS = """
         background: #FFFFFF;
         border: 1px solid #EAE5DC;
         border-radius: 18px;
-        padding: 12px 16px 12px;
+        padding: 16px 18px;
         box-shadow: inset 0 3px 0 rgba(176, 141, 87, 0.55),
                     0 2px 10px rgba(36, 31, 26, 0.05);
     }
@@ -579,7 +601,9 @@ _PRO_THEME_CSS = """
         font-weight: 700;
         letter-spacing: 0.1em;
         color: #4E463C;
-        margin: 0 2px;
+        /* 段階の区切りとして上だけ広く取り、ラベルと下のブロックの
+           間隔は要素間 gap（1rem）で全段階そろえる。 */
+        margin: 0.85rem 2px 0;
     }
     .pro-step-label::after {
         content: "";
@@ -601,16 +625,12 @@ _PRO_THEME_CSS = """
         align-items: center;
         justify-content: center;
     }
-    .st-key-pro_status_zone .pro-step-label {
-        margin-bottom: 6px;
-    }
     .pro-status-usage {
         font-size: var(--un-fs-body);
         font-weight: 600;
         color: #221E19;
-        line-height: 1.5;
+        line-height: 1.6;
         margin: 0;
-        padding-bottom: 2px;
     }
     /* --- 今月の使用量バー（無料枠のみ。会員は無制限なので出さない） --- */
     .pro-usage-bar {
@@ -853,11 +873,17 @@ _PRO_THEME_CSS = """
     [data-testid="stExpander"] label {
         color: #221E19 !important;
     }
+    /* flash メッセージは薄い帯にする（大きなブロックにしない） */
     [data-testid="stAlert"] {
         background: #FFFFFF !important;
         color: #221E19 !important;
         border: 1px solid #EAE5DC !important;
-        border-radius: 16px !important;
+        border-radius: 14px !important;
+        padding: 8px 14px !important;
+        min-height: 0 !important;
+    }
+    [data-testid="stAlert"] > div {
+        padding: 0 !important;
     }
     </style>
 """
@@ -2785,8 +2811,9 @@ def render_status_zone() -> None:
     failed = st.session_state.get("ocr_failed") or []
     total = len(st.session_state["records"])
     used = monthly_used()
+    # 段階ラベルは全段階ともブロックの外（上）にそろえる
+    st.markdown(_step_label(2, "状態"), unsafe_allow_html=True)
     with st.container(key="pro_status_zone"):
-        st.markdown(_step_label(2, "状態"), unsafe_allow_html=True)
         if st.session_state["is_pro"]:
             usage_text = (
                 f"今月登録 {used} 件 ・ 枚数無制限 ・ 登録済み {total} 件"
