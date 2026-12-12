@@ -3501,6 +3501,53 @@ if (
     st.session_state["_un_verified_pending_cleared"] = True
     clear_pending_email_confirmation()
 
+def _handle_un_login_submit() -> None:
+    """ログイン送信をフォームのコールバックで処理する。
+
+    コールバックは再実行スクリプトより先に必ず実行される。本文側で
+    送信結果を受けて st.rerun() する形だと、Cookie 等のコンポーネント
+    応答による再実行が本文の途中で割り込んだときに送信が1回分消え、
+    ログイン画面に戻ってフォームが二重に見え、2回目で初めてメインへ
+    進む状態になっていた。成功時は session_state を整えるだけで、
+    直後の描画がそのままメイン画面になる（追加の rerun は不要）。
+    """
+    email_in = str(st.session_state.get("un_login_email", "") or "")
+    pw_in = str(st.session_state.get("un_login_pw", "") or "")
+    if not email_in or not pw_in:
+        st.session_state["_un_login_warning"] = (
+            "メールアドレスとパスワードを入力してください。"
+        )
+        return
+    try:
+        res = sb_signin(email_in, pw_in)
+        token = str((res or {}).get("access_token") or "")
+        if not token:
+            st.session_state["_un_login_error"] = "ログインに失敗しました"
+            st.session_state["_un_login_email"] = email_in
+            return
+        _confirmation_state = email_confirmation_state(res)
+        start_login_session(
+            email_in,
+            token,
+            res.get("refresh_token", ""),
+            confirmation_state=_confirmation_state,
+        )
+        if _confirmation_state is True:
+            st.session_state["_un_booting"] = True
+        else:
+            remember_pending_email_confirmation(
+                email_in,
+                "unconfirmed" if _confirmation_state is False else "unknown",
+            )
+    except Exception as exc:
+        if is_email_not_confirmed_error(exc):
+            remember_pending_email_confirmation(email_in, "login")
+            return
+        # 再送ボタンはフォームの外で描くため、エラーは残しておく
+        st.session_state["_un_login_error"] = str(exc)
+        st.session_state["_un_login_email"] = email_in
+
+
 # --- メール確認ゲート ---------------------------------------------------------
 # セッションがあってもメール未確認（または確認状態を確かめられない）間は、
 # 記録・撮影・友達紹介などのメインUIを一切出さない。
@@ -3546,43 +3593,16 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
             pw_in = st.text_input(
                 "パスワード", type="password", placeholder="6文字以上", key="un_login_pw"
             )
-            login_submitted = st.form_submit_button("ラウンジへ入る", width="stretch")
-        # 通信中は何も出ずに固まったように見えるため、押した直後から応答を返す
-        if login_submitted:
-            if not email_in or not pw_in:
-                st.warning("メールアドレスとパスワードを入力してください。")
-            else:
-                with st.spinner("ログインしています…"):
-                    try:
-                        res = sb_signin(email_in, pw_in)
-                        token = res.get("access_token", "")
-                        if token:
-                            _confirmation_state = email_confirmation_state(res)
-                            start_login_session(
-                                email_in,
-                                token,
-                                res.get("refresh_token", ""),
-                                confirmation_state=_confirmation_state,
-                            )
-                            if _confirmation_state is True:
-                                st.session_state["_un_booting"] = True
-                            else:
-                                remember_pending_email_confirmation(
-                                    email_in,
-                                    "unconfirmed"
-                                    if _confirmation_state is False
-                                    else "unknown",
-                                )
-                            st.rerun()
-                        else:
-                            st.error("ログインに失敗しました。入力内容をご確認ください。")
-                    except Exception as exc:
-                        if is_email_not_confirmed_error(exc):
-                            remember_pending_email_confirmation(email_in, "login")
-                            st.rerun()
-                        # 再送ボタンはフォームの外で描くため、エラーは残しておく
-                        st.session_state["_un_login_error"] = str(exc)
-                        st.session_state["_un_login_email"] = email_in
+            # 送信処理はコールバック側（_handle_un_login_submit）。
+            # 本文で受けると再実行の割り込みで1回分消えることがある。
+            st.form_submit_button(
+                "ラウンジへ入る",
+                width="stretch",
+                on_click=_handle_un_login_submit,
+            )
+        _login_warning = st.session_state.pop("_un_login_warning", "")
+        if _login_warning:
+            st.warning(_login_warning)
         # フォームの中にボタンを置けないので、失敗の案内と再送ボタンは外に出す
         _login_error = st.session_state.pop("_un_login_error", "")
         if _login_error:
@@ -4204,28 +4224,47 @@ def _drawer_outside_tap() -> None:
 # 招待パネルはこのバーのすぐ下に開く（内容は友達紹介セクションと共通）。
 # ドロワーが開いている間は「招待」を出さない。
 # ここはログイン画面を st.stop() で抜けた後にしか来ないため、常に出してよい。
+def _un_nav_to(label: str) -> None:
+    """セクション移動をボタンのコールバックで確定させる。
+
+    コールバックは再実行スクリプトより先に必ず実行される。本文側で
+    ボタンの戻り値を受けて st.rerun() する形だと、コンポーネント応答に
+    よる再実行が本文（会員判定・データ読込など）の途中で割り込んだ
+    ときにクリックが1回分消え、下部タブが2回目で初めて遷移していた。
+    """
+    st.session_state["un_view"] = label
+    st.session_state["un_menu_open"] = False
+
+
+def _un_toggle_menu() -> None:
+    _opening = not st.session_state.get("un_menu_open", False)
+    st.session_state["un_menu_open"] = _opening
+    if _opening:
+        # ドロワーと招待パネルが重ならないよう、開くときは招待を閉じる
+        st.session_state["un_invite_open"] = False
+
+
+def _un_toggle_invite() -> None:
+    st.session_state["un_invite_open"] = not st.session_state.get(
+        "un_invite_open", False
+    )
+
+
 _menu_open = bool(st.session_state.get("un_menu_open"))
 with st.container(key="un_topbar"):
     _menu_col, _brand_col, _invite_col = st.columns(
         [1, 3, 1.5], vertical_alignment="center"
     )
-    if _menu_col.button("メニュー", key="un_menu_toggle", width="stretch"):
-        _opening = not st.session_state.get("un_menu_open", False)
-        st.session_state["un_menu_open"] = _opening
-        if _opening:
-            # ドロワーと招待パネルが重ならないよう、開くときは招待を閉じる
-            st.session_state["un_invite_open"] = False
-        st.rerun()
+    _menu_col.button(
+        "メニュー", key="un_menu_toggle", width="stretch", on_click=_un_toggle_menu
+    )
     _brand_col.markdown(
         '<div class="un-topbar-brand">UN</div>', unsafe_allow_html=True
     )
-    if not _menu_open and _invite_col.button(
-        "招待", key="un_top_invite", width="stretch"
-    ):
-        st.session_state["un_invite_open"] = not st.session_state.get(
-            "un_invite_open", False
+    if not _menu_open:
+        _invite_col.button(
+            "招待", key="un_top_invite", width="stretch", on_click=_un_toggle_invite
         )
-        st.rerun()
 if st.session_state.get("un_invite_open"):
     render_referral_card()
 
@@ -4245,15 +4284,14 @@ if st.session_state.get("un_menu_open"):
             (VIEW_REFERRAL, "un_menu_referral"),
             (VIEW_SETTINGS, "un_menu_settings"),
         ]:
-            if st.button(
+            st.button(
                 _label,
                 key=_key,
                 width="stretch",
                 type="primary" if _section == _label else "secondary",
-            ):
-                st.session_state["un_view"] = _label
-                st.session_state["un_menu_open"] = False
-                st.rerun()
+                on_click=_un_nav_to,
+                args=(_label,),
+            )
 
 
 # 下部メニューボタン（旧・下タブ）：ドロワーと併存。よく行く5つを常時置く。
@@ -4266,11 +4304,9 @@ with st.container(key="un_bottom_nav"):
         (VIEW_DETAIL, "明細", "un_bottom_detail"),
         (VIEW_SETTINGS, "設定", "un_bottom_settings"),
     ]):
-        if _col.button(_short, key=_key, width="stretch",
-                       type="primary" if _section == _label else "secondary"):
-            st.session_state["un_view"] = _label
-            st.session_state["un_menu_open"] = False
-            st.rerun()
+        _col.button(_short, key=_key, width="stretch",
+                    type="primary" if _section == _label else "secondary",
+                    on_click=_un_nav_to, args=(_label,))
 
 # ==========================================
 # メイン：流れ（ダッシュボード）

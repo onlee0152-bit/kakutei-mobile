@@ -295,6 +295,20 @@ def read_session_cookie(cookie_name: str, manager_key: str = "un_cookie_read") -
     return decode_session(cookies.get(cookie_name))
 
 
+def _stable_expires(days: int) -> datetime:
+    """Cookie の期限を日付単位に丸める。
+
+    expires_at に現在時刻をそのまま入れると描画のたびにコンポーネントの
+    引数が変わり、iframe が再描画されて値の返送→再実行が繰り返される。
+    その再実行が本文の途中で割り込むと、押したはずのボタン（下部タブや
+    ログイン送信）が1回分消えて「2回押して初めて遷移する」状態になる。
+    日付単位に丸めれば同じ日の引数は安定し、無駄な再実行が起きない。
+    """
+    return (datetime.now() + timedelta(days=days)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+
+
 def _write_cookie_value(
     cookie_name: str,
     value: str,
@@ -332,7 +346,7 @@ def _write_cookie_value(
             value,
             key=f"{manager_prefix}_set{suffix}",
             path="/",
-            expires_at=datetime.now() + timedelta(days=COOKIE_MAX_AGE_DAYS),
+            expires_at=_stable_expires(COOKIE_MAX_AGE_DAYS),
             max_age=COOKIE_MAX_AGE_DAYS * 24 * 60 * 60,
             same_site="none",
             secure=True,
@@ -405,14 +419,34 @@ def read_text_cookie(cookies: dict, cookie_name: str) -> str:
     return decode_text((cookies or {}).get(cookie_name))
 
 
-def keep_session_cookie(cookie_name: str, email: str, refresh_token: str) -> bool:
-    """ログイン中、Cookie を最新の状態に保つ（毎回同じ位置に描く）。
+# ログイン保持・削除のコンポーネントを、値が変わってから何回描くか。
+# 毎回描き続けるとコンポーネントの応答による再実行が本文に割り込み、
+# ボタンの1回目のクリックを消すことがある（下部タブ・ログインで発生）。
+# 変わった直後の数回だけ描けば iframe の JS は実行され、その後は描かない。
+KEEP_COOKIE_DRAWS = 2
 
-    同じ key で描き続けることで、描き直しで iframe が消えない。token が回ったとき
-    だけ JS が書き換えるので、毎回書き直すわけではない。
+
+def keep_session_cookie(cookie_name: str, email: str, refresh_token: str) -> bool:
+    """ログイン中、Cookie を最新の状態に保つ。
+
+    値（メール＋refresh token）が変わった直後の KEEP_COOKIE_DRAWS 回だけ
+    同じ key・同じ位置に描く。描き直しで iframe が消える前に JS が実行される
+    よう数回描き、安定したら描くのを止めて無駄な再実行を起こさない。
     """
     if not email or not refresh_token:
         return False
+    value = encode_session(email, refresh_token)
+    drawn = st.session_state.get("_un_keep_cookie_drawn")
+    if not isinstance(drawn, dict):
+        drawn = {}
+        st.session_state["_un_keep_cookie_drawn"] = drawn
+    state = drawn.get(cookie_name)
+    if not isinstance(state, dict) or state.get("value") != value:
+        state = {"value": value, "draws": 0}
+        drawn[cookie_name] = state
+    if int(state.get("draws", 0)) >= KEEP_COOKIE_DRAWS:
+        return True
+    state["draws"] = int(state.get("draws", 0)) + 1
     return write_session_cookie(
         cookie_name, email, refresh_token, manager_prefix="un_cookie_keep", stable=True
     )
@@ -449,7 +483,7 @@ def clear_session_cookie(
             "",
             key=f"{manager_prefix}_del{suffix}",
             path="/",
-            expires_at=datetime.now() - timedelta(days=1),
+            expires_at=_stable_expires(-1),
             max_age=0,
             same_site="none",
             secure=True,
@@ -466,13 +500,24 @@ def mark_session_cookie_deleted(cookie_name: str) -> None:
     毎回描くことで、描き直しがあっても iframe が消えず、確実に実行される。
     """
     st.session_state[DELETE_KEY] = str(cookie_name or "")
+    st.session_state.pop("_un_cookie_delete_draws", None)
 
 
 def render_pending_deletes(manager_prefix: str = "un_cookie_clear") -> bool:
-    """消す予約があれば、Cookie を期限切れにする要素を描く（同じ key で毎回）。"""
+    """消す予約があれば、Cookie を期限切れにする要素を描く。
+
+    keep_session_cookie と同じ理由で、予約直後の数回だけ描いて止める
+    （毎回描くとコンポーネント応答の再実行がクリックを消すことがある）。
+    """
     cookie_name = str(st.session_state.get(DELETE_KEY) or "")
     if not cookie_name:
         return False
+    draws = int(st.session_state.get("_un_cookie_delete_draws", 0) or 0)
+    if draws >= KEEP_COOKIE_DRAWS:
+        st.session_state.pop(DELETE_KEY, None)
+        st.session_state.pop("_un_cookie_delete_draws", None)
+        return False
+    st.session_state["_un_cookie_delete_draws"] = draws + 1
     clear_session_cookie(cookie_name, manager_prefix=manager_prefix, stable=True)
     return True
 

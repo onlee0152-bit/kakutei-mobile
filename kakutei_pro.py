@@ -45,7 +45,6 @@ from un_common import (
     is_rate_limit_error,
     legal_markdown,
     make_row_hash,
-    membership_portal_note,
     normalize_date,
     ocr_error_is_busy,
     parse_yen,
@@ -4730,8 +4729,10 @@ if _section == "account":
             else:
                 kind = st.session_state.get("pro_membership_kind", "")
                 if kind and kind != MEMBERSHIP_STRIPE:
-                    # モニター特別枠など Stripe で決済していない枠には請求管理リンクを出さない
-                    st.caption(membership_portal_note(kind) or "現在の枠では Stripe 決済は不要です。")
+                    # Stripe で決済していない枠には請求管理リンクを出さない。
+                    # 枠の名前（特別枠など）は上のステータス行に既に出ているため、
+                    # ここでは繰り返さず決済不要のことだけを伝える（重複表示防止）。
+                    st.caption("Stripe決済は不要です。")
                 else:
                     render_cancellation_controls(
                         st,
