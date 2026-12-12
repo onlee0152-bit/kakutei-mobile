@@ -1559,7 +1559,8 @@ def ios_download_note(zip_file: bool = False) -> str:
 # Web Share API（navigator.share with files）なら共有シートがその場で
 # 開くので画面が切り替わらない。呼び出し側は返った HTML を
 # components.html(html, height=54) で描く前提。
-# 対応していない環境（canShare が false）では JS 側でボタン自体を隠す。
+# Web Share 非対応のデスクトップ等ではダウンロードに落とす。
+# iPhone・iPad で非対応のときだけ JS 側でボタン自体を隠す。
 # データは base64 で HTML に埋めるため、大きいファイルは描画しない。
 SHARE_BUTTON_MAX_BYTES = 6 * 1024 * 1024
 
@@ -1605,7 +1606,27 @@ def build_share_button(
     for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     file = new File([bytes], {json.dumps(filename)}, {{ type: {json.dumps(mime)} }});
   }} catch (e) {{ file = null; }}
-  if (!file || !navigator.canShare || !navigator.canShare({{ files: [file] }})) {{
+  var canShareFiles = !!(file && navigator.canShare
+    && navigator.canShare({{ files: [file] }}));
+  if (!canShareFiles) {{
+    // Web Share 非対応（デスクトップ等）ではダウンロードに落とす。
+    // iPhone・iPad はダウンロードで文書画面に遷移して戻れないため、
+    // 従来どおり隠して案内文に任せる。
+    var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent || "")
+      || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (file && !isIOS) {{
+      btn.addEventListener("click", function () {{
+        var url = URL.createObjectURL(file);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = {json.dumps(filename)};
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () {{ URL.revokeObjectURL(url); }}, 4000);
+      }});
+      return;
+    }}
     btn.style.display = "none";
     // ボタンだけ隠すと components.html の iframe（height=54）が
     // 空白として残るため、枠ごと畳む（出力ページの大きな余白対策）。

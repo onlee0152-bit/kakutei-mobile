@@ -755,6 +755,17 @@ _UN_THEME_CSS = """
         min-height: 0 !important;
         width: 100% !important;
         max-width: 100% !important;
+        /* Streamlit 1.68 のドロップゾーンは横並び flex で、ボタンは
+           nowrap の span に包まれる。ボタンの width:100% はその span
+           基準になるため、デスクトップ幅では左寄せの小さいボタンに
+           なっていた。縦積み＋stretch にして span ごと全幅にする。 */
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 0 !important;
+    }
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > span {
+        display: block !important;
+        width: 100% !important;
     }
     /* アップローダのボタンも他と同じ体系（高さ 3.2rem・角丸 14px・全幅）。
        撮影＝1次（ゴールドの塗り）、選択系＝2次（濃い面＋線）。
@@ -1207,27 +1218,35 @@ _UN_THEME_CSS = """
         border-color: #C8A96B !important;
         color: #1A1408 !important;
     }
-    /* メニューボタンはSVG背景の細い2本線だけ。疑似要素で描くと
+    /* メニューボタンはSVG背景の細い2本線だけ。上部バーの
+       background 一括指定（詳細度が高い）に background-image が
+       消されないよう、セレクタに上部バーを含めて詳細度を上げる。疑似要素で描くと
        残留スタイルの回転で×に見える事故があったため、疑似要素は
        content:none で完全に消し、回転し得ない背景画像で描く。
        ラベル文字は読み上げ用に残し、画面には出さない。 */
-    .st-key-un_menu_toggle button {
+    .st-key-un_topbar .st-key-un_menu_toggle button {
         min-height: 44px !important;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='14' viewBox='0 0 24 14'%3E%3Crect y='2' width='24' height='2' rx='1' fill='%23F3EAD8'/%3E%3Crect y='10' width='24' height='2' rx='1' fill='%23F3EAD8'/%3E%3C/svg%3E") !important;
         background-repeat: no-repeat !important;
         background-position: center !important;
         background-size: 24px 14px !important;
     }
-    .st-key-un_menu_toggle button::before,
-    .st-key-un_menu_toggle button::after {
+    .st-key-un_topbar .st-key-un_menu_toggle button::before,
+    .st-key-un_topbar .st-key-un_menu_toggle button::after {
         content: none !important;
         display: none !important;
     }
-    .st-key-un_menu_toggle button > *,
-    .st-key-un_menu_toggle button svg {
+    .st-key-un_topbar .st-key-un_menu_toggle button > *,
+    .st-key-un_topbar .st-key-un_menu_toggle button svg {
         display: none !important;
     }
 
+    /* 固定費の削除ボタンは狭い列でも「削除」を省略表示にしない */
+    [class*="st-key-fixed_del_"] button {
+        white-space: nowrap !important;
+        padding: 4px 6px !important;
+        min-width: 3.6rem !important;
+    }
     /* --- 下部メニューボタン（旧・下タブの復活、2026-12-12 Kim 指示） ---
        ドロワーと併存させる。メイン集約で行き先が見えなくなったため、
        画面下に常時置いてセクションを行き来できるようにする。 */
@@ -5234,7 +5253,7 @@ if _section == VIEW_RECORD:
             if not subset:
                 st.caption("まだ登録はありません。")
             for item in subset:
-                col_name, col_amount, col_delete = st.columns([5, 2, 1])
+                col_name, col_amount, col_delete = st.columns([4.5, 2, 1.5])
                 col_name.markdown(str(item.get("name", "")))
                 col_amount.markdown(f"¥{int(item.get('amount', 0)):,}")
                 if col_delete.button("削除", key=f"fixed_del_{item.get('id', '')}"):
@@ -5383,9 +5402,21 @@ if _section == VIEW_DETAIL:
             disabled=["ID", "出所"],
             column_config={
                 "ID": None,
-                "日付": st.column_config.TextColumn("日付", help="YYYY-MM-DD"),
-                "区分": st.column_config.SelectboxColumn(options=list(FLOW_OPTIONS)),
-                "金額": st.column_config.NumberColumn("金額", format="%d", min_value=0),
+                "日付": st.column_config.TextColumn(
+                    "日付", help="YYYY-MM-DD", width="small"
+                ),
+                "区分": st.column_config.SelectboxColumn(
+                    options=list(FLOW_OPTIONS), width="small"
+                ),
+                "取引先・内容": st.column_config.TextColumn(
+                    "取引先・内容", width="medium"
+                ),
+                "勘定科目": st.column_config.TextColumn("勘定科目", width="small"),
+                "金額": st.column_config.NumberColumn(
+                    "金額", format="%d", min_value=0, width="small"
+                ),
+                "メモ": st.column_config.TextColumn("メモ", width="medium"),
+                "出所": st.column_config.TextColumn("出所", width="small"),
             },
         )
 

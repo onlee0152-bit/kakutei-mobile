@@ -263,6 +263,17 @@ _PRO_THEME_CSS = """
         min-height: 0 !important;
         width: 100% !important;
         max-width: 100% !important;
+        /* Streamlit 1.68 のドロップゾーンは横並び flex で、ボタンは
+           nowrap の span に包まれる。ボタンの width:100% はその span
+           基準になるため、デスクトップ幅では左寄せの小さいボタンに
+           なっていた。縦積み＋stretch にして span ごと全幅にする。 */
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 0 !important;
+    }
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > span {
+        display: block !important;
+        width: 100% !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn],
     [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *),
@@ -740,10 +751,16 @@ _PRO_THEME_CSS = """
         color: #221E19 !important;
         box-shadow: none;
     }
-    .st-key-pro_menu [data-testid="stLinkButton"] a p {
+    .st-key-pro_menu [data-testid="stLinkButton"] a p,
+    .st-key-pro_menu [data-testid="stLinkButton"] a span {
         color: #221E19 !important;
         font-weight: 700;
         white-space: nowrap;
+    }
+    /* ドロワー内に残る中身のない要素（空のピル型枠）を出さない */
+    .st-key-pro_menu [data-testid="stElementContainer"]:empty,
+    .st-key-pro_menu [data-testid="stElementContainer"]:has(> div:empty) {
+        display: none !important;
     }
     /* --- 上部バー（1行：左にアプリ名・右に招待の小さなボタン） --- */
     .st-key-pro_topbar [data-testid="stHorizontalBlock"] {
@@ -891,20 +908,20 @@ _PRO_THEME_CSS = """
        残留スタイルの回転で×に見える事故があったため、疑似要素は
        content:none で完全に消し、回転し得ない背景画像で描く。
        ラベル文字は読み上げ用に残し、画面には出さない。 */
-    .st-key-pro_menu_toggle button {
+    .st-key-pro_topbar .st-key-pro_menu_toggle button {
         min-height: 44px !important;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='14' viewBox='0 0 24 14'%3E%3Crect y='2' width='24' height='2' rx='1' fill='%23221E19'/%3E%3Crect y='10' width='24' height='2' rx='1' fill='%23221E19'/%3E%3C/svg%3E") !important;
         background-repeat: no-repeat !important;
         background-position: center !important;
         background-size: 24px 14px !important;
     }
-    .st-key-pro_menu_toggle button::before,
-    .st-key-pro_menu_toggle button::after {
+    .st-key-pro_topbar .st-key-pro_menu_toggle button::before,
+    .st-key-pro_topbar .st-key-pro_menu_toggle button::after {
         content: none !important;
         display: none !important;
     }
-    .st-key-pro_menu_toggle button > *,
-    .st-key-pro_menu_toggle button svg {
+    .st-key-pro_topbar .st-key-pro_menu_toggle button > *,
+    .st-key-pro_topbar .st-key-pro_menu_toggle button svg {
         display: none !important;
     }
     /* --- 段階ラベル（1 撮影 / 2 状態 / 3 出力） ---
@@ -2705,7 +2722,10 @@ def load_records_from_un(email: str) -> list[dict]:
                 "取引先・店名": str(r.get("partner") or ""),
                 "勘定科目": str(r.get("category") or "雑費"),
                 "税込金額": parse_yen(r.get("amount")),
-                "税率(%)": "",
+                # un_transactions に税率の列が無いため、復元時は
+                # 出力CSVと同じ前提（10%）で埋める。8%の明細は
+                # 出力表で直せる。空欄のまま出すと全行欠落に見える。
+                "税率(%)": 10,
                 "消費税額": "",
                 "インボイス番号": "",
                 "支払方法": "",
@@ -4123,7 +4143,15 @@ total_records = len(st.session_state["records"])
 used_this_month = monthly_used()
 
 if st.session_state["is_pro"]:
-    status_text = st.session_state.get("pro_plan_label") or "Standard有効中"
+    _plan_label = st.session_state.get("pro_plan_label") or "Standard有効中"
+    # バーのバッジが「◆ Standard」を出すため、本文の先頭の
+    # 「Standard有効中」は落として枠の種類だけ残す（重複表示防止）。
+    # アカウント画面のステータス行は _plan_label をそのまま使う。
+    status_text = _plan_label
+    for _prefix in ("レシー撮る Standard有効中", "Standard有効中", "Standard"):
+        if status_text.startswith(_prefix):
+            status_text = status_text[len(_prefix):].strip(" ・") or "有効中"
+            break
     status_badge = '<span class="un-member-badge">◆ Standard</span>' if logged_in else ""
 elif logged_in:
     status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ UN自動同期中")
@@ -4388,8 +4416,15 @@ if _section == "input":
 
 if _section == "export":
     if not st.session_state["records"]:
+        st.markdown(
+            '<div class="pro-export-summary">'
+            '<span><span class="lbl">件数</span><span class="val">0</span></span>'
+            '<span><span class="lbl">合計</span><span class="val">¥0</span></span>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
         render_keep_images_status()
-        st.info("データがありません。")
+        st.info("データがありません。メイン登録でレシートを撮ると、ここに出力できます。")
     else:
         visible_records = [
             {key: value for key, value in rec.items() if not str(key).startswith("_")}
@@ -4595,7 +4630,7 @@ if _section == "referral" and logged_in:
 if _section == "account":
     if logged_in:
         if st.session_state["is_pro"]:
-            status_line = status_text
+            status_line = _plan_label
         else:
             status_line = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT)
         st.markdown(
@@ -4612,15 +4647,11 @@ if _section == "account":
         )
 
     if logged_in:
+        # アカウント・設定は直接開く（Kim 指示）。折りたたんだままだと
+        # もう1回タップが必要になるため、常に展開して出す。
         with st.expander(
             "アカウント管理・プラン変更 / ログアウト",
-            expanded=(
-                not st.session_state["is_pro"]
-                and (
-                    is_monthly_limit_reached(used_this_month, FREE_MONTHLY_LIMIT)
-                    or st.session_state.get("pro_signup_standard_pending")
-                )
-            ),
+            expanded=True,
         ):
             if not st.session_state["is_pro"]:
                 if st.session_state.get("pro_signup_standard_pending"):
