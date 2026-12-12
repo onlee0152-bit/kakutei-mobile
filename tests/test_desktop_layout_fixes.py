@@ -70,6 +70,19 @@ class DesktopLayoutFixesTest(unittest.TestCase):
         self.assertNotIn('("プラン", plan_name)', src)
         self.assertIn('pro_section", "input") != "account"', src)
 
+    def test_account_section_no_status_bar_or_hero(self):
+        # アカウント画面は詳細ステータス行のみ。ログイン中は account 以外で
+        # バッジ付きピル、未ログイン時だけヒーローを出す（重複防止）。
+        src = read("kakutei_pro.py")
+        self.assertIn(
+            'if logged_in:\n    if st.session_state.get("pro_section", "input") != "account":',
+            src,
+        )
+        self.assertNotIn(
+            'if logged_in and st.session_state.get("pro_section", "input") != "account":',
+            src,
+        )
+
     def test_records_restore_retries_after_failure(self):
         src = read("kakutei_pro.py")
         self.assertIn("attempted_at = float(st.session_state.get(flag_key) or 0)", src)
