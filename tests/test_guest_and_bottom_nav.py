@@ -1,0 +1,36 @@
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+UN = (ROOT / "un_cashflow.py").read_text(encoding="utf-8")
+PRO = (ROOT / "kakutei_pro.py").read_text(encoding="utf-8")
+COMMON = (ROOT / "un_common.py").read_text(encoding="utf-8")
+
+def test_un_bottom_nav_coexists_with_drawer():
+    assert 'key="un_bottom_nav"' in UN
+    assert 'key="un_menu"' in UN  # drawer remains
+    for key in ("un_bottom_dash","un_bottom_capture","un_bottom_record","un_bottom_detail","un_bottom_settings"):
+        assert key in UN
+
+def test_guest_demo_both_apps_no_save():
+    assert "_render_un_guest_demo" in UN and "登録なしでまず体験する" in UN
+    assert "_render_pro_guest_demo" in PRO and "登録なしでまず体験する" in PRO
+    assert "保存されません" in UN and "保存はされません" in PRO
+    assert "_un_guest_clicks" in UN and "_pro_guest_clicks" in PRO
+
+def test_confirmation_mail_guidance():
+    assert "迷惑メールフォルダ" in COMMON
+    assert "既に登録済み" in COMMON
+    assert "送信先アドレスの入力違い" in PRO
+
+def test_un_hero_html_not_indented_code_block():
+    assert '\n<div class="un-hero">' in UN
+    assert '\n    <div class="un-hero">' not in UN
+
+def test_confirmation_redirect_defaults_per_app():
+    assert 'DEFAULT_PRO_APP_URL = "https://reshitoru.onrender.com"' in PRO
+    assert "un-cashflow.onrender.com" in UN
+    assert "kakutei-mobile-wrhkedq9ttn5xzfwvfubm3" not in PRO
+    assert "kakutei-mobile-wrhkedq9ttn5xzfwvfubm3" not in UN
+
+def test_password_eye_and_hint_css():
+    assert "InputInstructions" in COMMON
+    assert "Material Symbols" in COMMON

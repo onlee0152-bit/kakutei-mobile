@@ -1111,7 +1111,7 @@ class UnIntegratedProTest(_AppSmokeBase):
         text = _ui_text(at)
         self.assertIn("UN メンバーシップ限定機能：レシート撮影・経費入力", text)
         self.assertIn("月300件まで無料で使えます", text)
-        self.assertIn("kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app", text)
+        self.assertIn("reshitoru.onrender.com", text)
         self.assertFalse(at.camera_input)
         self.assertNotIn("撮影", [u.label for u in at.file_uploader])
         self.assertNotIn("画像もZIPに同梱する", [t.label for t in at.toggle])
@@ -1324,7 +1324,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertNotIn("FREE ・ 月300件まで", text)
         self.assertNotIn("確認メールのリンクを開くと使い始められます", text)
         self.assertEqual(
-            ["メンバーログイン", "FREE 月300件まで 新規会員登録"],
+            ["メンバーログイン", "FREE 月300件まで 新規会員登録", "登録なしでまず体験する"],
             [b.label for b in at.button],
         )
         self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
@@ -1352,7 +1352,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         # 最初の画面はログイン欄だけ（登録フォームは出ない）
         self.assertEqual([], list(at.exception))
         self.assertEqual(
-            ["メンバーログイン", "FREE 月300件まで 新規会員登録"],
+            ["メンバーログイン", "FREE 月300件まで 新規会員登録", "登録なしでまず体験する"],
             [b.label for b in at.button],
         )
         input_keys = [ti.key for ti in at.text_input]
@@ -1406,7 +1406,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         # 確認メールのリンクは Pro に戻る（?verified=1）
         self.assertEqual(1, len(_STATE["signups"]))
         self.assertIn(
-            "redirect_to=https%3A%2F%2Fkakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app%2F%3Fverified%3D1",
+            "redirect_to=https%3A%2F%2Freshitoru.onrender.com%2F%3Fverified%3D1",
             _STATE["signups"][0],
         )
     def test_registered_email_signup_explains_no_mail_and_login(self):
@@ -1454,7 +1454,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
             FREE_EMAIL, at.text_input(key="pro_gate_login_form_mail").value
         )
         self.assertEqual(
-            ["メンバーログイン", "FREE 月300件まで 新規会員登録"],
+            ["メンバーログイン", "FREE 月300件まで 新規会員登録", "登録なしでまず体験する"],
             [b.label for b in at.button],
         )
     def test_member_and_logged_in_users_skip_the_entry(self):
@@ -1767,7 +1767,7 @@ class LoginPersistenceTest(_AppSmokeBase):
         self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
         self.assertNotIn("pro_free_mail", [ti.key for ti in at.text_input])
         self.assertEqual(
-            ["メンバーログイン", "FREE 月300件まで 新規会員登録"],
+            ["メンバーログイン", "FREE 月300件まで 新規会員登録", "登録なしでまず体験する"],
             [b.label for b in at.button],
         )
 
@@ -1815,7 +1815,7 @@ def _iso_in_days(days: float) -> str:
     return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
 
 
-PRO_URL = "https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app"
+PRO_URL = "https://reshitoru.onrender.com"
 
 
 @unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
