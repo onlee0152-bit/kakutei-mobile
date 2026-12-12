@@ -83,6 +83,23 @@ class DesktopLayoutFixesTest(unittest.TestCase):
             src,
         )
 
+    def test_pro_account_no_duplicate_frame_name(self):
+        # アカウント画面：「特別枠」はステータス行だけ。プラン欄の
+        # キャプションで枠名を繰り返さない。
+        src = read("kakutei_pro.py")
+        self.assertIn('st.caption("Stripe決済は不要です。")', src)
+        self.assertNotIn("membership_portal_note", src)
+
+    def test_cookie_components_do_not_churn(self):
+        # expires_at が毎回変わるとコンポーネント引数が変わり、応答の
+        # 再実行がクリックを消す。日付単位に丸め、保持・削除の描画も
+        # 値が変わった直後の数回だけにする。
+        src = read("un_session.py")
+        self.assertIn("def _stable_expires", src)
+        self.assertNotIn("expires_at=datetime.now()", src)
+        self.assertIn("KEEP_COOKIE_DRAWS = 2", src)
+        self.assertIn("_un_keep_cookie_drawn", src)
+
     def test_records_restore_retries_after_failure(self):
         src = read("kakutei_pro.py")
         self.assertIn("attempted_at = float(st.session_state.get(flag_key) or 0)", src)

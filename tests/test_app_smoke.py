@@ -784,7 +784,9 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertNotIn("Stripe ご契約管理ページを開く", text)
-        self.assertIn("モニター特別枠としてご利用中です（Stripe決済不要）", text)
+        # 「特別枠」はステータス行の1箇所だけ（プラン欄で繰り返さない）
+        self.assertEqual(text.count("特別枠"), 1)
+        self.assertIn("Stripe決済は不要です。", text)
         self.assertNotIn(MONITOR_EMAIL, text)
         self.assertNotIn("mailto", text)
 

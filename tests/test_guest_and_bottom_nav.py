@@ -10,6 +10,16 @@ def test_un_bottom_nav_coexists_with_drawer():
     for key in ("un_bottom_dash","un_bottom_capture","un_bottom_record","un_bottom_detail","un_bottom_settings"):
         assert key in UN
 
+def test_un_nav_and_login_use_callbacks():
+    # 本文でボタンの戻り値を受けると、コンポーネント応答の再実行が
+    # 割り込んだときにクリックが1回分消える（下部タブ・ログインで発生）。
+    # 遷移とログイン送信はコールバックで確定させる。
+    assert UN.count("on_click=_un_nav_to") == 2  # ドロワー＋下部タブ
+    assert "on_click=_un_toggle_menu" in UN
+    assert "on_click=_handle_un_login_submit" in UN
+    assert "login_submitted" not in UN
+
+
 def test_guest_demo_both_apps_no_save():
     assert "_render_un_guest_demo" in UN and "登録なしでまず体験する" in UN
     assert "_render_pro_guest_demo" in PRO and "登録なしでまず体験する" in PRO
