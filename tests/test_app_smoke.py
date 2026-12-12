@@ -669,7 +669,9 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         # 1行のピルだけにする（撮影ブロックと「出力」ボタンを画面内に収めるため）
         self.assertNotIn("レシートを撮るだけ。確定申告の「あとでやる」をゼロに。", text)
         self.assertIn("◆ Standard", text)
-        self.assertIn("レシー撮る Standard有効中（月額プラン・月1,000件まで）", text)
+        # バーはバッジ ◆Standard＋枠の種類だけ（重複表示防止）
+        self.assertIn("（月額プラン・月1,000件まで）", text)
+        self.assertNotIn("Standard有効中", text)
         self.assertNotIn("UNログイン", text)
 
         # 契約管理まわりはメインに出さず、アカウント・設定セクションに寄せる
@@ -1786,7 +1788,7 @@ class LoginPersistenceTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("◆ Standard", text)
-        self.assertIn("Standard有効中", text)
+        self.assertIn("（特別枠）", text)
 
     def test_pro_expired_cookie_defaults_entry_to_login(self):
         # ログイン Cookie はあるが失効していた人＝登録済みの人。
@@ -1902,7 +1904,7 @@ class ProMonthlyFreeLimitTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", state)
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("レシー撮る Standard有効中", text)
+        self.assertIn("（月額プラン・月1,000件まで）", text)
         self.assertNotIn("今月のFREE（月300件）に達しました", text)
         self.assertTrue(len(at.file_uploader) > 0)
 
@@ -2106,7 +2108,7 @@ class ProReferralTest(_AppSmokeBase):
         # 特典期間中は Standard 扱い（月1,000件まで・バッジも Standard）
         self.assertTrue(at.session_state["is_pro"])
         self.assertIn("◆ Standard", text)
-        self.assertIn("Standard無料期間（友達紹介）残り", text)
+        self.assertIn("無料期間（友達紹介）残り", text)
         self.assertNotIn("UN Member", text)
 
     def test_ref_link_stays_pending_without_receipt(self):

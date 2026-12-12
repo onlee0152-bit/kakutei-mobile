@@ -48,6 +48,14 @@ class BuildShareButtonTest(unittest.TestCase):
         self.assertIn("window.frameElement", html)
         self.assertIn("stElementContainer", html)
 
+    def test_desktop_fallback_downloads(self):
+        # Web Share 非対応のデスクトップではダウンロードに落とす。
+        # iPhone・iPad では従来どおり隠す（文書画面で戻れなくなるため）。
+        html = build_share_button(b"abc", "a.csv", "text/csv")
+        self.assertIn("createObjectURL", html)
+        self.assertIn("a.download", html)
+        self.assertIn("isIOS", html)
+
     def test_ids_are_unique_per_content(self):
         html_a = build_share_button(b"aaa", "a.csv", "text/csv")
         html_b = build_share_button(b"bbb", "a.csv", "text/csv")
