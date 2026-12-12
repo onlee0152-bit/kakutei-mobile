@@ -2745,11 +2745,15 @@ def ensure_records_loaded():
     if not email or not st.session_state.get("un_access_token"):
         return
     flag_key = f"records_loaded::{email}"
-    if st.session_state.get(flag_key):
-        return
-    st.session_state[flag_key] = True
+    # 復元済みフラグは「成功した時刻」を持つ。失敗時や 0 件だったときに
+    # フラグだけ残ると、UN 側には明細があるのに単体版は 0 件のまま
+    # セッション中ずっと固まるため、少し待って再試行できるようにする。
+    attempted_at = float(st.session_state.get(flag_key) or 0)
     if st.session_state.get("records"):
         return
+    if attempted_at and time.time() - attempted_at < 60:
+        return
+    st.session_state[flag_key] = time.time()
     try:
         loaded = load_records_from_un(email)
     except Exception as exc:
@@ -4057,10 +4061,10 @@ def render_status_zone() -> None:
     with st.container(key="pro_status_zone"):
         limit = current_monthly_limit()
         remaining = max(limit - used, 0)
-        plan_name = "Standard" if st.session_state.get("is_pro") else "FREE"
+        # プラン名は上のバッジ（◆ Standard / ◆ FREE）で出すため、
+        # 状態カードでは繰り返さない。
         # 項目ごとに1行ずつ縦に並べる（左ラベル・右値）
         rows = [
-            ("プラン", plan_name),
             ("今月登録", f"{used} / {limit:,} 件"),
             ("残り", f"{remaining:,} 件"),
             ("登録済み", f"{total} 件"),
@@ -4260,10 +4264,11 @@ if st.session_state.get("pro_menu_open"):
                 width="stretch",
             )
 
-if logged_in:
+if logged_in and st.session_state.get("pro_section", "input") != "account":
     # ログイン後のメインでは大きなヒーローカードは出さない（上部バーの
     # ブランド名と重複し、撮影ブロックと「出力」ボタンを画面外へ押し出すため）。
     # 会員状態だけを1行のピルに圧縮して、上部バーのすぐ下に出す。
+    # アカウント画面はステータス行（プラン＋メール）があるため出さない。
     st.markdown(
         f"""
         <div class="pro-status pro-status-main">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
@@ -4432,6 +4437,19 @@ if _section == "export":
             if isinstance(rec, dict)
         ]
         df_view = pd.DataFrame(visible_records)
+        # 初期表示で日付・金額・勘定科目が切れずに読めるよう主要列を前へ。
+        _view_cols = [
+            c
+            for c in [
+                "日付", "税込金額", "勘定科目", "取引先・店名", "税率(%)",
+                "消費税額", "支払方法", "摘要・品目", "インボイス番号", "画像ファイル名",
+            ]
+            if c in df_view.columns
+        ] + [c for c in df_view.columns if c not in {
+            "日付", "税込金額", "勘定科目", "取引先・店名", "税率(%)",
+            "消費税額", "支払方法", "摘要・品目", "インボイス番号", "画像ファイル名",
+        }]
+        df_view = df_view[_view_cols]
         sum_amount = int(pd.to_numeric(df_view["税込金額"], errors="coerce").fillna(0).sum())
         st.markdown(
             '<div class="pro-export-summary">'
@@ -4446,6 +4464,21 @@ if _section == "export":
             num_rows="dynamic",
             width="stretch",
             key="detail_editor",
+            column_config={
+                # 見出し・日付が初期表示で切れないようピクセル幅で固定する。
+                "日付": st.column_config.TextColumn("日付", width=112),
+                "税込金額": st.column_config.NumberColumn(
+                    "税込金額", format="%d", width=112
+                ),
+                "勘定科目": st.column_config.TextColumn("勘定科目", width=116),
+                "取引先・店名": st.column_config.TextColumn("取引先・店名", width=190),
+                "税率(%)": st.column_config.NumberColumn("税率(%)", width=84),
+                "消費税額": st.column_config.TextColumn("消費税額", width=100),
+                "支払方法": st.column_config.TextColumn("支払方法", width=110),
+                "摘要・品目": st.column_config.TextColumn("摘要・品目", width=190),
+                "インボイス番号": st.column_config.TextColumn("インボイス番号", width=150),
+                "画像ファイル名": st.column_config.TextColumn("画像ファイル名", width=170),
+            },
         )
         _help_expander(
             "表の編集について",

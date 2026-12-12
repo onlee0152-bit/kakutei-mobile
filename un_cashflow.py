@@ -3431,6 +3431,15 @@ if (
             "ログイン状態を確認できませんでした（通信エラー）。下のフォームからログインしてください。"
         )
 
+# 「消す」予約があればここで実行し、ログイン中は Cookie を最新に保つ
+# （レシー撮ると同じく、この1箇所だけで描く。複数箇所で同じ key の
+# コンポーネントを重ねると描画が競合し、保存が実行されないことがある）。
+render_pending_deletes()
+keep_session_cookie(
+    SESSION_COOKIE,
+    st.session_state.get("user_email", ""),
+    st.session_state.get("refresh_token", ""),
+)
 
 def _render_un_guest_demo() -> None:
     """登録なし体験：サンプル数字で1画面ずつ見せる（保存・課金なし）。
@@ -3496,12 +3505,6 @@ if (
 # セッションがあってもメール未確認（または確認状態を確かめられない）間は、
 # 記録・撮影・友達紹介などのメインUIを一切出さない。
 if st.session_state["user_email"] and st.session_state["access_token"]:
-    render_pending_deletes()
-    keep_session_cookie(
-        SESSION_COOKIE,
-        st.session_state["user_email"],
-        st.session_state.get("refresh_token", ""),
-    )
     _confirmation_state = resolve_email_confirmation()
     if _confirmation_state is not True:
         remember_pending_email_confirmation(
@@ -3706,17 +3709,10 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
     # 規約だけはログイン前でも開けるよう最小限残す。
     with st.expander("利用規約・プライバシー・解約条件"):
         st.markdown(legal_markdown())
-    render_pending_deletes()  # 「ログアウトした」等で消す予約があれば、ここで実行する
     st.stop()
 
 current_email = st.session_state["user_email"]
 is_admin = current_email in get_admin_emails()
-# 「消す」予約があればここで実行し、ログイン中は Cookie を最新に保つ
-render_pending_deletes()
-# ログイン中は Cookie を最新の状態に保つ（再読み込みでログアウトしないため）
-keep_session_cookie(
-    SESSION_COOKIE, current_email, st.session_state.get("refresh_token", "")
-)
 
 # 友達紹介（?ref= の招待コード／無料体験の残り）は、会員判定より先に確かめる。
 refresh_referral_status()
@@ -5021,10 +5017,29 @@ if _section == VIEW_CAPTURE:
                     f"この画面から登録した経費：{pro_summary['count']} 件 / "
                     f"合計 ¥{pro_summary['total']:,}　（明細で修正・削除できます）"
                 )
+                _out_df = pro_df.drop(columns=["ID", "年月", "CF属性"], errors="ignore")
+                _out_cols = [
+                    c
+                    for c in ["日付", "金額", "勘定科目", "取引先・内容", "区分", "メモ", "出所"]
+                    if c in _out_df.columns
+                ]
                 st.dataframe(
-                    pro_df.drop(columns=["ID", "年月", "CF属性"]),
+                    _out_df[_out_cols],
                     width="stretch",
                     hide_index=True,
+                    column_config={
+                        "日付": st.column_config.TextColumn("日付", width=112),
+                        "金額": st.column_config.NumberColumn(
+                            "金額", format="%d", width=104
+                        ),
+                        "勘定科目": st.column_config.TextColumn("勘定科目", width=116),
+                        "取引先・内容": st.column_config.TextColumn(
+                            "取引先・内容", width=190
+                        ),
+                        "区分": st.column_config.TextColumn("区分", width=76),
+                        "メモ": st.column_config.TextColumn("メモ", width=170),
+                        "出所": st.column_config.TextColumn("出所", width=92),
+                    },
                 )
 
             if not has_expense and not saved_images:
@@ -5389,6 +5404,14 @@ if _section == VIEW_DETAIL:
         )
         edit_source = df_all.drop(columns=["年月", "CF属性"], errors="ignore").copy()
         edit_source["日付"] = edit_source["日付"].astype(str)
+        # 初期表示で日付・金額・勘定科目が切れずに読めるよう主要列を前へ。
+        # メモ等の長い列は後ろに置き、横スクロールで見る前提にする。
+        _edit_cols = [
+            c
+            for c in ["日付", "金額", "勘定科目", "取引先・内容", "区分", "メモ", "出所", "ID"]
+            if c in edit_source.columns
+        ]
+        edit_source = edit_source[_edit_cols]
         # 保存が成功したらキーを変えて、編集状態を捨てて DB の内容で作り直す
         # （追加した行が「未保存の新規行」として残り続けないように）
         editor_version = int(st.session_state.get("un_editor_version", 0))
@@ -5402,21 +5425,23 @@ if _section == VIEW_DETAIL:
             disabled=["ID", "出所"],
             column_config={
                 "ID": None,
+                # small/medium だと見出し・日付が初期表示で切れるため
+                # ピクセル幅で固定する（主要列は切れずに読める幅）。
                 "日付": st.column_config.TextColumn(
-                    "日付", help="YYYY-MM-DD", width="small"
+                    "日付", help="YYYY-MM-DD", width=112
                 ),
                 "区分": st.column_config.SelectboxColumn(
-                    options=list(FLOW_OPTIONS), width="small"
+                    options=list(FLOW_OPTIONS), width=76
                 ),
                 "取引先・内容": st.column_config.TextColumn(
-                    "取引先・内容", width="medium"
+                    "取引先・内容", width=190
                 ),
-                "勘定科目": st.column_config.TextColumn("勘定科目", width="small"),
+                "勘定科目": st.column_config.TextColumn("勘定科目", width=116),
                 "金額": st.column_config.NumberColumn(
-                    "金額", format="%d", min_value=0, width="small"
+                    "金額", format="%d", min_value=0, width=104
                 ),
-                "メモ": st.column_config.TextColumn("メモ", width="medium"),
-                "出所": st.column_config.TextColumn("出所", width="small"),
+                "メモ": st.column_config.TextColumn("メモ", width=170),
+                "出所": st.column_config.TextColumn("出所", width=92),
             },
         )
 

@@ -1589,11 +1589,14 @@ def build_share_button(
     padding: 0.6rem 1rem; min-height: 3rem;
     font-size: 1.02rem; font-weight: 700; font-family: inherit; line-height: 1.4;
     letter-spacing: 0.02em;
-    color: inherit; background: rgba(128, 128, 128, 0.10);
-    border: 1.5px solid rgba(128, 128, 128, 0.65); border-radius: 0.85rem;
+    /* iframe 内では文字色 inherit が黒になり、半透明背景越しに
+       UN の濃色画面が透けると黒文字×濃色で読めなくなる。
+       背景・文字色とも明示して、どちらのアプリでも読める形にする。 */
+    color: #1c1a17; background: #ffffff;
+    border: 1.5px solid #8a8378; border-radius: 0.85rem;
     cursor: pointer;
   }}
-  #{button_id}:hover {{ border-color: rgba(128, 128, 128, 0.8); }}
+  #{button_id}:hover {{ border-color: #5c564c; background: #f5f1ea; }}
 </style>
 <button id="{button_id}" type="button">{html.escape(label)}</button>
 <script>

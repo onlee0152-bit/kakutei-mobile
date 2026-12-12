@@ -39,8 +39,10 @@ import streamlit as st
 # Cookie の寿命（日）。Supabase の refresh token も既定で長く持つ。
 COOKIE_MAX_AGE_DAYS = 30
 # ブラウザのコンポーネントが応答するまでに、何回まで描き直して待つか。
-MAX_COOKIE_PROBES = 6
-PROBE_SLEEP_SECONDS = 0.12
+# UN のように画面が重いと応答が遅れ、少ない回数では「Cookie なし」と
+# 誤判定して再読み込みのたびにログアウト状態へ戻るため、余裕を持たせる。
+MAX_COOKIE_PROBES = 20
+PROBE_SLEEP_SECONDS = 0.15
 # テスト用: {"cookie_name": "encoded value"} を入れると Cookie の代わりに使う。
 TEST_COOKIE_KEY = "_un_test_cookies"
 # 消す処理は「予約」しておき、画面が落ち着いたログイン画面で同じ key のまま描く
