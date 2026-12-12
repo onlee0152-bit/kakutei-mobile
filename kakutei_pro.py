@@ -4264,17 +4264,19 @@ if st.session_state.get("pro_menu_open"):
                 width="stretch",
             )
 
-if logged_in and st.session_state.get("pro_section", "input") != "account":
-    # ログイン後のメインでは大きなヒーローカードは出さない（上部バーの
-    # ブランド名と重複し、撮影ブロックと「出力」ボタンを画面外へ押し出すため）。
-    # 会員状態だけを1行のピルに圧縮して、上部バーのすぐ下に出す。
-    # アカウント画面はステータス行（プラン＋メール）があるため出さない。
-    st.markdown(
-        f"""
-        <div class="pro-status pro-status-main">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
-        """,
-        unsafe_allow_html=True,
-    )
+if logged_in:
+    if st.session_state.get("pro_section", "input") != "account":
+        # ログイン後のメインでは大きなヒーローカードは出さない（上部バーの
+        # ブランド名と重複し、撮影ブロックと「出力」ボタンを画面外へ押し出すため）。
+        # 会員状態だけを1行のピルに圧縮して、上部バーのすぐ下に出す。
+        st.markdown(
+            f"""
+            <div class="pro-status pro-status-main">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
+            """,
+            unsafe_allow_html=True,
+        )
+    # アカウント画面は詳細ステータス行（プラン＋メール）があるため、
+    # バッジ付きのバーもヒーローも出さない（Standard表示の重複防止）。
 else:
     st.markdown(
         f"""
