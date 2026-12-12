@@ -13,6 +13,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 from un_session import (
+    cookie_component_suffix,
     decode_session,
     encode_session,
     is_expired_refresh_error,
@@ -139,3 +140,24 @@ class ShellIframePersistenceTest(unittest.TestCase):
             source = (REPO / name).read_text(encoding="utf-8")
             self.assertIn('refresh_status in ("ok", "expired")', source, name)
             self.assertIn("is_expired_refresh_error", source, name)
+
+
+class CookieComponentKeyTest(unittest.TestCase):
+    """1回の描画で複数Cookieを書いても key が衝突しないこと。
+
+    登録時にプラン選択とメール記憶を続けて書くと、以前は同じ
+    コンポーネント key で DuplicateWidgetID になり、確認メールは
+    送られるのに確認待ち画面へ進まなかった。
+    """
+
+    def test_suffix_differs_per_cookie(self):
+        self.assertNotEqual(
+            cookie_component_suffix("pro_signup_plan"),
+            cookie_component_suffix("pro_free_email"),
+        )
+
+    def test_suffix_differs_per_occurrence(self):
+        self.assertNotEqual(
+            cookie_component_suffix("pro_free_email", 0),
+            cookie_component_suffix("pro_free_email", 1),
+        )

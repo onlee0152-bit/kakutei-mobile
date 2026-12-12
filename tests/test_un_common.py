@@ -30,6 +30,7 @@ from un_common import (  # noqa: E402
     is_already_registered_error,
     is_email_not_confirmed_error,
     is_missing,
+    is_rate_limit_error,
     lookup_membership,
     make_row_hash,
     mask_ref,
@@ -787,6 +788,13 @@ class AuthDiagnosticsTest(unittest.TestCase):
         self.assertIn("確認メール", auth_error_hint("Email not confirmed"))
         self.assertIn("登録済み", auth_error_hint("User already registered"))
         self.assertIn("制限", auth_error_hint("email rate limit exceeded"))
+        # Supabase の送信間隔制限（英語原文をそのまま出さない）
+        security = (
+            "For security purposes, you can only request this after 10 seconds."
+        )
+        self.assertTrue(is_rate_limit_error(security))
+        self.assertIn("待って", auth_error_hint(security))
+        self.assertNotIn("For security", auth_error_hint(security))
         # 知らない文言はそのまま返す（情報を落とさない）
         self.assertEqual(auth_error_hint("weird failure"), "weird failure")
 
