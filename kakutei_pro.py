@@ -1447,6 +1447,29 @@ def normalize_signup_plan(plan: str) -> str:
     return "standard" if str(plan or "").strip().lower().startswith("standard") else "free"
 
 
+def _queue_or_write_text_cookie(cookie_name: str, value: str) -> None:
+    """Cookie 書き込み。登録処理中は次回描画へ遅らせる。
+
+    Cookie コンポーネントを描くとブラウザから値が返って rerun が要求され、
+    実行中のスクリプトが次の st.* 呼び出しで中断される。登録の途中で
+    描くと、確認メール送信後に確認待ち状態を入れる前に中断され、
+    「送信中…」のまま固まる（2026-12-12 実機再テスト）。
+    """
+    if st.session_state.get("_pro_defer_cookie_writes"):
+        queue = st.session_state.setdefault("_pro_deferred_cookie_writes", {})
+        queue[cookie_name] = value
+    else:
+        write_text_cookie(cookie_name, value)
+
+
+def flush_deferred_cookie_writes() -> None:
+    """遅らせた Cookie 書き込みを、画面が落ち着いた場所で実行する。"""
+    st.session_state.pop("_pro_defer_cookie_writes", None)
+    queue = st.session_state.pop("_pro_deferred_cookie_writes", None) or {}
+    for cookie_name, value in queue.items():
+        write_text_cookie(cookie_name, value)
+
+
 def remember_signup_plan_choice(email: str, plan: str) -> str:
     """登録時に選んだプランを画面と Cookie（30日）に覚える。
 
@@ -1460,7 +1483,7 @@ def remember_signup_plan_choice(email: str, plan: str) -> str:
         return choice
     st.session_state["pro_signup_plan_choice"] = choice
     st.session_state["pro_signup_plan_email"] = em
-    write_text_cookie(PLAN_COOKIE, f"{em}|{choice}")
+    _queue_or_write_text_cookie(PLAN_COOKIE, f"{em}|{choice}")
     return choice
 
 
@@ -1822,7 +1845,7 @@ def remember_free_email(email: str) -> str:
     if not em:
         return ""
     st.session_state["pro_free_email"] = em
-    write_text_cookie(FREE_COOKIE, em)
+    _queue_or_write_text_cookie(FREE_COOKIE, em)
     return em
 
 
@@ -1840,9 +1863,13 @@ def set_email_confirmation_state(state, token: str = "") -> None:
 
 def remember_pending_email_confirmation(email: str, notice: str = "signup") -> None:
     """確認待ち画面を出すための状態。メールを覚えるだけでは使用権は渡さない。"""
-    em = remember_free_email(email)
+    # 確認待ち状態を先に確定する（Cookie 描画による rerun 中断で
+    # 状態が入らないまま画面だけ戻るのを防ぐ）。
+    em = normalize_email(email)
     st.session_state["pro_pending_email_confirmation"] = em
     st.session_state["pro_pending_confirmation_notice"] = notice
+    st.session_state.pop("_pro_signup_submitting_at", None)
+    remember_free_email(em)
 
 
 def clear_pending_email_confirmation() -> None:
@@ -2009,7 +2036,7 @@ def handle_signup_response(email: str, res: dict, plan: str = "free") -> None:
     res = res or {}
     token = str(res.get("access_token") or "")
     state = email_confirmation_state(res)
-    remember_free_email(email)
+    st.session_state.pop("_pro_signup_submitting_at", None)
     if not token:
         # 確認メール待ち。登録済みメールでも Supabase は成功のように応答し、
         # メールを送らないことがあるため、待ち画面の文言でその場合も案内する。
@@ -2025,6 +2052,7 @@ def handle_signup_response(email: str, res: dict, plan: str = "free") -> None:
     )
     if state is True:
         clear_pending_email_confirmation()
+        remember_free_email(email)
         apply_membership_state(email)
         st.session_state["last_status"] = (
             "success",
@@ -2072,30 +2100,37 @@ def handle_free_signup(email_raw: str, password: str, plan: str = "free") -> Non
     }
     st.session_state["_pro_signup_submitting_at"] = time.time()
 
-    remember_signup_plan_choice(email, plan)
-    register_free_lead(email)
+    # 登録処理の間は Cookie コンポーネントを描かない（描くと rerun 要求で
+    # 処理が中断され、確認待ち画面へ移れない）。書き込みは次回描画で
+    # flush_deferred_cookie_writes() が実行する。
+    st.session_state["_pro_defer_cookie_writes"] = True
+    try:
+        remember_signup_plan_choice(email, plan)
+        register_free_lead(email)
 
-    with st.spinner("登録しています…"):
-        try:
-            res = un_auth_request(
-                signup_endpoint(),
-                {"email": email, "password": password},
-            )
-        except Exception as exc:
-            message = str(exc)
-            if is_already_registered_error(message):
-                # 登録済みなら確認メールは届かない。待ち画面でログインを案内する。
-                remember_pending_email_confirmation(email, "signup")
-                st.rerun()
-            if is_rate_limit_error(message):
-                remember_pending_email_confirmation(email, "rate_limit")
-                st.rerun()
-            st.session_state.pop("_pro_signup_submitting_at", None)
-            st.session_state.pop("_pro_signup_last_attempt", None)
-            st.error(f"登録できませんでした：{auth_error_hint(message)}")
-            return
+        with st.spinner("登録しています…"):
+            try:
+                res = un_auth_request(
+                    signup_endpoint(),
+                    {"email": email, "password": password},
+                )
+            except Exception as exc:
+                message = str(exc)
+                if is_already_registered_error(message):
+                    # 登録済みなら確認メールは届かない。待ち画面でログインを案内する。
+                    remember_pending_email_confirmation(email, "signup")
+                    st.rerun()
+                if is_rate_limit_error(message):
+                    remember_pending_email_confirmation(email, "rate_limit")
+                    st.rerun()
+                st.session_state.pop("_pro_signup_submitting_at", None)
+                st.session_state.pop("_pro_signup_last_attempt", None)
+                st.error(f"登録できませんでした：{auth_error_hint(message)}")
+                return
 
-    handle_signup_response(email, res or {}, plan)
+        handle_signup_response(email, res or {}, plan)
+    finally:
+        st.session_state.pop("_pro_defer_cookie_writes", None)
     st.rerun()
 
 
@@ -3444,9 +3479,21 @@ keep_session_cookie(
 # 招待コードは確認メールをはさんでも消えないよう、ゲートより先に覚える。
 remember_referral_code()
 
+# 登録処理中に遅らせた Cookie 書き込みは、ゲート判定の前に実行する。
+# ここで rerun が要求されても確認待ち状態は既に入っているので安全。
+flush_deferred_cookie_writes()
+
 # 確認リンクから戻ってきた（セッションなし）場合は、待ち画面を解いて
 # ログイン入口へ進める。実際に使えるかどうかはログイン時の判定で決まる。
-if verified_note() and not st.session_state.get("un_access_token"):
+# ?verified=1 はアドレスバーに残り続けるため、解くのはセッションで
+# 1 回だけにする（毎回解くと、その後の新規登録が確認待ち画面へ
+# 移れず「送信中…」で固まる）。
+if (
+    verified_note()
+    and not st.session_state.get("un_access_token")
+    and not st.session_state.get("_pro_verified_pending_cleared")
+):
+    st.session_state["_pro_verified_pending_cleared"] = True
     clear_pending_email_confirmation()
 
 # --- メール確認ゲート ---------------------------------------------------------
@@ -4719,6 +4766,8 @@ if _section == "account":
                             "at": time.time(),
                         }
                         st.session_state["_pro_signup_submitting_at"] = time.time()
+                        # 入口登録と同じく、処理中は Cookie 描画を遅らせる
+                        st.session_state["_pro_defer_cookie_writes"] = True
                         register_free_lead(normalize_email(s_mail))
                         with st.spinner("アカウントを作成しています…"):
                             try:
@@ -4754,6 +4803,9 @@ if _section == "account":
                                 )
                                 st.session_state.pop(
                                     "_pro_signup_last_attempt", None
+                                )
+                                st.session_state.pop(
+                                    "_pro_defer_cookie_writes", None
                                 )
                                 st.error(f"登録できませんでした：{auth_error_hint(exc)}")
             st.caption("Standardはログイン後、アカウント・設定から申し込めます。")

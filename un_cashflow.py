@@ -1992,6 +1992,7 @@ def remember_pending_email_confirmation(email: str, notice: str = "signup") -> N
     """確認待ち画面を出すための状態。メールを覚えるだけでは使用権は渡さない。"""
     st.session_state["un_pending_email_confirmation"] = str(email or "").strip().lower()
     st.session_state["un_pending_confirmation_notice"] = notice
+    st.session_state.pop("_un_signup_submitting_at", None)
 
 
 def clear_pending_email_confirmation() -> None:
@@ -3462,10 +3463,14 @@ remember_referral_code()
 
 # 確認リンクから戻ってきた（セッションなし）場合は、待ち画面を解いて
 # ログイン入口へ進める。実際に使えるかどうかはログイン時の判定で決まる。
+# ?verified=1 はアドレスバーに残るため、待ち画面を解くのはセッションで
+# 1 回だけ（毎回解くと、その後の新規登録が確認待ちへ移れない）。
 if (
     st.query_params.get("verified") == "1"
     and not st.session_state.get("access_token")
+    and not st.session_state.get("_un_verified_pending_cleared")
 ):
+    st.session_state["_un_verified_pending_cleared"] = True
     clear_pending_email_confirmation()
 
 # --- メール確認ゲート ---------------------------------------------------------
