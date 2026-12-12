@@ -1304,7 +1304,8 @@ class KakuteiProLoginTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("ログインできませんでした：メールアドレスかパスワードが違います", text)
-        self.assertIn("サーバーの応答: Invalid login credentials", text)
+        # 英語の生エラーは出さず、日本語の案内だけにする
+        self.assertNotIn("Invalid login credentials", text)
 
 
 class ProFreeEmailEntryTest(_AppSmokeBase):
@@ -1409,6 +1410,35 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
             "redirect_to=https%3A%2F%2Freshitoru.onrender.com%2F%3Fverified%3D1",
             _STATE["signups"][0],
         )
+    def test_signup_after_verified_link_still_waits_for_confirmation(self):
+        # ?verified=1 がアドレスバーに残ったまま新規登録しても、
+        # 確認待ち画面へ移る（「送信中…」で固まらない）。
+        at = self.run_app(
+            "kakutei_pro.py",
+            {"_un_test_cookies": {}},
+            query_params={"verified": "1"},
+        )
+        _open_pro_signup(at)
+        at.text_input(key="pro_free_mail").set_value("again@example.com")
+        at.text_input(key="pro_free_pw").set_value("secret123")
+        next(b for b in at.button if b.label == "確認メールを送る").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertIn("確認メールを送信しました", _ui_text(at))
+        self.assertIn("確認メールを再送する", [b.label for b in at.button])
+        self.assertNotIn("送信中…", [b.label for b in at.button])
+        self.assertEqual(
+            "again@example.com",
+            at.session_state["pro_pending_email_confirmation"],
+        )
+        self.assertNotIn("_pro_signup_submitting_at", at.session_state)
+        # 遅らせた Cookie 書き込みも次回描画で実行されている
+        from un_session import read_text_cookie
+
+        self.assertEqual(
+            "again@example.com",
+            read_text_cookie(at.session_state["_un_test_cookies"], "pro_free"),
+        )
+
     def test_registered_email_signup_explains_no_mail_and_login(self):
         at = self.run_app("kakutei_pro.py", {})
         _open_pro_signup(at)
@@ -2369,6 +2399,20 @@ class EmailConfirmationGateTest(_AppSmokeBase):
         self.assertIn("既に登録済みの場合はメールは届きません", text)
         self.assertNotIn("ラウンジへ入る", [b.label for b in at.button])
         self.assertNotIn("仮登録", text)
+
+    def test_un_signup_after_verified_link_still_waits_for_confirmation(self):
+        at = self.run_app(
+            "un_cashflow.py", {}, query_params={"verified": "1"}
+        )
+        _open_un_signup(at)
+        at.text_input(key="su_email").set_value("again-un@example.com")
+        at.text_input(key="su_pw").set_value("secret123")
+        at.text_input(key="su_pw2").set_value("secret123")
+        next(b for b in at.button if b.label == "確認メールを送る").click().run()
+        text = self.assert_pending_screen(at)
+        self.assertIn("確認メールを送信しました", text)
+        self.assertNotIn("送信中…", [b.label for b in at.button])
+        self.assertNotIn("_un_signup_submitting_at", at.session_state)
 
     def test_un_already_registered_success_response_explains_no_mail(self):
         at = self.run_app("un_cashflow.py", {})
