@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -47,6 +48,7 @@ from un_common import (
     ios_download_note,
     is_already_registered_error,
     is_email_not_confirmed_error,
+    is_rate_limit_error,
     is_missing,
     legal_markdown,
     make_row_hash,
@@ -2060,7 +2062,16 @@ def render_email_confirmation_pending() -> None:
     if pending_referral_code():
         st.caption("友達紹介の招待コードは覚えています。確認後にログインすると受け付けます。")
 
-    if st.button("確認メールを再送する", key="un_confirmation_resend", width="stretch"):
+    _resend_recent = time.time() - float(
+        st.session_state.get("_un_confirmation_resend_at", 0) or 0
+    ) < 60
+    if st.button(
+        "送信中…" if _resend_recent else "確認メールを再送する",
+        key="un_confirmation_resend",
+        width="stretch",
+        disabled=_resend_recent,
+    ):
+        st.session_state["_un_confirmation_resend_at"] = time.time()
         try:
             sb_auth_request(
                 resend_endpoint(), {"type": "signup", "email": email}
@@ -3550,7 +3561,6 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
         if _login_error:
             _hint = auth_error_hint(_login_error)
             st.error(f"ログインできませんでした：{_hint}")
-            st.caption(f"サーバーの応答: {_login_error}")
 
     else:
         st.markdown(
@@ -3562,7 +3572,14 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
             new_email = st.text_input("メールアドレス", placeholder="example@gmail.com", key="su_email")
             new_pw = st.text_input("パスワード（6文字以上）", type="password", key="su_pw")
             new_pw2 = st.text_input("パスワード（確認用）", type="password", key="su_pw2")
-            signup_submitted = st.form_submit_button("確認メールを送る", width="stretch")
+            _signup_sending = time.time() - float(
+                st.session_state.get("_un_signup_submitting_at", 0) or 0
+            ) < 60
+            signup_submitted = st.form_submit_button(
+                "送信中…" if _signup_sending else "確認メールを送る",
+                width="stretch",
+                disabled=_signup_sending,
+            )
         if signup_submitted:
             if "@" not in new_email or "." not in new_email:
                 st.warning("正しいメールアドレスを入力してください。")
@@ -3570,7 +3587,27 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                 st.warning("パスワードは6文字以上で設定してください。")
             elif new_pw != new_pw2:
                 st.warning("確認用パスワードが一致していません。")
+            elif (
+                (st.session_state.get("_un_signup_last_attempt") or {}).get("email")
+                == str(new_email or "").strip().lower()
+                and time.time()
+                - float(
+                    (st.session_state.get("_un_signup_last_attempt") or {}).get(
+                        "at", 0
+                    )
+                    or 0
+                )
+                < 60
+            ):
+                # 二重押下・連打では再送せず、確認待ち画面へ進める
+                remember_pending_email_confirmation(new_email, "signup")
+                st.rerun()
             else:
+                st.session_state["_un_signup_last_attempt"] = {
+                    "email": str(new_email or "").strip().lower(),
+                    "at": time.time(),
+                }
+                st.session_state["_un_signup_submitting_at"] = time.time()
                 with st.spinner("アカウントを作成しています…"):
                     try:
                         res = sb_signup(new_email, new_pw)
@@ -3580,12 +3617,13 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                         if is_already_registered_error(exc):
                             remember_pending_email_confirmation(new_email, "signup")
                             st.rerun()
-                        lowered = str(exc).lower()
-                        if "rate limit" in lowered or "too many requests" in lowered:
+                        if is_rate_limit_error(exc):
                             remember_pending_email_confirmation(
                                 new_email, "rate_limit"
                             )
                             st.rerun()
+                        st.session_state.pop("_un_signup_submitting_at", None)
+                        st.session_state.pop("_un_signup_last_attempt", None)
                         st.error(f"登録できませんでした：{auth_error_hint(exc)}")
     if _un_entry_view == "signup":
         if st.button("ログインへ戻る", key="un_entry_back_to_login", width="stretch"):

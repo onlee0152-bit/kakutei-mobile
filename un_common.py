@@ -1235,8 +1235,15 @@ AUTH_ERROR_HINTS = (
         "パスワードが短すぎます。6文字以上で設定してください。",
     ),
     (
-        ("rate limit", "too many requests", "over_email_send_rate_limit"),
-        "短時間に何度も試したため一時的に制限されています。しばらく待ってからお試しください。",
+        (
+            "rate limit",
+            "too many requests",
+            "over_email_send_rate_limit",
+            "over_request_rate_limit",
+            "for security purposes",
+            "you can only request this after",
+        ),
+        "短時間に何度も試したため一時的に制限されています。1分ほど待ってから、もう一度お試しください。",
     ),
     (
         ("signups not allowed", "signup is disabled"),
@@ -1308,6 +1315,22 @@ def is_email_not_confirmed_error(message) -> bool:
     """ログイン失敗が「メール未確認」によるものか。"""
     low = clean_text(message).lower()
     return "email not confirmed" in low or "email_not_confirmed" in low
+
+
+def is_rate_limit_error(message) -> bool:
+    """送信間隔・回数の制限エラーか（Supabase の英語文言も含む）。"""
+    low = clean_text(message).lower()
+    return any(
+        needle in low
+        for needle in (
+            "rate limit",
+            "too many requests",
+            "over_email_send_rate_limit",
+            "over_request_rate_limit",
+            "for security purposes",
+            "you can only request this after",
+        )
+    )
 
 
 def is_already_registered_error(message) -> bool:

@@ -30,6 +30,7 @@ import base64
 import binascii
 import json
 import os
+import re
 import time
 from datetime import datetime, timedelta
 
@@ -209,6 +210,48 @@ def _next_operation_id() -> int:
     return current
 
 
+def cookie_component_suffix(cookie_name: str, occurrence: int = 0) -> str:
+    """Cookie ごとに安定したコンポーネント key の接尾辞。
+
+    以前は全 Cookie で同じ key を使っていたため、1 回の描画で複数の
+    Cookie を書く（登録時のプラン選択＋メール記憶など）と
+    DuplicateWidgetID で落ち、登録成功後も画面が進まなかった。
+    """
+    safe = re.sub(r"[^A-Za-z0-9_]+", "_", str(cookie_name or "cookie")).strip("_")
+    suffix = f"_{safe or 'cookie'}"
+    if occurrence:
+        suffix += f"_{occurrence}"
+    return suffix
+
+
+def _script_run_id() -> str:
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+        ctx = get_script_run_ctx()
+        return str(getattr(ctx, "script_run_id", "") or "")
+    except Exception:
+        return ""
+
+
+def _write_occurrence(cookie_name: str, value: str) -> int | None:
+    """同じ描画での同一 Cookie・同一値の二重描画を避ける。
+
+    戻り値は、その Cookie について何番目の異なる値か。既に同じ値を
+    描いていれば None（描き直さない）。
+    """
+    run_id = _script_run_id()
+    registry = st.session_state.get("_un_cookie_write_registry")
+    if not isinstance(registry, dict) or registry.get("run_id") != run_id:
+        registry = {"run_id": run_id, "values": {}}
+        st.session_state["_un_cookie_write_registry"] = registry
+    values = registry["values"].setdefault(str(cookie_name), [])
+    if value in values:
+        return None
+    values.append(value)
+    return len(values) - 1
+
+
 def probe_session_cookies(manager_key: str = "un_cookie_read") -> dict | None:
     """ブラウザの Cookie 一覧を読む。
 
@@ -265,11 +308,20 @@ def _write_cookie_value(
         override[cookie_name] = value
         return True
 
-    op = 0 if stable else _next_operation_id()
-    suffix = "" if stable else f"_{op}"
+    if stable:
+        occurrence = _write_occurrence(cookie_name, value)
+        if occurrence is None:
+            return True
+        suffix = cookie_component_suffix(cookie_name, occurrence)
+    else:
+        suffix = cookie_component_suffix(cookie_name) + f"_{_next_operation_id()}"
     # Cookie が保存できないシェル iframe でも戻れるよう localStorage にも置く
     _write_storage_value(cookie_name, value, f"{manager_prefix}_storage{suffix}")
-    manager = _manager(f"{manager_prefix}_get{suffix}")
+    try:
+        manager = _manager(f"{manager_prefix}_get{suffix}")
+    except Exception:
+        # Cookie 保存の失敗で登録・ログイン等の本処理を止めない
+        return False
     if manager is None:
         return True
     try:
@@ -379,10 +431,14 @@ def clear_session_cookie(
         override.pop(cookie_name, None)
         return
 
-    op = 0 if stable else _next_operation_id()
-    suffix = "" if stable else f"_{op}"
+    suffix = cookie_component_suffix(cookie_name)
+    if not stable:
+        suffix += f"_{_next_operation_id()}"
     _delete_storage_value(cookie_name, f"{manager_prefix}_storage_del{suffix}")
-    manager = _manager(f"{manager_prefix}_get{suffix}")
+    try:
+        manager = _manager(f"{manager_prefix}_get{suffix}")
+    except Exception:
+        return
     if manager is None:
         return
     try:

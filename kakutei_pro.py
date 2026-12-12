@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -41,6 +42,7 @@ from un_common import (
     ios_download_note,
     is_already_registered_error,
     is_email_not_confirmed_error,
+    is_rate_limit_error,
     legal_markdown,
     make_row_hash,
     membership_portal_note,
@@ -1947,7 +1949,16 @@ def render_email_confirmation_pending() -> None:
     if pending_referral_code():
         st.caption("友達紹介の招待コードは覚えています。確認後にログインすると受け付けます。")
 
-    if st.button("確認メールを再送する", key="pro_confirmation_resend", width="stretch"):
+    _resend_recent = time.time() - float(
+        st.session_state.get("_pro_confirmation_resend_at", 0) or 0
+    ) < 60
+    if st.button(
+        "送信中…" if _resend_recent else "確認メールを再送する",
+        key="pro_confirmation_resend",
+        width="stretch",
+        disabled=_resend_recent,
+    ):
+        st.session_state["_pro_confirmation_resend_at"] = time.time()
         try:
             un_auth_request(
                 resend_endpoint(), {"type": "signup", "email": email}
@@ -2046,6 +2057,21 @@ def handle_free_signup(email_raw: str, password: str, plan: str = "free") -> Non
         st.warning("パスワードは6文字以上で設定してください。")
         return
 
+    # 二重押下・連打で確認メールを複数送らない（直近60秒の同一アドレスは
+    # 送信済みとして確認待ち画面へ進める）。
+    _last = st.session_state.get("_pro_signup_last_attempt") or {}
+    if (
+        _last.get("email") == email
+        and time.time() - float(_last.get("at", 0) or 0) < 60
+    ):
+        remember_pending_email_confirmation(email, "signup")
+        st.rerun()
+    st.session_state["_pro_signup_last_attempt"] = {
+        "email": email,
+        "at": time.time(),
+    }
+    st.session_state["_pro_signup_submitting_at"] = time.time()
+
     remember_signup_plan_choice(email, plan)
     register_free_lead(email)
 
@@ -2057,16 +2083,16 @@ def handle_free_signup(email_raw: str, password: str, plan: str = "free") -> Non
             )
         except Exception as exc:
             message = str(exc)
-            lowered = message.lower()
             if is_already_registered_error(message):
                 # 登録済みなら確認メールは届かない。待ち画面でログインを案内する。
                 remember_pending_email_confirmation(email, "signup")
                 st.rerun()
-            if "rate limit" in lowered or "too many requests" in lowered:
+            if is_rate_limit_error(message):
                 remember_pending_email_confirmation(email, "rate_limit")
                 st.rerun()
+            st.session_state.pop("_pro_signup_submitting_at", None)
+            st.session_state.pop("_pro_signup_last_attempt", None)
             st.error(f"登録できませんでした：{auth_error_hint(message)}")
-            st.caption(f"サーバーの応答: {message}")
             return
 
     handle_signup_response(email, res or {}, plan)
@@ -2887,7 +2913,6 @@ def render_member_login_form(
             st.rerun()
         hint = auth_error_hint(login_error)
         st.error(f"ログインできませんでした：{hint}")
-        st.caption(f"サーバーの応答: {login_error}")
 
     # パスワード再設定（C3）。expander の中からも呼ばれるためチェックボックスで開閉する
     if st.checkbox("パスワードを忘れた方", key=f"{form_key}_reset_toggle"):
@@ -3207,7 +3232,15 @@ def render_free_entry() -> None:
                 key="pro_free_pw",
                 help="次回からこのメールアドレスとパスワードでログインできます。",
             )
-            free_submitted = st.form_submit_button("確認メールを送る", type="primary", width="stretch")
+            _signup_sending = time.time() - float(
+                st.session_state.get("_pro_signup_submitting_at", 0) or 0
+            ) < 60
+            free_submitted = st.form_submit_button(
+                "送信中…" if _signup_sending else "確認メールを送る",
+                type="primary",
+                width="stretch",
+                disabled=_signup_sending,
+            )
         if free_submitted:
             handle_free_signup(free_mail, free_pw, signup_plan)
 
@@ -4647,7 +4680,14 @@ if _section == "account":
                     s_mail = st.text_input("メールアドレス", placeholder="example@gmail.com", key="pro_su_mail")
                     s_pw = st.text_input("パスワード（6文字以上）", type="password", key="pro_su_pw")
                     s_pw2 = st.text_input("パスワード（確認用）", type="password", key="pro_su_pw2")
-                    pro_signup_submitted = st.form_submit_button("アカウントを作成する", width="stretch")
+                    _acct_sending = time.time() - float(
+                        st.session_state.get("_pro_signup_submitting_at", 0) or 0
+                    ) < 60
+                    pro_signup_submitted = st.form_submit_button(
+                        "送信中…" if _acct_sending else "アカウントを作成する",
+                        width="stretch",
+                        disabled=_acct_sending,
+                    )
                 if pro_signup_submitted:
                     if "@" not in s_mail or "." not in s_mail:
                         st.warning("正しいメールアドレスを入力してください。")
@@ -4655,7 +4695,30 @@ if _section == "account":
                         st.warning("パスワードは6文字以上で設定してください。")
                     elif s_pw != s_pw2:
                         st.warning("確認用パスワードが一致していません。")
+                    elif (
+                        (st.session_state.get("_pro_signup_last_attempt") or {}).get(
+                            "email"
+                        )
+                        == normalize_email(s_mail)
+                        and time.time()
+                        - float(
+                            (st.session_state.get("_pro_signup_last_attempt") or {}).get(
+                                "at", 0
+                            )
+                            or 0
+                        )
+                        < 60
+                    ):
+                        remember_pending_email_confirmation(
+                            normalize_email(s_mail), "signup"
+                        )
+                        st.rerun()
                     else:
+                        st.session_state["_pro_signup_last_attempt"] = {
+                            "email": normalize_email(s_mail),
+                            "at": time.time(),
+                        }
+                        st.session_state["_pro_signup_submitting_at"] = time.time()
                         register_free_lead(normalize_email(s_mail))
                         with st.spinner("アカウントを作成しています…"):
                             try:
@@ -4678,8 +4741,7 @@ if _section == "account":
                                         normalize_email(s_mail), "signup"
                                     )
                                     st.rerun()
-                                lowered = str(exc).lower()
-                                if "rate limit" in lowered or "too many requests" in lowered:
+                                if is_rate_limit_error(exc):
                                     remember_signup_plan_choice(
                                         normalize_email(s_mail), account_signup_plan
                                     )
@@ -4687,6 +4749,12 @@ if _section == "account":
                                         normalize_email(s_mail), "rate_limit"
                                     )
                                     st.rerun()
+                                st.session_state.pop(
+                                    "_pro_signup_submitting_at", None
+                                )
+                                st.session_state.pop(
+                                    "_pro_signup_last_attempt", None
+                                )
                                 st.error(f"登録できませんでした：{auth_error_hint(exc)}")
             st.caption("Standardはログイン後、アカウント・設定から申し込めます。")
 
