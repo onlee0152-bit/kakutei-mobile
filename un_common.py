@@ -1056,6 +1056,8 @@ textarea,
 }
 /* パスワード表示切替（目のアイコン）は指で確実に押せる大きさにし、
    入力欄や装飾にクリックを遮られないようにする（2026-12-11 iPhone 実画面） */
+/* 「Press Enter to submit form」ヒントは目アイコンと重なるため出さない */
+[data-testid="InputInstructions"] { display: none !important; }
 button[aria-label="Show password"],
 button[aria-label="Hide password"] {
     min-width: 44px !important;
@@ -1065,6 +1067,19 @@ button[aria-label="Hide password"] {
     z-index: 2;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
+    overflow: hidden !important;
+}
+/* 切替後にアイコンが英字テキスト化しないよう Material Symbols を強制し、
+   濃い入力欄でも見える色にする */
+button[aria-label="Show password"] *,
+button[aria-label="Hide password"] * {
+    font-family: "Material Symbols Rounded", "Material Icons" !important;
+    font-size: 22px !important;
+    line-height: 1 !important;
+    letter-spacing: normal !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    color: inherit !important;
 }
 [data-baseweb="select"] div[role="button"],
 [data-baseweb="menu"] li,
@@ -1311,7 +1326,8 @@ def is_already_registered_error(message) -> bool:
 # メールでも成功のように応答して確認メールを送らないことがある。その場合に
 # 「メールが来ない」と困らないよう、ログインを試す案内を必ず添える。
 EMAIL_CONFIRMATION_SENT_MESSAGE = (
-    "確認メールを送信しました。既に登録済みの場合はメールは届きませんので、"
+    "確認メールを送信しました。届かない場合は迷惑メールフォルダと、"
+    "入力したアドレスをご確認ください。既に登録済みの場合はメールは届きませんので、"
     "ログインをお試しください。メール内のリンクを開いて登録を完了してから、"
     "ログインしてください。"
 )

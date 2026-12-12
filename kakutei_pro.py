@@ -1285,9 +1285,9 @@ WARN_LIMIT_TEXT_ONLY = 300
 WARN_LIMIT_WITH_IMAGES = 150
 # UN（金持ちのキャッシュフロー）。メンバーは UN の中で撮影できるので、このアプリへの
 # ログインは「単体で使う人の任意の連携」に下げられる。Secrets の UN_APP_URL で差し替え可。
-DEFAULT_UN_APP_URL = "https://un-cashflow.streamlit.app/"
+DEFAULT_UN_APP_URL = "https://un-cashflow.onrender.com/"
 # このアプリ自身の URL（確認メールの戻り先）。Secrets の PRO_APP_URL で差し替え可。
-DEFAULT_PRO_APP_URL = "https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app"
+DEFAULT_PRO_APP_URL = "https://reshitoru.onrender.com"
 # 無料お試しで登録したメールアドレスを覚えておく Cookie（30日）。
 # これがないと、画面を更新するたびに登録をやり直すことになる。
 FREE_COOKIE = "pro_free"
@@ -1939,7 +1939,9 @@ def render_email_confirmation_pending() -> None:
             unsafe_allow_html=True,
         )
     st.caption(
-        "メールが見つからない場合は、迷惑メールフォルダもご確認ください。"
+        "届かないときは順にご確認ください：①迷惑メールフォルダ "
+        "②送信先アドレスの入力違い ③既に登録済みのアドレスでは確認メールは届きません"
+        "（その場合は「ログイン画面へ戻る」からログインをお試しください）。"
         "リンクを開いたあとは、この画面でログインしてください。"
     )
     if pending_referral_code():
@@ -3102,6 +3104,44 @@ def _render_pro_signup_intro(entry_title: str) -> None:
     )
 
 
+
+def _render_pro_guest_demo() -> None:
+    """登録なし体験：サンプルレシートで流れを1つずつ見せる（保存・課金なし）。
+
+    テスター指摘（2026-12-12）：体験してから登録したい。操作が5回を
+    超えたらログイン／登録を促す。実レシートの読み取りは登録後
+    （FREE 月300件）で、ゲストではサンプル表示のみ。
+    """
+    steps = [
+        ("1. 撮る", "レシートを撮影するか、画像・PDFを選ぶだけです。", "サンプルレシート", "コンビニ　¥1,280"),
+        ("2. 読み取る", "日付・店名・金額・勘定科目を自動で読み取ります。", "会議費", "2026-12-09 / ¥1,280"),
+        ("3. 出力する", "明細CSVや会計ソフト用CSV（freee・マネーフォワード・弥生）で保存できます。", "CSV", "確定申告の準備が整います"),
+    ]
+    step = max(0, min(int(st.session_state.get("_pro_guest_step", 0)), len(steps) - 1))
+    title, note, value, label = steps[step]
+    st.markdown('<div class="pro-entry-heading">登録なし体験</div>', unsafe_allow_html=True)
+    st.caption("サンプル表示です。入力・保存はされません。実際の読み取りは登録後（FREE 月300件まで）です。")
+    st.info(f"{title}\n\n{value}　{label}\n\n{note}")
+    st.caption(f"{step + 1} / {len(steps)}")
+    cols = st.columns(2)
+    if cols[0].button("戻る", key="pro_guest_back", width="stretch", disabled=step == 0):
+        st.session_state["_pro_guest_step"] = step - 1
+        st.session_state["_pro_guest_clicks"] = int(st.session_state.get("_pro_guest_clicks", 0)) + 1
+        st.rerun()
+    if cols[1].button("次へ" if step < len(steps) - 1 else "最初へ", key="pro_guest_next", width="stretch"):
+        st.session_state["_pro_guest_step"] = step + 1 if step < len(steps) - 1 else 0
+        st.session_state["_pro_guest_clicks"] = int(st.session_state.get("_pro_guest_clicks", 0)) + 1
+        st.rerun()
+    if int(st.session_state.get("_pro_guest_clicks", 0)) >= 5:
+        st.warning("体験はここまででも十分です。自分のレシートで使うには、ログインまたは新規会員登録へどうぞ。")
+    if st.button(f"FREE 月{FREE_MONTHLY_LIMIT}件まで 新規会員登録", key="pro_guest_to_signup", width="stretch"):
+        st.session_state["_pro_entry_view"] = "signup"
+        st.rerun()
+    if st.button("ログインへ戻る", key="pro_guest_to_login", width="stretch"):
+        st.session_state["_pro_entry_view"] = "login"
+        st.rerun()
+
+
 def render_free_entry() -> None:
     """無料入口。メール確認が完了してから「月300件」の無料枠を始める。
 
@@ -3149,7 +3189,9 @@ def render_free_entry() -> None:
         or ""
     )
     entry_view = st.session_state.get("_pro_entry_view", "login")
-    if entry_view == "signup":
+    if entry_view == "guest":
+        _render_pro_guest_demo()
+    elif entry_view == "signup":
         st.markdown(
             '<div class="pro-entry-heading">新規会員登録</div>',
             unsafe_allow_html=True,
@@ -3218,7 +3260,18 @@ def render_free_entry() -> None:
             key="pro_entry_open_signup",
             width="stretch",
         ):
+            st.session_state.pop("pro_gate_login_form_reset_toggle", None)
             st.session_state["_pro_entry_view"] = "signup"
+            st.rerun()
+        if st.button(
+            "登録なしでまず体験する",
+            key="pro_entry_open_guest",
+            width="stretch",
+        ):
+            st.session_state.pop("pro_gate_login_form_reset_toggle", None)
+            st.session_state["_pro_entry_view"] = "guest"
+            st.session_state["_pro_guest_step"] = 0
+            st.session_state["_pro_guest_clicks"] = 0
             st.rerun()
 
     # 最初の画面はここまで（ロゴ＋ログイン＋FREEボタン）。規約だけは

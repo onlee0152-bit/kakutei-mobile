@@ -1226,6 +1226,44 @@ _UN_THEME_CSS = """
         display: none !important;
     }
 
+    /* --- 下部メニューボタン（旧・下タブの復活、2026-12-12 Kim 指示） ---
+       ドロワーと併存させる。メイン集約で行き先が見えなくなったため、
+       画面下に常時置いてセクションを行き来できるようにする。 */
+    /* 濃紺の入力欄でも目アイコンが見えるよう明るくする */
+    button[aria-label="Show password"], button[aria-label="Hide password"] {
+        color: #EBD5A6 !important;
+    }
+    .st-key-un_bottom_nav {
+        position: fixed;
+        left: 0; right: 0; bottom: 0;
+        z-index: 999970;
+        background: rgba(13, 26, 38, 0.97);
+        border-top: 1px solid rgba(200, 169, 107, 0.35);
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    }
+    .st-key-un_bottom_nav [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: 4px !important; }
+    .st-key-un_bottom_nav [data-testid="stColumn"] { min-width: 0 !important; }
+    .st-key-un_bottom_nav [data-testid="stButton"] button {
+        min-height: 48px !important; padding: 4px 2px !important;
+        border-radius: 12px !important; font-size: 0.82rem !important;
+        white-space: nowrap !important; box-shadow: none !important;
+        background: transparent !important; border: 1px solid transparent !important;
+        color: var(--text-muted) !important;
+    }
+    .st-key-un_bottom_nav [data-testid="stButton"] button[kind="primary"],
+    .st-key-un_bottom_nav [data-testid="stBaseButton-primary"] {
+        background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
+        color: #1A1408 !important; font-weight: 700 !important;
+    }
+    /* 下部バーに本文の末尾が隠れないよう余白を足す */
+    [data-testid="stMainBlockContainer"], .block-container { padding-bottom: 110px !important; }
+    /* ゲスト体験（サンプル） */
+    .un-guest-card { background: var(--bg-card); border: 1px solid rgba(200,169,107,.35);
+        border-radius: 16px; padding: 18px; margin: 12px 0; }
+    .un-guest-kicker { font-size: .82rem; letter-spacing: .14em; color: var(--gold-bright); }
+    .un-guest-value { font-size: 1.9rem; font-weight: 800; margin: 6px 0; }
+    .un-guest-note { color: var(--text-muted); line-height: 1.7; }
+
     @media (max-width: 520px) {
         .kpi-grid { grid-template-columns: 1fr; }
         /* 狭い画面では判断カードを1列に積んで全幅で見せる */
@@ -1253,7 +1291,7 @@ st.markdown(
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
 # 単体版のレシー撮る（無料 10 件）。Secrets の PRO_APP_URL で差し替え可。
-DEFAULT_PRO_APP_URL = "https://kakutei-mobile-wrhkedq9ttn5xzfwvfubm3.streamlit.app/"
+DEFAULT_PRO_APP_URL = "https://reshitoru.onrender.com/"
 # 明細の「出所」表示。どこから入ったお金・経費かを一目で分かるようにする。
 SOURCE_LABELS = {
     "kakutei_pro": "レシー撮る",
@@ -2101,7 +2139,7 @@ def sb_send_password_reset(email: str) -> dict:
     パスワードの確定はログイン後の「設定 > パスワード変更」で行う
     （メール確認の verified フローと同じ割り切り）。
     """
-    app_url = (get_secret("UN_APP_URL") or "https://un-cashflow.streamlit.app/").rstrip("/")
+    app_url = (get_secret("UN_APP_URL") or "https://un-cashflow.onrender.com").rstrip("/")
     return sb_auth_request(
         build_recover_endpoint(app_url),
         {"email": str(email or "").strip().lower()},
@@ -3226,18 +3264,18 @@ def build_expense_excel(df) -> bytes:
 def hero_html(badge_html: str = "") -> str:
     """入口（ログイン・新規登録）の写真ヒーロー。"""
     return f"""
-    <div class="un-hero">
-      <div class="un-hero-top">
-        <div class="un-wordmark">UN<small>WEALTH LOUNGE</small></div>
-        {badge_html}
-      </div>
-      <div class="un-hero-body">
-        <div class="un-hero-title">金持ちのキャッシュフロー</div>
-        <div class="un-hero-copy">お金の流れと余白を、心地よく整える場所。<br>
-        税金と生活費を混ぜずに、貯蓄できるお金がいちばん上に見える。</div>
-      </div>
-    </div>
-    """
+<div class="un-hero">
+  <div class="un-hero-top">
+    <div class="un-wordmark">UN<small>WEALTH LOUNGE</small></div>
+    {badge_html}
+  </div>
+  <div class="un-hero-body">
+    <div class="un-hero-title">金持ちのキャッシュフロー</div>
+    <div class="un-hero-copy">お金の流れと余白を、心地よく整える場所。<br>
+    税金と生活費を混ぜずに、貯蓄できるお金がいちばん上に見える。</div>
+  </div>
+</div>
+"""
 
 
 def member_hero(
@@ -3272,19 +3310,19 @@ def member_hero(
         else '<div class="preview-chip">無料プレビュー</div>'
     )
     return f"""
-    <div class="un-hero">
-      <div class="un-hero-top">
-        <div class="un-wordmark">UN<small>WEALTH LOUNGE</small></div>
-        {badge}
-      </div>
-      <div class="un-hero-body">
-        <div class="un-hero-label">貯蓄できるお金</div>
-        <div class="un-hero-value">{value_html}</div>
-        <div class="un-hero-sub">前月の固定費を除いた見込み（使わなければ残る額）</div>
-        <div class="un-hero-meta">{meta_html}</div>
-      </div>
-    </div>
-    """
+<div class="un-hero">
+  <div class="un-hero-top">
+    <div class="un-wordmark">UN<small>WEALTH LOUNGE</small></div>
+    {badge}
+  </div>
+  <div class="un-hero-body">
+    <div class="un-hero-label">貯蓄できるお金</div>
+    <div class="un-hero-value">{value_html}</div>
+    <div class="un-hero-sub">前月の固定費を除いた見込み（使わなければ残る額）</div>
+    <div class="un-hero-meta">{meta_html}</div>
+  </div>
+</div>
+"""
 
 
 if "user_email" not in st.session_state:
@@ -3362,6 +3400,52 @@ if (
             "ログイン状態を確認できませんでした（通信エラー）。下のフォームからログインしてください。"
         )
 
+
+def _render_un_guest_demo() -> None:
+    """登録なし体験：サンプル数字で1画面ずつ見せる（保存・課金なし）。
+
+    テスター指摘（2026-12-12）：何のアプリか分かる前に登録が複雑で、
+    情報が一箇所に多すぎる。そこで説明→サンプルの順に1つずつ進め、
+    操作が5回を超えたらログイン／登録を促す（Kim・テスター案）。
+    ゲストの入力は保存されず、実データにも触れない。
+    """
+    steps = [
+        ("UNとは", "給料日に、税金と生活費を分けて「今月貯蓄できるお金」を先に決めるアプリです。", "¥48,000", "サンプル：今月貯蓄できるお金"),
+        ("1. 記録する", "レシートを撮るか、入金を1件入れるだけ。まず1つ記録して次へ進みます。", "1件", "サンプル：今日の記録"),
+        ("2. 確認する", "今日使っていいお金と、安心の余白（Runway）を1画面で確認します。", "¥3,200 / 日", "サンプル：今日使っていいお金"),
+        ("3. 整える", "納税リザーブを分けておくので、税金の支払いで慌てません。", "2.4 ヶ月", "サンプル：Runway"),
+    ]
+    step = int(st.session_state.get("_un_guest_step", 0))
+    step = max(0, min(step, len(steps) - 1))
+    title, note, value, label = steps[step]
+    st.markdown('<div class="un-entry-brand">UN</div><div class="un-entry-subtitle">金持ちのキャッシュフロー</div>', unsafe_allow_html=True)
+    st.caption("登録なし体験（サンプル表示・保存されません）")
+    st.markdown(
+        f'<div class="un-guest-card"><div class="un-guest-kicker">{html.escape(title)}</div>'
+        f'<div class="un-guest-value">{html.escape(value)}</div>'
+        f'<div class="un-guest-note">{html.escape(label)}<br>{html.escape(note)}</div></div>',
+        unsafe_allow_html=True,
+    )
+    st.caption(f"{step + 1} / {len(steps)}")
+    cols = st.columns(2)
+    if cols[0].button("戻る", key="un_guest_back", width="stretch", disabled=step == 0):
+        st.session_state["_un_guest_step"] = step - 1
+        st.session_state["_un_guest_clicks"] = int(st.session_state.get("_un_guest_clicks", 0)) + 1
+        st.rerun()
+    if cols[1].button("次へ" if step < len(steps) - 1 else "最初へ", key="un_guest_next", width="stretch"):
+        st.session_state["_un_guest_step"] = step + 1 if step < len(steps) - 1 else 0
+        st.session_state["_un_guest_clicks"] = int(st.session_state.get("_un_guest_clicks", 0)) + 1
+        st.rerun()
+    if int(st.session_state.get("_un_guest_clicks", 0)) >= 5:
+        st.info("体験はここまででも十分です。自分の数字で使うには、ログインまたは新規会員登録へどうぞ。")
+    if st.button("新規会員登録へ", key="un_guest_to_signup", width="stretch"):
+        st.session_state["_un_entry_view"] = "signup"
+        st.rerun()
+    if st.button("ログインへ戻る", key="un_guest_to_login", width="stretch"):
+        st.session_state["_un_entry_view"] = "login"
+        st.rerun()
+
+
 # 招待コードは確認メールをはさんでも消えないよう、ゲートより先に覚える。
 remember_referral_code()
 
@@ -3401,7 +3485,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
     # （レシー撮ると同じ原則、2026-12-11 Kim 指示）。写真ヒーローと
     # 説明は新規会員登録画面の中へ移した。
     _un_entry_view = st.session_state.get("_un_entry_view", "login")
-    if _un_entry_view != "signup":
+    if _un_entry_view not in ("signup", "guest"):
         st.markdown(
             '<div class="un-entry-brand">UN</div>'
             '<div class="un-entry-subtitle">金持ちのキャッシュフロー</div>',
@@ -3413,7 +3497,9 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
     if _login_note:
         st.info(_login_note)
     # 入口はログイン主役。新規登録はボタンから開く別画面にする。
-    if _un_entry_view != "signup":
+    if _un_entry_view == "guest":
+        _render_un_guest_demo()
+    elif _un_entry_view != "signup":
         with st.form("login_form"):
             # key は fix_auth_autocomplete() が DOM でログイン欄を見分けるために付ける
             email_in = st.text_input(
@@ -3517,7 +3603,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
             "このブラウザは30日間ログインしたまま開けます（別の端末では再ログインが必要です）。"
             "共用の端末では、使い終わりに「ログアウト」を押してください。",
         )
-    else:
+    elif _un_entry_view != "guest":
         st.markdown(
             '<div class="un-entry-divider"><span>はじめての方</span></div>',
             unsafe_allow_html=True,
@@ -3527,7 +3613,14 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
         ):
             st.session_state["_un_entry_view"] = "signup"
             st.rerun()
-    if _un_entry_view != "signup":
+        if st.button(
+            "登録なしでまず体験する", key="un_entry_open_guest", width="stretch"
+        ):
+            st.session_state["_un_entry_view"] = "guest"
+            st.session_state["_un_guest_step"] = 0
+            st.session_state["_un_guest_clicks"] = 0
+            st.rerun()
+    if _un_entry_view not in ("signup", "guest"):
       with st.expander("パスワードを忘れた方"):
           st.caption(
               "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
@@ -4103,6 +4196,23 @@ if st.session_state.get("un_menu_open"):
                 st.session_state["un_view"] = _label
                 st.session_state["un_menu_open"] = False
                 st.rerun()
+
+
+# 下部メニューボタン（旧・下タブ）：ドロワーと併存。よく行く5つを常時置く。
+with st.container(key="un_bottom_nav"):
+    _nav_cols = st.columns(5)
+    for _col, (_label, _short, _key) in zip(_nav_cols, [
+        (VIEW_DASH, "メイン", "un_bottom_dash"),
+        (VIEW_CAPTURE, "撮影", "un_bottom_capture"),
+        (VIEW_RECORD, "記録", "un_bottom_record"),
+        (VIEW_DETAIL, "明細", "un_bottom_detail"),
+        (VIEW_SETTINGS, "設定", "un_bottom_settings"),
+    ]):
+        if _col.button(_short, key=_key, width="stretch",
+                       type="primary" if _section == _label else "secondary"):
+            st.session_state["un_view"] = _label
+            st.session_state["un_menu_open"] = False
+            st.rerun()
 
 # ==========================================
 # メイン：流れ（ダッシュボード）
