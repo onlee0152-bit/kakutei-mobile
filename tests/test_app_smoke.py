@@ -1783,6 +1783,28 @@ class LoginPersistenceTest(_AppSmokeBase):
         self.assertIn("ラウンジへ入る", [b.label for b in at.button])
         self.assertNotIn("un_login", at.session_state["_un_test_cookies"])
 
+    def test_un_relogin_after_logout_lands_on_main(self):
+        # アカウント・設定からログアウト→再ログインすると、ログアウト前の
+        # セクションが session_state に残って設定画面に着地していた。
+        # ログイン成功時は必ずメイン画面に着地すること。
+        at = self.run_app(
+            "un_cashflow.py",
+            {"_un_test_cookies": self._cookie("un_login", MEMBER_EMAIL, VALID_REFRESH_TOKEN)},
+        )
+        _open_un_section(at, "アカウント・設定")
+        self.assertEqual("アカウント・設定", at.session_state["un_view"])
+        next(b for b in at.button if b.label == "ログアウト").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertIn("ラウンジへ入る", [b.label for b in at.button])
+
+        next(t for t in at.text_input if t.label == "メールアドレス").set_value(MEMBER_EMAIL)
+        next(t for t in at.text_input if t.label == "パスワード").set_value(GOOD_PASSWORD)
+        next(b for b in at.button if b.label == "ラウンジへ入る").click().run()
+
+        self.assertEqual([], list(at.exception))
+        self.assertEqual("メイン", at.session_state["un_view"])
+        self.assertIn("UN Private Member", _ui_text(at))
+
     def test_pro_reload_restores_member_login(self):
         at = self.run_app(
             "kakutei_pro.py",

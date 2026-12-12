@@ -2110,6 +2110,10 @@ def render_email_confirmation_pending() -> None:
             state = resolve_email_confirmation(force=True)
             if state is True:
                 clear_pending_email_confirmation()
+                # 使用開始時はログイン成功時と同じくメイン画面に着地する
+                st.session_state["un_view"] = "メイン"
+                st.session_state["un_menu_open"] = False
+                st.session_state["un_invite_open"] = False
                 st.session_state["_un_booting"] = True
                 st.rerun()
             elif state is False:
@@ -2224,6 +2228,13 @@ def start_login_session(
     set_email_confirmation_state(confirmation_state, token)
     if confirmation_state is True:
         clear_pending_email_confirmation()
+        # ログイン成功時は必ずメイン画面に着地する。同じセッションで
+        # ログアウト→再ログインすると、ログアウト前のセクション
+        # （アカウント・設定等）が session_state に残って引き継がれてしまう。
+        # VIEW_DASH 定数は後方で定義されるため、ここでは値を直接書く。
+        st.session_state["un_view"] = "メイン"
+        st.session_state["un_menu_open"] = False
+        st.session_state["un_invite_open"] = False
     st.session_state.pop("_un_login_note", None)
     forget_pending_deletes()
 
@@ -2238,6 +2249,11 @@ def clear_login_state(clear_cookie: bool = True):
     # 紹介の案内は、ログアウトしたら消す（別の人が同じ画面を使うため）
     st.session_state.pop("un_referral_claim_note", None)
     st.session_state.pop("un_referral_status", None)
+    # 着地先も初期状態に戻す。残しておくと、同じセッションで再ログイン
+    # したときにログアウト前のセクション（アカウント・設定等）に着地する。
+    st.session_state["un_view"] = "メイン"
+    st.session_state["un_menu_open"] = False
+    st.session_state["un_invite_open"] = False
     if clear_cookie:
         mark_session_cookie_deleted(SESSION_COOKIE)
 
