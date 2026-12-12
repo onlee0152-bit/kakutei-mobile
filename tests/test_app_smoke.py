@@ -927,7 +927,8 @@ class ProMenuNavTest(_AppSmokeBase):
         # 項目ごとに1行ずつの縦並び（左ラベル・右値）で、
         # 「・」区切りの横並びにはなっていない
         ui = _ui_text(at)
-        for label in ("プラン", "残り", "登録済み"):
+        # プラン名は上のバッジで出すため状態カードでは繰り返さない
+        for label in ("残り", "登録済み"):
             self.assertIn(label, ui)
         self.assertIn("pro-status-row", ui)
         self.assertNotIn("・ 今月登録", ui)

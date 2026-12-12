@@ -37,7 +37,43 @@ class DesktopLayoutFixesTest(unittest.TestCase):
     def test_un_delete_button_not_truncated(self):
         src = read("un_cashflow.py")
         self.assertIn('[class*="st-key-fixed_del_"] button', src)
-        self.assertIn('st.column_config.TextColumn("メモ", width="medium")', src)
+        self.assertIn('st.column_config.TextColumn("メモ", width=170)', src)
+
+    def test_share_button_explicit_contrast(self):
+        # iframe 内 inherit=黒文字＋半透明背景だと UN の濃色画面で読めない。
+        from un_common import build_share_button
+        html = build_share_button(b"abc", "a.csv", "text/csv")
+        self.assertIn("color: #1c1a17; background: #ffffff;", html)
+        self.assertNotIn("color: inherit", html)
+
+    def test_table_primary_columns_first_with_pixel_widths(self):
+        un = read("un_cashflow.py")
+        self.assertIn('["日付", "金額", "勘定科目", "取引先・内容", "区分", "メモ", "出所", "ID"]', un)
+        self.assertIn('"日付", help="YYYY-MM-DD", width=112', un)
+        pro = read("kakutei_pro.py")
+        self.assertIn('"日付", "税込金額", "勘定科目", "取引先・店名"', pro)
+        self.assertIn('st.column_config.TextColumn("勘定科目", width=116)', pro)
+
+    def test_un_keep_session_cookie_drawn_once(self):
+        # 同じ key のコンポーネントを複数箇所で重ねると保存が競合する。
+        src = read("un_cashflow.py")
+        self.assertEqual(src.count("keep_session_cookie(\n"), 1)
+        self.assertEqual(src.count("render_pending_deletes()"), 1)
+
+    def test_cookie_probe_budget(self):
+        # 重い画面でも Cookie 応答を待てる回数があること。
+        from un_session import MAX_COOKIE_PROBES
+        self.assertGreaterEqual(MAX_COOKIE_PROBES, 15)
+
+    def test_status_card_no_duplicate_plan_row(self):
+        src = read("kakutei_pro.py")
+        self.assertNotIn('("プラン", plan_name)', src)
+        self.assertIn('pro_section", "input") != "account"', src)
+
+    def test_records_restore_retries_after_failure(self):
+        src = read("kakutei_pro.py")
+        self.assertIn("attempted_at = float(st.session_state.get(flag_key) or 0)", src)
+        self.assertNotIn("st.session_state[flag_key] = True", src)
 
 
 if __name__ == "__main__":
