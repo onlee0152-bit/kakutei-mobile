@@ -1055,6 +1055,27 @@ _UN_THEME_CSS = """
     [data-testid="stAppViewContainer"] [data-testid="stSelectbox"] div:has(> input) button {
         color: var(--text-main) !important;
     }
+    /* 明細表（data_editor）のセル編集ドロップダウン（勘定科目・区分）。
+       開いたメニューはテーマ色の生成りの面（bgCell）だが、選択肢の
+       文字色は inherit のため、UN の本文色（明るいクリーム）を継いで
+       「クリーム背景に白文字」で選択中以外がほぼ見えなかった
+       （レシー撮るは本文色が濃いので読めていた）。メニューのラッパー
+       （click-outside-ignore）配下の選択肢だけ濃い文字に固定する。
+       背景は触らないので、選択中（ゴールド）・フォーカス中の
+       ハイライトはそのまま残り、どちらも濃い文字で読める。
+       セル編集中の入力欄も生成りの面なので、一般 input 向けの
+       明るい文字色を打ち消して濃くする。 */
+    .click-outside-ignore [role="listbox"],
+    .click-outside-ignore [role="option"] {
+        color: #221E19 !important;
+        -webkit-text-fill-color: #221E19 !important;
+    }
+    [data-testid="stDataEditor"] input,
+    [data-testid="stDataFrame"] input {
+        color: #221E19 !important;
+        -webkit-text-fill-color: #221E19 !important;
+        caret-color: #221E19 !important;
+    }
     [data-testid="stAppViewContainer"] input::placeholder,
     [data-testid="stAppViewContainer"] textarea::placeholder {
         color: #7D8C9B !important;
@@ -1277,8 +1298,10 @@ _UN_THEME_CSS = """
         position: fixed;
         left: 0; right: 0; bottom: 0;
         z-index: 999970;
-        background: rgba(13, 26, 38, 0.97);
+        /* 半透明だとスクロール中の本文が透けて重なって見えるため不透明に */
+        background: #0D1A26;
         border-top: 1px solid rgba(200, 169, 107, 0.35);
+        box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
         padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
     }
     .st-key-un_bottom_nav [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: 4px !important; }
@@ -1295,8 +1318,13 @@ _UN_THEME_CSS = """
         background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
         color: #1A1408 !important; font-weight: 700 !important;
     }
-    /* 下部バーに本文の末尾が隠れないよう余白を足す */
-    [data-testid="stMainBlockContainer"], .block-container { padding-bottom: 110px !important; }
+    /* 下部バーに本文の末尾が隠れないよう余白を足す。
+       バーの高さ（ボタン48px＋上下余白＋safe-area）より大きく取り、
+       .block-container の padding 一括指定に負けない詳細度にする。 */
+    [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"],
+    .block-container {
+        padding-bottom: calc(110px + env(safe-area-inset-bottom)) !important;
+    }
     /* ゲスト体験（サンプル） */
     .un-guest-card { background: var(--bg-card); border: 1px solid rgba(200,169,107,.35);
         border-radius: 16px; padding: 18px; margin: 12px 0; }
@@ -5606,7 +5634,8 @@ if _section == VIEW_DETAIL:
         edit_source = df_all.drop(columns=["年月", "CF属性"], errors="ignore").copy()
         edit_source["日付"] = edit_source["日付"].astype(str)
         # 初期表示で日付・金額・勘定科目が切れずに読めるよう主要列を前へ。
-        # メモ等の長い列は後ろに置き、横スクロールで見る前提にする。
+        # 列幅の合計は本文幅に収め、右端列まで見切れないようにする
+        # （幅の内訳は column_config 側のコメント参照）。
         _edit_cols = [
             c
             for c in ["日付", "金額", "勘定科目", "取引先・内容", "区分", "メモ", "出所", "ID"]
@@ -5627,27 +5656,31 @@ if _section == VIEW_DETAIL:
             column_config={
                 "ID": None,
                 # small/medium だと見出し・日付が初期表示で切れるため
-                # ピクセル幅で固定する（主要列は切れずに読める幅）。
+                # ピクセル幅で固定する。合計は本文幅（最大680px−左右余白
+                # ≒640px）から行頭チェック欄を引いた幅に収め、右端の
+                # 出所列まで初期表示で見切れないようにする
+                # （98+76+104+108+58+88+70=602px。スマホ幅では従来どおり
+                # 横スクロールになるが、スクロール量は減る）。
                 "日付": st.column_config.TextColumn(
-                    "日付", help="YYYY-MM-DD", width=112
+                    "日付", help="YYYY-MM-DD", width=98
                 ),
                 "区分": st.column_config.SelectboxColumn(
-                    options=list(FLOW_OPTIONS), width=76
+                    options=list(FLOW_OPTIONS), width=58
                 ),
                 "取引先・内容": st.column_config.TextColumn(
-                    "取引先・内容", width=190
+                    "取引先・内容", width=108
                 ),
                 "勘定科目": st.column_config.SelectboxColumn(
                     "勘定科目",
                     options=list(ACCOUNT_CATEGORIES)
                     + ["売上・入金", "事業売上", "配当・資産収入", "その他入金"],
-                    width=140,
+                    width=104,
                 ),
                 "金額": st.column_config.NumberColumn(
-                    "金額", format="%d", min_value=0, width=104
+                    "金額", format="%d", min_value=0, width=76
                 ),
-                "メモ": st.column_config.TextColumn("メモ", width=170),
-                "出所": st.column_config.TextColumn("出所", width=92),
+                "メモ": st.column_config.TextColumn("メモ", width=88),
+                "出所": st.column_config.TextColumn("出所", width=70),
             },
         )
 
