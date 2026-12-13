@@ -21,6 +21,7 @@ from PIL import Image, ImageOps
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from un_common import (
+    ACCOUNT_CATEGORIES,
     MEMBERSHIP_MONITOR,
     MEMBERSHIP_PASSCODE,
     MEMBERSHIP_STRIPE,
@@ -102,6 +103,7 @@ from un_referral import (
     trial_summary,
 )
 from un_session import (
+    capture_auth_fragment,
     forget_pending_deletes,
     is_expired_refresh_error,
     keep_session_cookie,
@@ -2090,7 +2092,7 @@ def handle_signup_response(email: str, res: dict, plan: str = "free") -> None:
     )
 
 
-def handle_free_signup(email_raw: str, password: str, plan: str = "free") -> None:
+def handle_free_signup(email_raw: str, password: str, plan: str = "free", password2: str = "") -> None:
     """入口の新規登録。FREE / Standard の選択を覚え、確認完了後に使い始める。"""
     email = normalize_email(email_raw)
     local, _, domain = email.partition("@")
@@ -2099,6 +2101,9 @@ def handle_free_signup(email_raw: str, password: str, plan: str = "free") -> Non
         return
     if len(str(password or "")) < 6:
         st.warning("パスワードは6文字以上で設定してください。")
+        return
+    if password2 and password != password2:
+        st.warning("確認用パスワードが一致していません。")
         return
 
     # 二重押下・連打で確認メールを複数送らない（直近60秒の同一アドレスは
@@ -2789,6 +2794,7 @@ def fix_auth_autocomplete() -> None:
                 "pro_un_login_form_pw": "current-password",
                 "pro_free_mail": "username",
                 "pro_free_pw": "new-password",
+                "pro_free_pw2": "new-password",
                 "pro_su_mail": "username",
                 "pro_su_pw": "new-password",
                 "pro_su_pw2": "new-password",
@@ -2839,9 +2845,18 @@ def fix_auth_autocomplete() -> None:
                 }, true);
                 function onToggle(event) {
                     const target = event.target;
-                    const button = target && target.closest
+                    let button = target && target.closest
                         ? target.closest('button[aria-label="Show password"], button[aria-label="Hide password"]')
                         : null;
+                    if (!button && target && target.closest) {
+                        // aria-label が付かない描画でも、パスワード欄の中の
+                        // 小さなボタン（目のアイコン）を拾う
+                        const cand = target.closest("button");
+                        const wrap = cand && cand.closest('[data-testid="stTextInput"]');
+                        if (cand && wrap && wrap.querySelector('input[type="password"], input[data-pw-shown]')) {
+                            button = cand;
+                        }
+                    }
                     if (!button) return;
                     if (event.type === "touchend" && touchStart) {
                         const t = event.changedTouches && event.changedTouches[0];
@@ -2864,7 +2879,14 @@ def fix_auth_autocomplete() -> None:
                     const input = root ? root.querySelector("input") : null;
                     if (!input) return;
                     const show = input.type === "password";
-                    input.type = show ? "text" : "password";
+                    input.dataset.pwShown = show ? "1" : "";
+                    const applyType = function() {
+                        input.type = show ? "text" : "password";
+                    };
+                    applyType();
+                    // 自動生成パスワードの自動入力直後は React の再描画で
+                    // type が password に戻ることがあるため、少し置いて再適用
+                    [50, 200, 500].forEach(function(ms) { setTimeout(applyType, ms); });
                     button.setAttribute("aria-label", show ? "Hide password" : "Show password");
                     button.setAttribute("aria-pressed", show ? "true" : "false");
                     button.querySelectorAll("*").forEach(function(node) {
@@ -2875,9 +2897,46 @@ def fix_auth_autocomplete() -> None:
                     });
                 }
                 doc.addEventListener("touchend", onToggle, true);
+                doc.addEventListener("pointerup", onToggle, true);
                 doc.addEventListener("click", onToggle, true);
             }
+
+            function installCredentialStore() {
+                const doc = (window.parent && window.parent.document) || document;
+                if (!doc || !doc.body || doc.body._pwCredentialStore) return;
+                doc.body._pwCredentialStore = true;
+                function tryStore(form) {
+                    try {
+                        const nav = (window.parent && window.parent.navigator) || navigator;
+                        if (!nav.credentials || !nav.credentials.store ||
+                            typeof PasswordCredential === "undefined") return;
+                        const scope = form || doc;
+                        const pw = scope.querySelector(
+                            'input[autocomplete="new-password"], input[autocomplete="current-password"]');
+                        const user = scope.querySelector('input[autocomplete="username"]');
+                        if (!pw || !pw.value || !user || !user.value) return;
+                        const cred = new PasswordCredential({
+                            id: user.value, password: pw.value, name: user.value
+                        });
+                        nav.credentials.store(cred).catch(function() {});
+                    } catch (e) {}
+                }
+                doc.addEventListener("submit", function(event) {
+                    tryStore(event.target);
+                }, true);
+                doc.addEventListener("click", function(event) {
+                    const btn = event.target && event.target.closest
+                        ? event.target.closest("button") : null;
+                    if (!btn) return;
+                    const form = btn.closest("form");
+                    if (form && form.querySelector('input[type="password"], input[data-pw-shown]')) {
+                        // 送信処理で欄が消える前に保存を促す
+                        setTimeout(function() { tryStore(form); }, 300);
+                    }
+                }, true);
+            }
             installPasswordToggleFix();
+            installCredentialStore();
             fixAuthAutocomplete();
             [100, 300, 700, 1500].forEach(function(ms) {
                 setTimeout(fixAuthAutocomplete, ms);
@@ -3290,6 +3349,11 @@ def render_free_entry() -> None:
                 key="pro_free_pw",
                 help="次回からこのメールアドレスとパスワードでログインできます。",
             )
+            free_pw2 = st.text_input(
+                "パスワード（確認用）",
+                type="password",
+                key="pro_free_pw2",
+            )
             _signup_sending = time.time() - float(
                 st.session_state.get("_pro_signup_submitting_at", 0) or 0
             ) < 60
@@ -3300,7 +3364,7 @@ def render_free_entry() -> None:
                 disabled=_signup_sending,
             )
         if free_submitted:
-            handle_free_signup(free_mail, free_pw, signup_plan)
+            handle_free_signup(free_mail, free_pw, signup_plan, free_pw2)
 
         st.caption(
             "ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります。"
@@ -3426,6 +3490,7 @@ if (
 ):
     with st.spinner("ログイン状態を確認しています…"):
         # Cookie は 1 回だけ読み、ログインの復元と無料お試しの記憶の両方に使う
+        capture_auth_fragment(SESSION_COOKIE)
         _cookie_snapshot = read_cookies()
         _restore_status, _restored = refresh_from_cookie(
             SESSION_COOKIE,
@@ -4451,6 +4516,19 @@ if _section == "export":
             "消費税額", "支払方法", "摘要・品目", "インボイス番号", "画像ファイル名",
         }]
         df_view = df_view[_view_cols]
+        # 復元レコード（消費税額="" 等）と撮影直後レコード（数値）が混ざると
+        # 列の型が混在し、data_editor が型不一致でエラーになる
+        # （2026-12-13 実機：1枚撮影→出力でエラー）。表示前に型をそろえる。
+        for _col in ["税込金額", "税率(%)", "消費税額"]:
+            if _col in df_view.columns:
+                df_view[_col] = (
+                    pd.to_numeric(df_view[_col], errors="coerce").fillna(0).astype(int)
+                )
+        for _col in df_view.columns:
+            if _col not in ("税込金額", "税率(%)", "消費税額", "要確認"):
+                df_view[_col] = df_view[_col].fillna("").astype(str)
+        if "要確認" in df_view.columns:
+            df_view["要確認"] = df_view["要確認"].fillna(False).astype(bool)
         sum_amount = int(pd.to_numeric(df_view["税込金額"], errors="coerce").fillna(0).sum())
         st.markdown(
             '<div class="pro-export-summary">'
@@ -4471,10 +4549,12 @@ if _section == "export":
                 "税込金額": st.column_config.NumberColumn(
                     "税込金額", format="%d", width=112
                 ),
-                "勘定科目": st.column_config.TextColumn("勘定科目", width=116),
+                "勘定科目": st.column_config.SelectboxColumn(
+                    "勘定科目", options=list(ACCOUNT_CATEGORIES), width=140
+                ),
                 "取引先・店名": st.column_config.TextColumn("取引先・店名", width=190),
                 "税率(%)": st.column_config.NumberColumn("税率(%)", width=84),
-                "消費税額": st.column_config.TextColumn("消費税額", width=100),
+                "消費税額": st.column_config.NumberColumn("消費税額", format="%d", width=100),
                 "支払方法": st.column_config.TextColumn("支払方法", width=110),
                 "摘要・品目": st.column_config.TextColumn("摘要・品目", width=190),
                 "インボイス番号": st.column_config.TextColumn("インボイス番号", width=150),

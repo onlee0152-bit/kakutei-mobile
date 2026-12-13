@@ -93,6 +93,7 @@ from un_receipt import (
 )
 from un_simulation import monthly_projection, total_contributions
 from un_session import (
+    capture_auth_fragment,
     forget_pending_deletes,
     is_expired_refresh_error,
     keep_session_cookie,
@@ -221,10 +222,15 @@ _UN_THEME_CSS = """
     footer {
         display: none !important;
     }
+    /* 画面切替時のフェード（stale 要素の薄表示）をなくし、すぐ切り替える */
+    [data-stale="true"], [data-testid="stElementContainer"][data-stale="true"] {
+        opacity: 1 !important;
+        transition: none !important;
+    }
     .block-container {
         max-width: 680px !important;
         margin-inline: auto !important;
-        padding: 0.5rem 1.25rem 1.6rem !important;
+        padding: 0 1.25rem 1.6rem !important;
     }
     [data-testid="stAppViewContainer"] input,
     [data-testid="stAppViewContainer"] textarea,
@@ -242,7 +248,7 @@ _UN_THEME_CSS = """
        ========================================== */
     .un-hero {
         position: relative;
-        min-height: 360px;
+        min-height: 300px;
         border-radius: 22px;
         overflow: hidden;
         margin: 0 0 10px;
@@ -356,6 +362,19 @@ _UN_THEME_CSS = """
         backdrop-filter: blur(6px);
     }
     .member-badge .diamond { font-size: 13px; color: var(--gold); }
+    .un-hero-score { text-align: right; }
+    .un-hero-score-label {
+        font-size: 13px; letter-spacing: 0.14em; color: #EAE0D0;
+    }
+    .un-hero-score-value {
+        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-size: calc(var(--un-fs-number) * 1.45);
+        font-weight: 600; line-height: 1.02; color: var(--gold-bright);
+        text-shadow: 0 2px 22px rgba(0, 0, 0, 0.40); white-space: nowrap;
+    }
+    .un-about-note {
+        font-size: 13px; color: #8E9AA8; line-height: 1.7; margin: 6px 2px 0;
+    }
     .preview-chip {
         display: inline-block;
         padding: 4px 12px;
@@ -1293,7 +1312,7 @@ _UN_THEME_CSS = """
         .un-wordmark small { display: none; }
         .decision-value { font-size: 23px; }
         .decision-value.compact { font-size: 16px; }
-        .un-hero { min-height: 340px; }
+        .un-hero { min-height: 280px; }
         .un-hero-value { font-size: calc(var(--un-fs-number) * 1.32); }
         .un-hero-body { padding: 0 18px 22px; }
     }
@@ -2578,7 +2597,7 @@ def read_import_table(uploaded):
     return pd.read_excel(xls, sheet_name=sheet)
 
 
-def optimize_image(file_bytes: bytes, max_px: int = 1400, quality: int = 80) -> bytes:
+def optimize_image(file_bytes: bytes, max_px: int = 1200, quality: int = 72) -> bytes:
     try:
         img = Image.open(io.BytesIO(file_bytes))
         img = ImageOps.exif_transpose(img)
@@ -2819,9 +2838,18 @@ def fix_auth_autocomplete():
                 }, true);
                 function onToggle(event) {
                     const target = event.target;
-                    const button = target && target.closest
+                    let button = target && target.closest
                         ? target.closest('button[aria-label="Show password"], button[aria-label="Hide password"]')
                         : null;
+                    if (!button && target && target.closest) {
+                        // aria-label が付かない描画でも、パスワード欄の中の
+                        // 小さなボタン（目のアイコン）を拾う
+                        const cand = target.closest("button");
+                        const wrap = cand && cand.closest('[data-testid="stTextInput"]');
+                        if (cand && wrap && wrap.querySelector('input[type="password"], input[data-pw-shown]')) {
+                            button = cand;
+                        }
+                    }
                     if (!button) return;
                     if (event.type === "touchend" && touchStart) {
                         const t = event.changedTouches && event.changedTouches[0];
@@ -2844,7 +2872,14 @@ def fix_auth_autocomplete():
                     const input = root ? root.querySelector("input") : null;
                     if (!input) return;
                     const show = input.type === "password";
-                    input.type = show ? "text" : "password";
+                    input.dataset.pwShown = show ? "1" : "";
+                    const applyType = function() {
+                        input.type = show ? "text" : "password";
+                    };
+                    applyType();
+                    // 自動生成パスワードの自動入力直後は React の再描画で
+                    // type が password に戻ることがあるため、少し置いて再適用
+                    [50, 200, 500].forEach(function(ms) { setTimeout(applyType, ms); });
                     button.setAttribute("aria-label", show ? "Hide password" : "Show password");
                     button.setAttribute("aria-pressed", show ? "true" : "false");
                     button.querySelectorAll("*").forEach(function(node) {
@@ -2855,9 +2890,46 @@ def fix_auth_autocomplete():
                     });
                 }
                 doc.addEventListener("touchend", onToggle, true);
+                doc.addEventListener("pointerup", onToggle, true);
                 doc.addEventListener("click", onToggle, true);
             }
+
+            function installCredentialStore() {
+                const doc = (window.parent && window.parent.document) || document;
+                if (!doc || !doc.body || doc.body._pwCredentialStore) return;
+                doc.body._pwCredentialStore = true;
+                function tryStore(form) {
+                    try {
+                        const nav = (window.parent && window.parent.navigator) || navigator;
+                        if (!nav.credentials || !nav.credentials.store ||
+                            typeof PasswordCredential === "undefined") return;
+                        const scope = form || doc;
+                        const pw = scope.querySelector(
+                            'input[autocomplete="new-password"], input[autocomplete="current-password"]');
+                        const user = scope.querySelector('input[autocomplete="username"]');
+                        if (!pw || !pw.value || !user || !user.value) return;
+                        const cred = new PasswordCredential({
+                            id: user.value, password: pw.value, name: user.value
+                        });
+                        nav.credentials.store(cred).catch(function() {});
+                    } catch (e) {}
+                }
+                doc.addEventListener("submit", function(event) {
+                    tryStore(event.target);
+                }, true);
+                doc.addEventListener("click", function(event) {
+                    const btn = event.target && event.target.closest
+                        ? event.target.closest("button") : null;
+                    if (!btn) return;
+                    const form = btn.closest("form");
+                    if (form && form.querySelector('input[type="password"], input[data-pw-shown]')) {
+                        // 送信処理で欄が消える前に保存を促す
+                        setTimeout(function() { tryStore(form); }, 300);
+                    }
+                }, true);
+            }
             installPasswordToggleFix();
+            installCredentialStore();
             fixAuthAutocomplete();
             [100, 300, 700, 1500].forEach(function(ms) {
                 setTimeout(fixAuthAutocomplete, ms);
@@ -3331,6 +3403,7 @@ def member_hero(
     prev_delta: int | None,
     current_cash: int,
     fixed_expense: int,
+    un_score_value: int | None = None,
 ) -> str:
     """会員ホームの写真ヒーロー。いちばん大きな数字は「貯蓄できるお金」。
 
@@ -3351,11 +3424,20 @@ def member_hero(
             f'先月より <span class="{cls}">{sign}¥{abs(int(prev_delta)):,}</span>　／　'
             f"手元資金 <strong>¥{int(current_cash):,}</strong>"
         )
-    badge = (
-        '<div class="member-badge"><span class="diamond">◆</span> UN Private Member</div>'
-        if is_member
-        else '<div class="preview-chip">無料プレビュー</div>'
-    )
+    # 右上は会員バッジではなく UN SCORE の点数（Kim アイデア1）。
+    # 数値の大きさは「貯蓄できるお金」と同じにする。
+    if un_score_value is not None:
+        badge = (
+            '<div class="un-hero-score">'
+            '<div class="un-hero-score-label">UN SCORE</div>'
+            f'<div class="un-hero-score-value">{int(un_score_value)}</div>'
+            + ("" if is_member else '<div class="preview-chip">無料プレビュー</div>')
+            + "</div>"
+        )
+    elif is_member:
+        badge = '<div class="member-badge"><span class="diamond">◆</span> UN Private Member</div>'
+    else:
+        badge = '<div class="preview-chip">無料プレビュー</div>'
     return f"""
 <div class="un-hero">
   <div class="un-hero-top">
@@ -3404,6 +3486,7 @@ if (
 ) and not st.session_state.get("_un_restore_done"):
     with st.spinner("ログイン状態を確認しています…"):
         # Cookie は 1 回だけ読み、ログイン復元と初期設定の記憶の両方に使う
+        capture_auth_fragment(SESSION_COOKIE)
         _cookie_snapshot = read_cookies()
         _restore_status, _restored = refresh_from_cookie(
             SESSION_COOKIE,
@@ -4338,6 +4421,7 @@ if _section == VIEW_DASH:
             prev_delta=prev_delta,
             current_cash=current_cash,
             fixed_expense=monthly_fixed_expense,
+            un_score_value=un_score["score"],
         ),
         unsafe_allow_html=True,
     )
@@ -4350,7 +4434,7 @@ if _section == VIEW_DASH:
         st.markdown(
             """
             <div class="preview-headline">税金と生活費を混ぜない。<br>今月「貯蓄できるお金」が一目でわかる</div>
-            <div class="preview-sub">UN メンバーシップなら、貯蓄できるお金・納税リザーブ・安心の余白（Runway）が、毎月ひと目で整います。</div>
+            <div class="preview-sub">UN メンバーシップなら、貯蓄できるお金・納税リザーブ・安心の余白が、毎月ひと目で整います。</div>
             """,
             unsafe_allow_html=True,
         )
@@ -4384,7 +4468,7 @@ if _section == VIEW_DASH:
           </div>
           <div class="decision-card">
             <div class="decision-kicker">02 / RUNWAY</div>
-            <div class="decision-label">安心の余白（Runway）</div>
+            <div class="decision-label">安心の余白</div>
             <div class="decision-value">{runway_str}</div>
             <div class="cushion-track"><div class="cushion-fill" style="width:{runway_pct:.0f}%"></div></div>
             <div class="decision-note">納税リザーブを除いた手元資金 ÷ 毎月の支出 ¥{monthly_buffer:,}/月（12ヶ月で満タン）</div>
@@ -4419,12 +4503,23 @@ if _section == VIEW_DASH:
         unsafe_allow_html=True,
     )
     st.markdown(
+        '<div class="un-about-note">UNとは？<br>'
+        "資産の増減だけでなく、無理のない「流れ」と「余白」が保たれているかを"
+        "示す、あなただけの安定スコアです。</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
         '<div class="capture-note">レシートを撮ると、この数字が育ちます。</div>',
         unsafe_allow_html=True,
     )
 
     # --- 2つの余白（今のまま／離れたら） ----------------------------------
-    st.markdown('<div class="section-title">2つの余白（2つのRunway）</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">2つの余白</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="un-about-note">今のペースで「増える余白」と、'
+        "立ち止まっても「守れる余白」</div>",
+        unsafe_allow_html=True,
+    )
     st.markdown(
         f"""
         <div class="decision-grid two{preview_class}">
@@ -4582,9 +4677,43 @@ if _section == VIEW_DASH:
             if monthly_fixed_income > 0 or monthly_fixed_expense > 0:
                 st.caption(
                     f"グラフは入出金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,} は、"
-                    "上のスコアとRunwayに自動で反映しています（毎月の入金・支払い記録は不要）。"
+                    "上のスコアと余白に自動で反映しています（毎月の入金・支払い記録は不要）。"
                 )
-            st.bar_chart(monthly_df.set_index("年月")[["入金", "出金"]], color=["#C8A96B", "#6E7F8F"], height=280)
+            _chart_df = monthly_df.melt(
+                id_vars="年月", value_vars=["入金", "出金"],
+                var_name="区分", value_name="金額",
+            )
+            _chart_df["月"] = _chart_df["年月"].astype(str).str.slice(5, 7) + "月"
+            try:
+                import altair as alt
+
+                _chart = (
+                    alt.Chart(_chart_df)
+                    .mark_bar()
+                    .encode(
+                        x=alt.X(
+                            "月:N", sort=None, title=None,
+                            axis=alt.Axis(labelAngle=0, labelFontSize=12),
+                        ),
+                        y=alt.Y("金額:Q", title=None),
+                        color=alt.Color(
+                            "区分:N",
+                            scale=alt.Scale(
+                                domain=["入金", "出金"],
+                                range=["#C8A96B", "#6E7F8F"],
+                            ),
+                            legend=alt.Legend(title=None, orient="top"),
+                        ),
+                        xOffset="区分:N",
+                    )
+                    .properties(height=280)
+                )
+                st.altair_chart(_chart, width="stretch")
+            except Exception:
+                st.bar_chart(
+                    monthly_df.set_index("年月")[["入金", "出金"]],
+                    color=["#C8A96B", "#6E7F8F"], height=280,
+                )
             with st.expander("月別の詳細データを見る"):
                 st.dataframe(monthly_df, width="stretch", hide_index=True)
 
@@ -4598,7 +4727,27 @@ if _section == VIEW_DASH:
                     with st.expander("支出属性の内訳を見る"):
                         st.dataframe(attr_df, width="stretch", hide_index=True)
                 else:
-                    st.bar_chart(attr_df.set_index("CF属性")["金額"], color="#C8A96B", height=280)
+                    try:
+                        import altair as alt
+
+                        _attr_chart = (
+                            alt.Chart(attr_df)
+                            .mark_bar(color="#C8A96B")
+                            .encode(
+                                x=alt.X(
+                                    "CF属性:N", sort=None, title=None,
+                                    axis=alt.Axis(labelAngle=0, labelFontSize=12),
+                                ),
+                                y=alt.Y("金額:Q", title=None),
+                            )
+                            .properties(height=280)
+                        )
+                        st.altair_chart(_attr_chart, width="stretch")
+                    except Exception:
+                        st.bar_chart(
+                            attr_df.set_index("CF属性")["金額"],
+                            color="#C8A96B", height=280,
+                        )
                     with st.expander("支出属性の内訳を見る"):
                         st.dataframe(attr_df, width="stretch", hide_index=True)
 
@@ -4853,7 +5002,7 @@ if _section == VIEW_CAPTURE:
                         set_flash(
                             "success",
                             f"登録しました：{record['日付']} / {record['取引先・店名']} / "
-                            f"{record['勘定科目']} / ¥{record['税込金額']:,}（+{RECEIPT_UN_REWARD} UN）"
+                            f"{record['勘定科目']} / ¥{record['税込金額']:,}"
                             f"{review_note}",
                         )
                 # 読み取り後はアップローダを空にし、同じ写真を二度解析しない
@@ -4933,7 +5082,7 @@ if _section == VIEW_CAPTURE:
                         )
                         set_flash(
                             "success",
-                            f"{added_total} 件を保存しました（+{added_total * RECEIPT_UN_REWARD} UN）"
+                            f"{added_total} 件を保存しました"
                             f"{review_note}",
                         )
                     if errors:
@@ -5005,7 +5154,7 @@ if _section == VIEW_CAPTURE:
                                     set_flash(
                                         "success",
                                         f"経費 ¥{int(expense_amount):,} を保存しました"
-                                        f"（+{RECEIPT_UN_REWARD} UN）",
+                                        f"",
                                     )
                                     st.rerun()
                                 elif not added:
@@ -5038,7 +5187,7 @@ if _section == VIEW_CAPTURE:
                         set_flash(
                             "success",
                             f"経費 ¥{parse_yen(_pe_row['amount']):,} を保存しました"
-                            f"（+{RECEIPT_UN_REWARD} UN）",
+                            f"",
                         )
                     else:
                         st.warning("同じ内容の経費がすでに登録されています。")
@@ -5154,7 +5303,7 @@ if _section == VIEW_RECORD:
         show_import_failures()
         award_error = st.session_state.pop("award_error", "")
         if award_error:
-            st.warning(f"UN付与の記録に失敗しました（明細は保存済みです）: {award_error}")
+            st.warning(f"記録に失敗しました（明細は保存済みです）: {award_error}")
 
         st.markdown('<div class="section-title">1. スマート決済（PayPay・クレカ等）のスクショ読取</div>', unsafe_allow_html=True)
         shot_file = st.file_uploader(
@@ -5195,7 +5344,7 @@ if _section == VIEW_RECORD:
                         award_un_db(current_email, 150, f"スクショ保存（{added}件）")
                         # アップローダのキーを回し、保存済み画像が残らないようにする
                         st.session_state["shot_up_key"] += 1
-                        set_flash("success", f"{added} 件を保存しました（+150 UN）")
+                        set_flash("success", f"{added} 件を保存しました")
                         st.rerun()
                     else:
                         st.warning("新規で保存できる履歴が見つかりませんでした。")
@@ -5247,7 +5396,7 @@ if _section == VIEW_RECORD:
                         added = save_transactions_to_db(current_email, [income_row])
                         if added > 0:
                             award_un_db(current_email, 100, f"入金記録（¥{int(in_amt):,}）")
-                            set_flash("success", f"入金 ¥{int(in_amt):,} を保存しました（+100 UN）")
+                            set_flash("success", f"入金 ¥{int(in_amt):,} を保存しました")
                             st.rerun()
                         else:
                             st.warning("同じ内容の入金がすでに登録されています。")
@@ -5270,7 +5419,7 @@ if _section == VIEW_RECORD:
                     )
                     set_flash(
                         "success",
-                        f"入金 ¥{parse_yen(_pi_row['amount']):,} を保存しました（+100 UN）",
+                        f"入金 ¥{parse_yen(_pi_row['amount']):,} を保存しました",
                     )
                 else:
                     st.warning("同じ内容の入金がすでに登録されています。")
@@ -5286,7 +5435,7 @@ if _section == VIEW_RECORD:
         _help_expander(
             "固定収入・固定費について",
             "給与などの手取り収入と、家賃・通信費のように金額が決まっている固定費を登録します。"
-            "一度登録すれば、毎月の入金・支払いを記録しなくても、スコアと Runway に自動で反映されます。",
+            "一度登録すれば、毎月の入金・支払いを記録しなくても、スコアと余白に自動で反映されます。",
         )
         fixed_income_total, fixed_expense_total = summarize_fixed_items(fixed_items)
         st.markdown(
@@ -5357,7 +5506,7 @@ if _section == VIEW_RECORD:
         with st.expander("二重計上について"):
             st.caption(
                 "電気・ガス・食費のように毎月変わる生活費は、「撮影」または「記録・取込」で実額を入れると、"
-                "そのままスコアと Runway に反映されます。"
+                "そのままスコアと余白に反映されます。"
             )
 
         st.markdown("")
@@ -5430,7 +5579,7 @@ if _section == VIEW_RECORD:
                 added = save_transactions_to_db(current_email, rows_to_save)
                 if added > 0:
                     award_un_db(current_email, 200, f"Excel保存（{added}件）")
-                    set_flash("success", f"{added} 件を保存しました（+200 UN）")
+                    set_flash("success", f"{added} 件を保存しました")
                     st.rerun()
                 elif rows_to_save:
                     st.info("新規データはありませんでした（重複は自動でスキップされます）。")
@@ -5488,7 +5637,12 @@ if _section == VIEW_DETAIL:
                 "取引先・内容": st.column_config.TextColumn(
                     "取引先・内容", width=190
                 ),
-                "勘定科目": st.column_config.TextColumn("勘定科目", width=116),
+                "勘定科目": st.column_config.SelectboxColumn(
+                    "勘定科目",
+                    options=list(ACCOUNT_CATEGORIES)
+                    + ["売上・入金", "事業売上", "配当・資産収入", "その他入金"],
+                    width=140,
+                ),
                 "金額": st.column_config.NumberColumn(
                     "金額", format="%d", min_value=0, width=104
                 ),
@@ -5600,15 +5754,6 @@ if _section == VIEW_DETAIL:
         else:
             render_upgrade_gate(current_email, "統合キャッシュフロー Excel 出力")
 
-    st.markdown('<div class="section-title">UN紙幣の獲得履歴</div>', unsafe_allow_html=True)
-    if wallet_logs:
-        log_df = pd.DataFrame(
-            [{"日時": format_jst_datetime(r["created_at"]), "内容": r["reason"], "獲得UN": f"+{int(r['delta_un']):,} UN"} for r in wallet_logs]
-        )
-        st.dataframe(log_df, width="stretch", hide_index=True)
-    else:
-        st.caption("データを取り込むとUN紙幣が貯まります。")
-
 # ==========================================
 # ==========================================
 # 友達紹介（旧・設定の中にあった紹介カードを独立セクションに）
@@ -5627,8 +5772,7 @@ if _section == VIEW_SETTINGS:
         unsafe_allow_html=True,
     )
     st.markdown(
-        f'<div class="balance-strip">現在のステージ：<strong>{html.escape(stage_label)}</strong>'
-        f'　／　保有 UN <strong>{st.session_state["un_balance"]:,} UN</strong></div>',
+        f'<div class="balance-strip">現在のステージ：<strong>{html.escape(stage_label)}</strong></div>',
         unsafe_allow_html=True,
     )
     if st.button("ログアウト", width="stretch", key="un_logout"):

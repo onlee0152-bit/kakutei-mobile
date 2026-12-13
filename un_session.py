@@ -583,3 +583,56 @@ def refresh_from_cookie(cookie_name: str, refresh, cookies: dict | None = None) 
     }
     # token が回ったときは、次の描画の keep_session_cookie() が新しい値を書く。
     return "ok", session
+
+
+def capture_auth_fragment(cookie_name: str) -> None:
+    """確認メールのリンク（#access_token=...&refresh_token=...）を受け取る。
+
+    Supabase の確認リンクはトークンを URL フラグメントで返すが、Streamlit は
+    フラグメントを読めない。そのままでは Gmail 等のアプリ内ブラウザで開いた
+    人が「確認は済んだのにログイン画面でパスワードが自動入力されない」状態に
+    なる（2026-12-13 実機）。ブラウザ側でフラグメントを読み、通常ログインと
+    同じ形（Cookie＋localStorage）で保存してから、フラグメントなしで
+    再読み込みする。再読み込み後は通常の Cookie 復元でログイン済みになる。
+    """
+    try:
+        import streamlit.components.v1 as components
+    except Exception:
+        return
+    components.html(
+        r"""
+        <script>
+        (function() {
+          try {
+            var win = window.parent || window;
+            var hash = (win.location.hash || "").replace(/^#/, "");
+            if (!hash || hash.indexOf("refresh_token=") < 0) return;
+            var params = new URLSearchParams(hash);
+            var refresh = params.get("refresh_token") || "";
+            var access = params.get("access_token") || "";
+            if (!refresh || !access) return;
+            var email = "";
+            try {
+              var payload = access.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+              while (payload.length % 4) payload += "=";
+              email = (JSON.parse(atob(payload)).email || "").toLowerCase();
+            } catch (e) {}
+            if (!email || email.indexOf("@") < 0) return;
+            var raw = JSON.stringify({e: email, r: refresh});
+            var value = btoa(unescape(encodeURIComponent(raw)))
+              .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+            var name = __COOKIE_NAME__;
+            try { win.localStorage.setItem(name, value); } catch (e) {}
+            try {
+              win.document.cookie = name + "=" + value +
+                "; path=/; max-age=" + (30 * 24 * 60 * 60) +
+                "; SameSite=None; Secure";
+            } catch (e) {}
+            var url = win.location.pathname + "?verified=1";
+            win.location.replace(url);
+          } catch (e) {}
+        })();
+        </script>
+        """.replace("__COOKIE_NAME__", json.dumps(cookie_name)),
+        height=0,
+    )
