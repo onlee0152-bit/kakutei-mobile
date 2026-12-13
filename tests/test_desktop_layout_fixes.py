@@ -52,7 +52,7 @@ class DesktopLayoutFixesTest(unittest.TestCase):
         self.assertIn('"日付", help="YYYY-MM-DD", width=112', un)
         pro = read("kakutei_pro.py")
         self.assertIn('"日付", "税込金額", "勘定科目", "取引先・店名"', pro)
-        self.assertIn('st.column_config.TextColumn("勘定科目", width=116)', pro)
+        self.assertIn('st.column_config.SelectboxColumn(', pro)
 
     def test_un_keep_session_cookie_drawn_once(self):
         # 同じ key のコンポーネントを複数箇所で重ねると保存が競合する。

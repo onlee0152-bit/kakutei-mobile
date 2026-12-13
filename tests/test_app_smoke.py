@@ -482,13 +482,13 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         text = _ui_text(at)
 
         # 会員バッジと3つの判断カード
-        self.assertIn("UN Private Member", text)
+        self.assertIn("un-hero-score-value", text)
         # 新デザイン：主役の数字は「貯蓄できるお金」（前月の固定費を除いた見込み）
         self.assertIn("貯蓄できるお金", text)
         self.assertIn("前月の固定費を除いた見込み（使わなければ残る額）", text)
         self.assertIn("今月使っていいお金（目安）", text)
         self.assertIn("納税リザーブ目安", text)
-        self.assertIn("安心の余白（Runway）", text)
+        self.assertIn("安心の余白", text)
         self.assertIn("レシートを撮る", [b.label for b in at.button])
         # 上部バーはメニュー（2本線）と招待だけ。旧・下タブは左ドロワーの行に置き換えた
         self.assertIn("メニュー", [b.label for b in at.button])
@@ -513,7 +513,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
 
         # UN Score と 2つのRunway（今のまま / 会社を辞めたら）
         self.assertIn("UN SCORE", text)
-        self.assertIn("2つのRunway", text)
+        self.assertIn("2つの余白", text)
         self.assertIn("今のペースなら", text)
         self.assertIn("会社を辞めたら（固定収入ゼロ）", text)
         self.assertIn("黒字ペース", text)
@@ -642,9 +642,9 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("無料プレビュー", text)
         # 無料ユーザーには契約管理欄を出さない
         self.assertNotIn("ご契約・お支払い情報の確認", [e.label for e in at.expander])
-        # プレビューでもスコアと2つのRunwayの存在は見える（中身は沈める）
+        # プレビューでもスコアと2つの余白の存在は見える（中身は沈める）
         self.assertIn("UN SCORE", text)
-        self.assertIn("2つのRunway", text)
+        self.assertIn("2つの余白", text)
         # メールは生のまま描画しない
         self.assertNotIn(FREE_EMAIL, text)
         self.assertNotIn("mailto", text)
@@ -1736,7 +1736,7 @@ class LoginPersistenceTest(_AppSmokeBase):
             {"_un_test_cookies": self._cookie("un_login", MEMBER_EMAIL, VALID_REFRESH_TOKEN)},
         )
         self.assertEqual([], list(at.exception))
-        self.assertIn("UN Private Member", _ui_text(at))
+        self.assertIn("un-hero-score-value", _ui_text(at))
         self.assertNotIn("ラウンジへ入る", [b.label for b in at.button])
 
     def test_un_expired_cookie_falls_back_to_login_with_reason(self):
@@ -1757,7 +1757,7 @@ class LoginPersistenceTest(_AppSmokeBase):
         next(b for b in at.button if b.label == "ラウンジへ入る").click().run()
 
         self.assertEqual([], list(at.exception))
-        self.assertIn("UN Private Member", _ui_text(at))
+        self.assertIn("un-hero-score-value", _ui_text(at))
         saved = decode_session(at.session_state["_un_test_cookies"].get("un_login"))
         self.assertIsNotNone(saved)
         self.assertEqual(MEMBER_EMAIL, saved["email"])
@@ -1769,7 +1769,7 @@ class LoginPersistenceTest(_AppSmokeBase):
             {"_un_test_cookies": dict(at.session_state["_un_test_cookies"])},
         )
         self.assertEqual([], list(at2.exception))
-        self.assertIn("UN Private Member", _ui_text(at2))
+        self.assertIn("un-hero-score-value", _ui_text(at2))
         self.assertNotIn("ラウンジへ入る", [b.label for b in at2.button])
 
     def test_un_logout_forgets_the_cookie(self):
@@ -1803,7 +1803,7 @@ class LoginPersistenceTest(_AppSmokeBase):
 
         self.assertEqual([], list(at.exception))
         self.assertEqual("メイン", at.session_state["un_view"])
-        self.assertIn("UN Private Member", _ui_text(at))
+        self.assertIn("un-hero-score-value", _ui_text(at))
 
     def test_pro_reload_restores_member_login(self):
         at = self.run_app(
@@ -2239,7 +2239,7 @@ class UnReferralTrialTest(_AppSmokeBase):
             },
         )
         self.assertEqual([], list(at.exception))
-        self.assertIn("UN Private Member", _ui_text(at))
+        self.assertIn("un-hero-score-value", _ui_text(at))
         _open_un_section(at, "友達紹介")
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
