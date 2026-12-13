@@ -49,7 +49,7 @@ class DesktopLayoutFixesTest(unittest.TestCase):
     def test_table_primary_columns_first_with_pixel_widths(self):
         un = read("un_cashflow.py")
         self.assertIn('["日付", "金額", "勘定科目", "取引先・内容", "区分", "メモ", "出所", "ID"]', un)
-        self.assertIn('"日付", help="YYYY-MM-DD", width=98', un)
+        self.assertIn('"日付", help="YYYY-MM-DD", width=90', un)
         pro = read("kakutei_pro.py")
         self.assertIn('"日付", "税込金額", "勘定科目", "取引先・店名"', pro)
         self.assertIn('st.column_config.SelectboxColumn(', pro)
@@ -140,6 +140,31 @@ class DesktopLayoutFixesTest(unittest.TestCase):
         src = read("kakutei_pro.py")
         self.assertIn("attempted_at = float(st.session_state.get(flag_key) or 0)", src)
         self.assertNotIn("st.session_state[flag_key] = True", src)
+
+    def test_un_radio_labels_readable_on_dark(self):
+        # ラジオ選択肢（はじめの設定・有料プラン）が濃紺背景で
+        # 暗い文字のまま読めなかったため、明るい文字に固定する。
+        src = read("un_cashflow.py")
+        self.assertIn('[data-testid="stRadio"] label p', src)
+        start = src.index('[data-testid="stAppViewContainer"] [data-testid="stRadio"] label,')
+        block = src[start : src.index("}", start)]
+        self.assertIn("color: var(--text-main) !important", block)
+
+    def test_un_onboarding_only_on_main_view(self):
+        # はじめの設定が全タブ上部に常時出てコンテンツを押し下げていた。
+        src = read("un_cashflow.py")
+        self.assertIn(
+            '_on_main_view = st.session_state.get("un_view") in (None, "メイン", "流れ")',
+            src,
+        )
+        self.assertIn("if _on_main_view and needs_onboarding(", src)
+
+    def test_un_detail_table_heading_columns_wide_enough(self):
+        # 見出し「取引先・内容」・出所「レシー撮る」・メモが切れない幅。
+        src = read("un_cashflow.py")
+        self.assertIn('"取引先・内容", width=120', src)
+        self.assertIn('"メモ": st.column_config.TextColumn("メモ", width=100)', src)
+        self.assertIn('"出所": st.column_config.TextColumn("出所", width=84)', src)
 
 
 if __name__ == "__main__":
