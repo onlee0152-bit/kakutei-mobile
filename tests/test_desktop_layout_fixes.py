@@ -49,7 +49,7 @@ class DesktopLayoutFixesTest(unittest.TestCase):
     def test_table_primary_columns_first_with_pixel_widths(self):
         un = read("un_cashflow.py")
         self.assertIn('["日付", "金額", "勘定科目", "取引先・内容", "区分", "メモ", "出所", "ID"]', un)
-        self.assertIn('"日付", help="YYYY-MM-DD", width=112', un)
+        self.assertIn('"日付", help="YYYY-MM-DD", width=98', un)
         pro = read("kakutei_pro.py")
         self.assertIn('"日付", "税込金額", "勘定科目", "取引先・店名"', pro)
         self.assertIn('st.column_config.SelectboxColumn(', pro)
@@ -99,6 +99,42 @@ class DesktopLayoutFixesTest(unittest.TestCase):
         self.assertNotIn("expires_at=datetime.now()", src)
         self.assertIn("KEEP_COOKIE_DRAWS = 2", src)
         self.assertIn("_un_keep_cookie_drawn", src)
+
+    def test_un_detail_editor_dropdown_options_are_dark(self):
+        # 明細表の勘定科目ドロップダウンは生成りの面に inherit の
+        # 明るい文字が乗り、選択中以外がほぼ見えなかった。
+        # メニュー配下の選択肢とセル編集中の入力欄を濃い文字に固定する。
+        src = read("un_cashflow.py")
+        self.assertIn('.click-outside-ignore [role="option"]', src)
+        start = src.index('.click-outside-ignore [role="listbox"],')
+        block = src[start : src.index("}", start)]
+        self.assertIn("color: #221E19 !important", block)
+        self.assertIn('[data-testid="stDataEditor"] input', src)
+
+    def test_un_bottom_nav_is_opaque_with_content_clearance(self):
+        # 半透明バーだとスクロール中の本文が透けて重なって見える。
+        # 不透明にし、本文末尾がバーに隠れない下部余白を確保する。
+        src = read("un_cashflow.py")
+        start = src.index(".st-key-un_bottom_nav {")
+        block = src[start : src.index("}", start)]
+        self.assertIn("background: #0D1A26;", block)
+        self.assertNotIn("rgba(13, 26, 38, 0.97)", src)
+        self.assertIn(
+            "padding-bottom: calc(110px + env(safe-area-inset-bottom)) !important",
+            src,
+        )
+
+    def test_un_detail_table_widths_fit_content(self):
+        # 明細表の列幅合計が本文幅（最大680px−左右余白≒640px）から
+        # 行頭チェック欄を引いた幅に収まり、右端列が見切れないこと。
+        import re
+
+        src = read("un_cashflow.py")
+        start = src.index('editor_key = "un_detail_editor"')
+        block = src[start : src.index("edit_plan = build_transaction_plan", start)]
+        widths = [int(w) for w in re.findall(r"width=(\d+)", block)]
+        self.assertEqual(len(widths), 7)
+        self.assertLessEqual(sum(widths), 610)
 
     def test_records_restore_retries_after_failure(self):
         src = read("kakutei_pro.py")
