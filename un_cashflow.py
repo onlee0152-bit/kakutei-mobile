@@ -227,6 +227,18 @@ _UN_THEME_CSS = """
         opacity: 1 !important;
         transition: none !important;
     }
+    /* ラジオ・チェックの選択肢ラベルは濃紺背景でも読める明るい文字に固定する
+       （テーマ既定の暗い文字が残ると、はじめの設定・有料プラン選択が読めない） */
+    [data-testid="stAppViewContainer"] [data-testid="stRadio"] label,
+    [data-testid="stAppViewContainer"] [data-testid="stRadio"] label p,
+    [data-testid="stAppViewContainer"] [data-testid="stRadio"] label div,
+    [data-testid="stAppViewContainer"] [data-testid="stRadio"] label span,
+    [data-testid="stAppViewContainer"] [data-testid="stCheckbox"] label,
+    [data-testid="stAppViewContainer"] [data-testid="stCheckbox"] label p,
+    [data-testid="stAppViewContainer"] [data-testid="stCheckbox"] label span {
+        color: var(--text-main) !important;
+        -webkit-text-fill-color: var(--text-main) !important;
+    }
     .block-container {
         max-width: 680px !important;
         margin-inline: auto !important;
@@ -3933,7 +3945,10 @@ def _finish_onboarding(message: str) -> None:
     st.rerun()
 
 
-if needs_onboarding(
+# はじめの設定はメイン画面だけに出す。全タブ上部に常時出すと
+# 撮影・記録・明細・設定のコンテンツを押し下げてしまうため。
+_on_main_view = st.session_state.get("un_view") in (None, "メイン", "流れ")
+if _on_main_view and needs_onboarding(
     len(tx_rows),
     st.session_state.get("fixed_items"),
     completed=bool(st.session_state.get("_un_onboarding_done")),
@@ -5659,28 +5674,29 @@ if _section == VIEW_DETAIL:
                 # ピクセル幅で固定する。合計は本文幅（最大680px−左右余白
                 # ≒640px）から行頭チェック欄を引いた幅に収め、右端の
                 # 出所列まで初期表示で見切れないようにする
-                # （98+76+104+108+58+88+70=602px。スマホ幅では従来どおり
-                # 横スクロールになるが、スクロール量は減る）。
+                # （90+64+92+120+60+100+84=610px。見出し「取引先・内容」・
+                # 出所「レシー撮る」・メモが切れない幅を優先し、日付・金額・
+                # 勘定科目を詰める。スマホ幅では従来どおり横スクロール）。
                 "日付": st.column_config.TextColumn(
-                    "日付", help="YYYY-MM-DD", width=98
+                    "日付", help="YYYY-MM-DD", width=90
                 ),
                 "区分": st.column_config.SelectboxColumn(
-                    options=list(FLOW_OPTIONS), width=58
+                    options=list(FLOW_OPTIONS), width=60
                 ),
                 "取引先・内容": st.column_config.TextColumn(
-                    "取引先・内容", width=108
+                    "取引先・内容", width=120
                 ),
                 "勘定科目": st.column_config.SelectboxColumn(
                     "勘定科目",
                     options=list(ACCOUNT_CATEGORIES)
                     + ["売上・入金", "事業売上", "配当・資産収入", "その他入金"],
-                    width=104,
+                    width=92,
                 ),
                 "金額": st.column_config.NumberColumn(
-                    "金額", format="%d", min_value=0, width=76
+                    "金額", format="%d", min_value=0, width=64
                 ),
-                "メモ": st.column_config.TextColumn("メモ", width=88),
-                "出所": st.column_config.TextColumn("出所", width=70),
+                "メモ": st.column_config.TextColumn("メモ", width=100),
+                "出所": st.column_config.TextColumn("出所", width=84),
             },
         )
 
