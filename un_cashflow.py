@@ -4724,6 +4724,39 @@ with st.container(key="un_bottom_nav"):
 
 _render_scroll_top()
 
+# 最近の流れ（最新の支払い）は明細画面の上段に置く（2026-12-14 Kim指示）。
+def render_recent_flow():
+    # --- 最近の流れ ------------------------------------------------------
+    st.markdown('<div class="section-title">最近の流れ</div>', unsafe_allow_html=True)
+    if df_all.empty:
+        st.markdown(
+            '<div class="flow-list"><div class="flow-empty">'
+            "まだ流れがありません。下の「撮影」から始めると、ここに育っていきます。"
+            "</div></div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        _recent = df_all.sort_values(["日付", "ID"], ascending=False).head(3)
+        _rows_html = []
+        for _, _row in _recent.iterrows():
+            _date = str(_row["日付"])[:10]
+            _short = f"{_date[5:7]}/{_date[8:10]}" if len(_date) >= 10 else _date
+            _is_in = str(_row["区分"]) == "入金"
+            _sign = "+" if _is_in else "−"
+            _cls = "in" if _is_in else "out"
+            _rows_html.append(
+                f'<div class="flow-row">'
+                f'<div><div class="flow-name">{html.escape(str(_row["取引先・内容"]))}</div>'
+                f'<div class="flow-meta">{_short} ・ {html.escape(personal_category_label(_row["勘定科目"]))}</div></div>'
+                f'<div class="flow-amt {_cls}">{_sign}¥{int(_row["金額"]):,}</div>'
+                f"</div>"
+            )
+        st.markdown(
+            '<div class="flow-list">' + "".join(_rows_html) + "</div>",
+            unsafe_allow_html=True,
+        )
+
+
 # ==========================================
 # メイン：流れ（ダッシュボード）
 # ==========================================
@@ -4935,33 +4968,60 @@ if _section == VIEW_FLOW:
         unsafe_allow_html=True,
     )
 
-    # --- 最近の流れ ------------------------------------------------------
-    st.markdown('<div class="section-title">最近の流れ</div>', unsafe_allow_html=True)
-    if df_all.empty:
-        st.markdown(
-            '<div class="flow-list"><div class="flow-empty">'
-            "まだ流れがありません。下の「撮影」から始めると、ここに育っていきます。"
-            "</div></div>",
-            unsafe_allow_html=True,
-        )
-    else:
-        _recent = df_all.sort_values(["日付", "ID"], ascending=False).head(3)
-        _rows_html = []
-        for _, _row in _recent.iterrows():
-            _date = str(_row["日付"])[:10]
-            _short = f"{_date[5:7]}/{_date[8:10]}" if len(_date) >= 10 else _date
-            _is_in = str(_row["区分"]) == "入金"
-            _sign = "+" if _is_in else "−"
-            _cls = "in" if _is_in else "out"
-            _rows_html.append(
-                f'<div class="flow-row">'
-                f'<div><div class="flow-name">{html.escape(str(_row["取引先・内容"]))}</div>'
-                f'<div class="flow-meta">{_short} ・ {html.escape(personal_category_label(_row["勘定科目"]))}</div></div>'
-                f'<div class="flow-amt {_cls}">{_sign}¥{int(_row["金額"]):,}</div>'
-                f"</div>"
+    # --- 器A・B・Cカード（表題のすぐ下、残りはその下） -------------------
+    # 配分%・税率・対象期間の入力欄は下の「3つの器」内にあるため、
+    # ここではセッション値（未入力時は既定値）で先に計算して表示する。
+    # 入力を変えるとセッション値が先に更新されるので、カードも追随する。
+    if is_member:
+        _v_years = available_years(df_all)
+        _v_year_options = ["全期間"] + _v_years
+        _v_default_year = default_tax_year(_v_years)
+        _v_selected_year = st.session_state.get("tax_reserve_year", _v_default_year)
+        if _v_selected_year not in _v_year_options:
+            _v_selected_year = _v_default_year
+        _v_period_cf = period_net_cf(df_all, _v_selected_year)
+        _v_tax_rate = int(
+            st.session_state.get(
+                "tax_reserve_slider", st.session_state.get("tax_reserve_rate", 20)
             )
+        )
+        _v_tax_rate = max(0, min(40, _v_tax_rate))
+        _v_base_profit = max(0, _v_period_cf)
+        _v_free_cash = max(0, _v_base_profit - int(_v_base_profit * (_v_tax_rate / 100.0)))
+        st.session_state.setdefault("vessel_w_guard", 34)
+        st.session_state.setdefault("vessel_w_grow", 33)
+        st.session_state.setdefault("vessel_w_asset", 33)
+        w_guard = int(st.session_state["vessel_w_guard"])
+        w_grow = int(st.session_state["vessel_w_grow"])
+        w_asset = int(st.session_state["vessel_w_asset"])
+        w_sum = max(1, w_guard + w_grow + w_asset)
+        v_guard = int(_v_free_cash * (w_guard / w_sum))
+        v_grow = int(_v_free_cash * (w_grow / w_sum))
+        v_asset = _v_free_cash - v_guard - v_grow
         st.markdown(
-            '<div class="flow-list">' + "".join(_rows_html) + "</div>",
+            f"""
+            <div class="vessel-card">
+              <div>
+                <div class="vessel-name">器 A｜守り（手元現金・好機待機）</div>
+                <div class="vessel-sub">配分比率 {w_guard/w_sum*100:.1f}%</div>
+              </div>
+              <div class="vessel-amt">¥{v_guard:,}</div>
+            </div>
+            <div class="vessel-card">
+              <div>
+                <div class="vessel-name">器 B｜攻め（事業・自己投資）</div>
+                <div class="vessel-sub">配分比率 {w_grow/w_sum*100:.1f}%</div>
+              </div>
+              <div class="vessel-amt">¥{v_grow:,}</div>
+            </div>
+            <div class="vessel-card">
+              <div>
+                <div class="vessel-name">器 C｜育てる（長期資産・積立）</div>
+                <div class="vessel-sub">配分比率 {w_asset/w_sum*100:.1f}%</div>
+              </div>
+              <div class="vessel-amt">¥{v_asset:,}</div>
+            </div>
+            """,
             unsafe_allow_html=True,
         )
 
@@ -5198,41 +5258,21 @@ if _section == VIEW_FLOW:
             )
 
             v1, v2, v3 = st.columns(3)
-            w_guard = v1.number_input("守り %", 0, 100, 34)
-            w_grow = v2.number_input("攻め %", 0, 100, 33)
-            w_asset = v3.number_input("育てる %", 0, 100, 33)
-            w_sum = max(1, w_guard + w_grow + w_asset)
-
-            v_guard = int(free_cash * (w_guard / w_sum))
-            v_grow = int(free_cash * (w_grow / w_sum))
-            v_asset = free_cash - v_guard - v_grow
-
-            st.markdown(
-                f"""
-                <div class="vessel-card">
-                  <div>
-                    <div class="vessel-name">器 A｜守り（手元現金・好機待機）</div>
-                    <div class="vessel-sub">配分比率 {w_guard/w_sum*100:.1f}%</div>
-                  </div>
-                  <div class="vessel-amt">¥{v_guard:,}</div>
-                </div>
-                <div class="vessel-card">
-                  <div>
-                    <div class="vessel-name">器 B｜攻め（事業・自己投資）</div>
-                    <div class="vessel-sub">配分比率 {w_grow/w_sum*100:.1f}%</div>
-                  </div>
-                  <div class="vessel-amt">¥{v_grow:,}</div>
-                </div>
-                <div class="vessel-card">
-                  <div>
-                    <div class="vessel-name">器 C｜育てる（長期資産・積立）</div>
-                    <div class="vessel-sub">配分比率 {w_asset/w_sum*100:.1f}%</div>
-                  </div>
-                  <div class="vessel-amt">¥{v_asset:,}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
+            # 値はセッションキーで持ち、表題直下のABCカードと共有する。
+            w_guard = v1.number_input(
+                "守り %", min_value=0, max_value=100, key="vessel_w_guard"
             )
+            w_grow = v2.number_input(
+                "攻め %", min_value=0, max_value=100, key="vessel_w_grow"
+            )
+            w_asset = v3.number_input(
+                "育てる %", min_value=0, max_value=100, key="vessel_w_asset"
+            )
+            w_sum = max(1, w_guard + w_grow + w_asset)
+            v_asset = free_cash - int(free_cash * (w_guard / w_sum)) - int(
+                free_cash * (w_grow / w_sum)
+            )
+            st.caption("器A・B・Cの金額は、この画面の表題のすぐ下に表示しています。")
 
             # --- 育てる器の未来シミュレーション ---------------------------
             # 「なんとなく不安」を「見える未来」に変えるための概算試算。
@@ -5982,6 +6022,7 @@ if _section == VIEW_DETAIL:
         '<div class="section-title">入出金の記録一覧（その場で修正・削除できます）</div>',
         unsafe_allow_html=True,
     )
+    render_recent_flow()
     if df_all.empty:
         st.info("まだ明細がありません。")
     else:
