@@ -2879,30 +2879,75 @@ def load_records_from_un(email: str) -> list[dict]:
     return records
 
 
+# 支払方法が空の行を表の上で見せる文字（保存はしない）
+PAYMENT_UNSET_LABEL = "未選択"
+
+RECORDS_RELOAD_SECONDS = 60
+RECORDS_INLINE_RETRY_WAIT = 0.5
+RECORDS_AUTO_ATTEMPTS = 3
+
+
 def ensure_records_loaded(force: bool = False):
-    """ログイン済みで画面が空のとき、クラウドから明細を一度だけ復元する。
-    これがないとリロードのたびに一覧と無料お試しカウントが 0 に戻る。"""
+    """ログイン済みで画面が空のとき、クラウドから明細を復元する。
+    これがないとリロードのたびに一覧と無料お試しカウントが 0 に戻る。
+
+    2026-12-14 再検収（2回）: 再読み込み・新しいタブで「今月 0 / 150件」
+    「まだレシートがありません」のまま「出力」も押せず、「クラウドの明細を
+    読み込み直す」を押すまで過去分が出なかった（その間に同じレシートを撮ると
+    二重登録になる）。1回目の読込が失敗・0件だと、そのまま 60 秒は読み直さ
+    なかったため。いまは同じ描画の中で少し待って読み直し（失敗は2回、0件は
+    1回）、それでも空なら次の描画でも読み直す（セッションで最大
+    RECORDS_AUTO_ATTEMPTS 回）。一度読めたあとに空になった（データクリア）
+    ときは勝手に戻さない。
+    """
     email = normalize_email(st.session_state.get("un_sync_email", ""))
     if not email or not st.session_state.get("un_access_token"):
         return
-    flag_key = f"records_loaded::{email}"
-    # 復元済みフラグは「成功した時刻」を持つ。失敗時や 0 件だったときに
-    # フラグだけ残ると、UN 側には明細があるのに単体版は 0 件のまま
-    # セッション中ずっと固まるため、少し待って再試行できるようにする。
-    attempted_at = float(st.session_state.get(flag_key) or 0)
     if not force and st.session_state.get("records"):
         return
-    if not force and attempted_at and time.time() - attempted_at < 60:
-        return
-    st.session_state[flag_key] = time.time()
-    try:
-        loaded = load_records_from_un(email)
-    except Exception as exc:
+    state_key = f"records_load_state::{email}"
+    state = st.session_state.get(state_key)
+    if not isinstance(state, dict):
+        state = {}
+    attempts = int(state.get("attempts") or 0)
+    if not force:
+        if state.get("result") == "loaded":
+            # 一度読めたあとに空になった＝「データクリア」（表示だけ消す操作）。
+            # 勝手に戻さない（状態カードのボタンで読み込み直せる）。
+            return
+        if attempts >= RECORDS_AUTO_ATTEMPTS and state.get("at") and (
+            time.time() - float(state["at"]) < RECORDS_RELOAD_SECONDS
+        ):
+            return
+        if attempts >= RECORDS_AUTO_ATTEMPTS:
+            attempts = 0  # 60 秒たったら、また数回だけ自動で読み直す
+    result, loaded, error = "empty", [], ""
+    for attempt in range(3):
+        if attempt:
+            time.sleep(RECORDS_INLINE_RETRY_WAIT)
+        try:
+            loaded = load_records_from_un(email)
+        except Exception as exc:
+            result, error = "error", str(exc)
+            continue
+        if loaded:
+            result = "loaded"
+            break
+        result, error = "empty", ""
+        if attempt >= 1:
+            break  # 0件は1回だけ読み直す（本当に0件の人を待たせすぎない）
+    st.session_state[state_key] = {
+        "at": time.time(),
+        "result": result,
+        "error": error,
+        "attempts": attempts + 1,
+    }
+    if result == "error":
         st.session_state["records_load_error"] = (
             "クラウドの明細を読み込めませんでした。通信状態を確認して、"
             "「クラウドの明細を読み込み直す」を押してください。"
         )
-        st.session_state["last_status"] = ("warning", f"クラウドのデータ読込に失敗しました: {exc}")
+        st.session_state["last_status"] = ("warning", f"クラウドのデータ読込に失敗しました: {error}")
         return
     st.session_state.pop("records_load_error", None)
     if loaded:
@@ -4775,6 +4820,13 @@ if _section == "export":
         for _col in df_view.columns:
             if _col not in ("税込金額", "税率(%)", "消費税額", "要確認"):
                 df_view[_col] = df_view[_col].fillna("").astype(str)
+        # data_editor の選択列は空文字を「値なし」として灰色の「None」で描く
+        # （Streamlit の仕様）。旧データの空欄は表示上「未選択」にし、
+        # 保存するときは空に戻す（2026-12-14 再検収）。
+        if "支払方法" in df_view.columns:
+            df_view["支払方法"] = df_view["支払方法"].map(
+                lambda v: clean_text(v) or PAYMENT_UNSET_LABEL
+            )
         if "要確認" in df_view.columns:
             df_view["要確認"] = df_view["要確認"].fillna(False).astype(bool)
         sum_amount = int(pd.to_numeric(df_view["税込金額"], errors="coerce").fillna(0).sum())
@@ -4805,7 +4857,10 @@ if _section == "export":
                 "消費税額": st.column_config.NumberColumn("消費税額", format="¥%,d", width=100),
                 "支払方法": st.column_config.SelectboxColumn(
                     "支払方法",
-                    options=["", "現金", "クレジットカード", "電子マネー・QR", "振込", "不明"],
+                    options=[
+                        PAYMENT_UNSET_LABEL, "現金", "クレジットカード",
+                        "電子マネー・QR", "振込", "不明",
+                    ],
                     width=150,
                 ),
                 "摘要・品目": st.column_config.TextColumn("摘要・品目", width=190),
@@ -4821,6 +4876,9 @@ if _section == "export":
         if not edited.equals(df_view):
             previous = st.session_state["records"]
             new_records = edited.to_dict(orient="records")
+            for _rec in new_records:
+                if clean_text(_rec.get("支払方法")) == PAYMENT_UNSET_LABEL:
+                    _rec["支払方法"] = ""
             # 行番号ではなく内容で対応付ける（途中の行削除で後ろの行が
             # 削除行のハッシュを引き継ぎ、クラウドで別の行が消えるのを防ぐ）。
             assign_edited_record_hashes(previous, new_records)

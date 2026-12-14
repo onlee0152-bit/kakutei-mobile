@@ -49,3 +49,36 @@ class BrowserSnapshotTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RecordsReloadOnOpenTest(unittest.TestCase):
+    """再読み込みで「0 / 150件」のまま、出力も押せない（2026-12-14 再検収 2回目）。"""
+
+    def test_reload_retries_inline_and_across_runs(self):
+        src = _read("kakutei_pro.py")
+        body = src.split("def ensure_records_loaded(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("for attempt in range(3):", body)
+        self.assertIn('"attempts": attempts + 1', body)
+        self.assertIn("RECORDS_AUTO_ATTEMPTS", body)
+        # 1回目が空・失敗でも 60 秒待たずに読み直す（旧: attempted_at で 60 秒止めた）
+        self.assertNotIn("attempted_at", body)
+        # データクリア後は勝手に戻さない
+        self.assertIn('state.get("result") == "loaded"', body)
+
+    def test_manual_reload_button_kept(self):
+        src = _read("kakutei_pro.py")
+        self.assertIn("クラウドの明細を読み込み直す", src)
+        self.assertIn("ensure_records_loaded(force=True)", src)
+
+
+class PaymentMethodNoneTest(unittest.TestCase):
+    """旧データの支払方法が表で灰色の「None」と出る（選択列は空文字を値なしで描く）。"""
+
+    def test_blank_payment_shown_as_unset_and_saved_blank(self):
+        src = _read("kakutei_pro.py")
+        self.assertIn('PAYMENT_UNSET_LABEL = "未選択"', src)
+        self.assertIn("clean_text(v) or PAYMENT_UNSET_LABEL", src)
+        # 選択肢に空文字を入れない（空文字は「None」表示になる）
+        self.assertNotIn('options=["", "現金"', src)
+        # 保存前に空へ戻す
+        self.assertIn('if clean_text(_rec.get("支払方法")) == PAYMENT_UNSET_LABEL:', src)
