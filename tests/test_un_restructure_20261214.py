@@ -26,9 +26,10 @@ def test_flow_section_holds_photo_band_onward():
     capture = UN.index("if _section == VIEW_CAPTURE:")
     assert main < flow < capture
     flow_body = UN[flow:capture]
-    for label in ("守る・増やす・使う", "最近の流れ", "くわしい指標を見る",
+    for label in ("守る・増やす・使う", "くわしい指標を見る",
                   "月ごとの流れ・支出の質を見る", "3つの器（守る・増やす・使う）"):
         assert label in flow_body
+    assert "最近の流れ" not in flow_body
     main_body = UN[main:flow]
     for label in ('photo-band-title">守る・増やす・使う', "最近の流れ", "くわしい指標を見る"):
         assert label not in main_body
