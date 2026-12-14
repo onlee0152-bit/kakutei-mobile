@@ -730,7 +730,7 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         toggle_index = next(
             i
             for i, (kind, label) in enumerate(order)
-            if kind == "toggle" and label == "画像もZIPに同梱する"
+            if kind == "toggle" and label == "画像もZIPに同梱する（撮影前にオン）"
         )
         self.assertGreater(toggle_index, topbar_index)
 
@@ -770,7 +770,7 @@ class KakuteiProSmokeTest(_AppSmokeBase):
                 "un_sync_email": MONITOR_EMAIL,
                 "un_access_token": "test-access-token",
                 "is_pro": True,
-                "pro_plan_label": "Standard有効中（特別枠）",
+                "pro_plan_label": "Standard有効中（運営付与枠・決済不要）",
                 "pro_membership_kind": "monitor",
             },
         )
@@ -785,7 +785,7 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         text = _ui_text(at)
         self.assertNotIn("Stripe ご契約管理ページを開く", text)
         # 「特別枠」はステータス行の1箇所だけ（プラン欄で繰り返さない）
-        self.assertEqual(text.count("特別枠"), 1)
+        self.assertEqual(text.count("運営付与枠"), 1)
         self.assertIn("Stripe決済は不要です。", text)
         self.assertNotIn(MONITOR_EMAIL, text)
         self.assertNotIn("mailto", text)
@@ -925,15 +925,14 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertNotIn("rotate(", source)
         self.assertIn("min-height: 44px", source)
         # 状態ゾーンのカードに今月の件数・残りが集約されている
-        self.assertIn("今月登録", _ui_text(at))
+        self.assertIn("今月", _ui_text(at))
         # 項目ごとに1行ずつの縦並び（左ラベル・右値）で、
         # 「・」区切りの横並びにはなっていない
         ui = _ui_text(at)
         # プラン名は上のバッジで出すため状態カードでは繰り返さない
-        for label in ("残り", "登録済み"):
-            self.assertIn(label, ui)
+        self.assertIn("累計登録", ui)
         self.assertIn("pro-status-row", ui)
-        self.assertNotIn("・ 今月登録", ui)
+        self.assertNotIn("・ 今月", ui)
         # 副次要素（スポットライト等）はメインに出さない
         self.assertNotIn("レシートを撮るだけで終わらせない", _ui_text(at))
 
@@ -1275,7 +1274,7 @@ class KakuteiProLoginTest(_AppSmokeBase):
         # 最初の画面はロゴ＋ログイン＋FREEボタンだけ。ヒーロー・説明は
         # 新規会員登録画面の中へ移した（2026-12-11 Kim 指示）
         self.assertNotIn("FREE ・ 月300件まで", text)
-        self.assertNotIn("レシートを撮るだけ、確定申告。", text)
+        self.assertNotIn("確定申告の準備がぐっとラクになります", text)
         self.assertNotIn("カメラを向けるだけ", text)
         self.assertNotIn("撮るだけ確定申告 Pro", text)
         self.assertNotIn("KAKUTEI PRO", text)
@@ -1342,7 +1341,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertIn("新規会員登録", text)
         # 説明（ヒーロー・3ステップ・注記）は登録画面の中にある
         self.assertIn("FREE ・ 月300件まで", text)
-        self.assertIn("レシートを撮るだけ、確定申告。", text)
+        self.assertIn("確定申告の準備がぐっとラクになります", text)
         self.assertIn("カメラを向けるだけ", text)
         self.assertIn("確認メールのリンクを開くと使い始められます", text)
         _cb = {c.key: c for c in at.checkbox}
@@ -1477,7 +1476,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
 
         self.assertEqual([], list(at.exception))
-        self.assertIn("パスワードは6文字以上で設定してください。", _ui_text(at))
+        self.assertIn("パスワードは8文字以上で設定してください。", _ui_text(at))
         self.assertEqual([], _STATE["leads"])
         self.assertFalse(at.session_state["pro_free_email"])
 
@@ -1524,7 +1523,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         )
         self.assertEqual([], list(logged_in_free.exception))
         self.assertNotIn("確認メールを送る", [b.label for b in logged_in_free.button])
-        self.assertIn("UN自動同期中", _ui_text(logged_in_free))
+        self.assertIn("クラウド同期中", _ui_text(logged_in_free))
 
 
 @unittest.skipIf(AppTest is None, "streamlit AppTest is not available")
@@ -1540,7 +1539,7 @@ class ProSignupPlanChoiceTest(_AppSmokeBase):
         self.assertIn("月300件まで", text)
         self.assertIn("無料・カード登録不要", text)
         self.assertIn("月1,000件まで", text)
-        self.assertIn("月額500円（税込）・最低3ヶ月課金", text)
+        self.assertIn("月額500円（税込）・最低3か月課金", text)
         self.assertIn("FREEで始めて、あとからいつでもStandardへ変更できます", text)
 
         at.segmented_control(key="pro_signup_plan").set_value("Standard")
@@ -1595,7 +1594,7 @@ class ProSignupPlanChoiceTest(_AppSmokeBase):
         self.assertIn("新規登録時にStandardを選択いただきました", text)
         self.assertIn("お申し込み前の最終確認", text)
         self.assertTrue(
-            any("最低課金期間" in c.label for c in at.checkbox),
+            any("最低3か月分の課金" in c.label for c in at.checkbox),
             [c.label for c in at.checkbox],
         )
 
@@ -1824,7 +1823,7 @@ class LoginPersistenceTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("◆ Standard", text)
-        self.assertIn("（特別枠）", text)
+        self.assertIn("（運営付与枠・決済不要）", text)
 
     def test_pro_expired_cookie_defaults_entry_to_login(self):
         # ログイン Cookie はあるが失効していた人＝登録済みの人。

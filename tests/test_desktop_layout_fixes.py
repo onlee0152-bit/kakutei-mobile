@@ -51,7 +51,7 @@ class DesktopLayoutFixesTest(unittest.TestCase):
         self.assertIn('["日付", "金額", "勘定科目", "取引先・内容", "区分", "メモ", "出所", "ID"]', un)
         self.assertIn('"日付", help="YYYY-MM-DD", width=90', un)
         pro = read("kakutei_pro.py")
-        self.assertIn('"日付", "税込金額", "勘定科目", "取引先・店名"', pro)
+        self.assertIn('"日付", "取引先・店名", "税込金額", "勘定科目", "支払方法"', pro)
         self.assertIn('st.column_config.SelectboxColumn(', pro)
 
     def test_un_keep_session_cookie_drawn_once(self):
