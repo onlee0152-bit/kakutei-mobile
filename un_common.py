@@ -1915,7 +1915,9 @@ STREAMLIT_UI_JA_JS = r"""
 <script>
 (function() {
   const doc = (window.parent && window.parent.document) || document;
-  if (!doc || doc.documentElement.dataset.uiJaLocalize) return;
+  if (!doc) return;
+  doc.documentElement.lang = "ja";
+  if (doc.documentElement.dataset.uiJaLocalize) return;
   doc.documentElement.dataset.uiJaLocalize = "1";
   const TEXT = {
     "Drag and drop files here": "ここにファイルをドラッグ＆ドロップ",
@@ -1933,6 +1935,7 @@ STREAMLIT_UI_JA_JS = r"""
     "Fullscreen": "全画面表示",
     "Exit fullscreen": "全画面を終了",
     "No results": "該当なし",
+    "Skip to main content": "本文へスキップ",
     "Running...": "処理中…",
     "Please wait...": "お待ちください…"
   };
@@ -1947,6 +1950,11 @@ STREAMLIT_UI_JA_JS = r"""
     return value;
   }
   function localize() {
+    doc.documentElement.lang = "ja";
+    doc.querySelectorAll('[data-testid="stIconMaterial"]').forEach(function(el) {
+      el.setAttribute("aria-hidden", "true");
+      el.setAttribute("translate", "no");
+    });
     doc.querySelectorAll(
       '[data-testid="stFileUploader"], [data-testid="stDataFrame"], ' +
       '[data-testid="stDataEditor"], [data-testid="stStatusWidget"]'
@@ -1979,3 +1987,13 @@ STREAMLIT_UI_JA_JS = r"""
 })();
 </script>
 """
+
+
+def page_language_script() -> str:
+    """ページ言語（lang=ja）と Streamlit 本体部品の日本語化スクリプト。
+
+    PR#25 で page_language_script() として両アプリから注入する形に
+    統一された。監修修正の STREAMLIT_UI_JA_JS に lang=ja・
+    「本文へスキップ」・アイコン名の読み上げ抑止を統合済み。
+    """
+    return STREAMLIT_UI_JA_JS

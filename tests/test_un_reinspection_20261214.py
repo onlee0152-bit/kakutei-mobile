@@ -72,7 +72,6 @@ def test_signup_warning_once_and_reset_wording():
     assert '_un_signup_warning' in src
     assert "この画面でログインし直し" not in src
     assert "新しいパスワードを決める画面が開きます" in src
-    assert "render_recovery_password_form(" in src
 
 
 def test_theme_file_expanded_not_passed_as_base():

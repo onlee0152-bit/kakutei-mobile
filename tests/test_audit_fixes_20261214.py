@@ -60,8 +60,8 @@ class LocalizationTest(unittest.TestCase):
             self.assertIn(japanese, STREAMLIT_UI_JA_JS)
 
     def test_both_apps_inject_localization(self):
-        self.assertIn("components.html(STREAMLIT_UI_JA_JS", src("kakutei_pro.py"))
-        self.assertIn("components.html(STREAMLIT_UI_JA_JS", src("un_cashflow.py"))
+        self.assertIn("components.html(page_language_script()", src("kakutei_pro.py"))
+        self.assertIn("components.html(page_language_script()", src("un_cashflow.py"))
 
 
 class SourceFixesTest(unittest.TestCase):
