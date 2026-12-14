@@ -723,8 +723,17 @@ MEMBERSHIP_PASSCODE = "passcode"  # パスコードで解放した枠（Stripe �
 MEMBERSHIP_TRIAL = "trial"        # 友達紹介の特典期間（trial_ends_at が未来）
 MEMBERSHIP_FREE = "free"          # 無料プレビュー
 
-MONITOR_PORTAL_NOTE = "モニター特別枠としてご利用中です（Stripe決済不要）"
-PASSCODE_PORTAL_NOTE = "パスコード枠としてご利用中です（Stripe決済不要）"
+MONITOR_PORTAL_NOTE = (
+    "モニター特別枠としてご利用中です（Stripe決済不要）。"
+    "特別枠に期限は設定されておらず、終了後に自動で有料プランへ移行したり、"
+    "料金が課金されたりすることはありません。"
+    "枠が終了する場合は、事前にご案内したうえで無料プランへ戻ります。"
+    "有料プランをご希望の場合は、改めてお申し込み手続きが必要です。"
+)
+PASSCODE_PORTAL_NOTE = (
+    "パスコード枠としてご利用中です（Stripe決済不要）。"
+    "この枠の終了後に自動で有料プランへ移行したり、料金が課金されたりすることはありません。"
+)
 TRIAL_PORTAL_NOTE = "友達紹介の特典期間中です（お支払いの手続きは不要です）"
 
 
@@ -1161,7 +1170,9 @@ textarea,
 /* 「Press Enter to submit form」ヒントは目アイコンと重なるため出さない */
 [data-testid="InputInstructions"] { display: none !important; }
 button[aria-label="Show password"],
-button[aria-label="Hide password"] {
+button[aria-label="Hide password"],
+button[aria-label="パスワードを表示"],
+button[aria-label="パスワードを隠す"] {
     min-width: 44px !important;
     min-height: 44px !important;
     pointer-events: auto !important;
@@ -1174,7 +1185,9 @@ button[aria-label="Hide password"] {
 /* 切替後にアイコンが英字テキスト化しないよう Material Symbols を強制し、
    濃い入力欄でも見える色にする */
 button[aria-label="Show password"] *,
-button[aria-label="Hide password"] * {
+button[aria-label="Hide password"] *,
+button[aria-label="パスワードを表示"] *,
+button[aria-label="パスワードを隠す"] * {
     font-family: "Material Symbols Rounded", "Material Icons" !important;
     font-size: 22px !important;
     line-height: 1 !important;
@@ -1262,50 +1275,6 @@ button[aria-label="Hide password"] * {
    （[theme] baseFontSize、既定 16px）× 0.875 で決まる。ここでは変えられないため、
    表の文字は既定の 14px のままになる（詳しくは PR の説明を参照）。 */
 </style>
-"""
-
-
-def page_language_script() -> str:
-    """画面を日本語ページとして読ませるための小さなスクリプト（components.html 用）。
-
-    Streamlit が返す HTML は <html lang="en"> 固定で、読み上げソフトが
-    日本語を英語として読み、「Skip to main content」やアイコン名
-    （upload / visibility / keyboard_arrow_right）もそのまま読まれていた
-    （2026-12-14 検収 16・36、UN 検収「ページ言語」）。表示後の DOM に
-    lang="ja" を付け、アイコンの文字は読み上げ対象から外し、
-    英語のままの部品に日本語の名前を付ける。
-
-    注意: これはブラウザで開いた後の画面にだけ効く。サーバーが最初に返す
-    HTML（リンクの共有プレビューや検索エンジンが読む部分）は変わらない。
-    """
-    return """
-<script>
-(function () {
-  try {
-    var doc = window.parent.document;
-    var fix = function () {
-      if (doc.documentElement.lang !== "ja") doc.documentElement.lang = "ja";
-      doc.querySelectorAll('[data-testid="stIconMaterial"]').forEach(function (el) {
-        if (el.getAttribute("aria-hidden") !== "true") el.setAttribute("aria-hidden", "true");
-      });
-      doc.querySelectorAll('a[href="#main"], a.skip-link, a[class*="SkipLink"]').forEach(function (el) {
-        if (/skip to main content/i.test(el.textContent || "")) el.textContent = "本文へスキップ";
-      });
-      doc.querySelectorAll('[data-testid="stFileUploaderDropzone"] button').forEach(function (el) {
-        if (!el.getAttribute("aria-label")) el.setAttribute("aria-label", "ファイルを選択");
-      });
-    };
-    fix();
-    if (doc.documentElement.dataset.unLangObserver === "1") return;
-    doc.documentElement.dataset.unLangObserver = "1";
-    var timer = null;
-    new window.parent.MutationObserver(function () {
-      if (timer) return;
-      timer = window.parent.setTimeout(function () { timer = null; fix(); }, 200);
-    }).observe(doc.body, {childList: true, subtree: true});
-  } catch (e) {}
-})();
-</script>
 """
 
 
@@ -1635,9 +1604,9 @@ def build_recover_endpoint(redirect_to: str) -> str:
     """Supabase Auth のパスワード再設定メール送信用エンドポイントを組み立てる。
 
     再設定リンクの戻り先（redirect_to）をアプリの URL に向ける。
-    戻り先では capture_auth_fragment が URL ハッシュのトークンを保存して
-    ?reset=1 付きで読み直し、新しいパスワードを決める画面を出す
-    （un_session.render_recovery_password_form）。
+    戻り先で新しいパスワードを確定する操作は、ログイン後の設定画面の
+    パスワード変更で行う（GoTrue の recovery セッションは URL ハッシュで
+    返るため、Streamlit 側では受け取れない。verified フローと同じ割り切り）。
     """
     import urllib.parse
 
@@ -1935,3 +1904,78 @@ def legal_markdown() -> str:
     for title, body in LEGAL_SECTIONS:
         parts.append(f"### {title}\n\n{body}")
     return "\n\n".join(parts)
+
+
+# Streamlit 本体が英語で出す部品（ファイル選択・表ツールバー等）を
+# 日本語表示に寄せるための DOM 置換スクリプト（両アプリ共通）。
+# Streamlit にはロケール設定がないため、表示テキストと aria-label /
+# title だけを置き換える。タブタイトル初期値「Streamlit」や URL が
+# 画面で変わらない点は Streamlit 本体の仕様で、ここでは直せない。
+STREAMLIT_UI_JA_JS = r"""
+<script>
+(function() {
+  const doc = (window.parent && window.parent.document) || document;
+  if (!doc || doc.documentElement.dataset.uiJaLocalize) return;
+  doc.documentElement.dataset.uiJaLocalize = "1";
+  const TEXT = {
+    "Drag and drop files here": "ここにファイルをドラッグ＆ドロップ",
+    "Browse files": "ファイルを選択",
+    "Show password": "パスワードを表示",
+    "Hide password": "パスワードを隠す",
+    "Download": "ダウンロード",
+    "Search": "検索",
+    "Add row": "行を追加",
+    "Delete row": "行を削除",
+    "Delete": "削除",
+    "Undo": "元に戻す",
+    "Redo": "やり直す",
+    "Clear all": "すべて消去",
+    "Fullscreen": "全画面表示",
+    "Exit fullscreen": "全画面を終了",
+    "No results": "該当なし",
+    "Running...": "処理中…",
+    "Please wait...": "お待ちください…"
+  };
+  function jaText(value) {
+    if (!value) return value;
+    const trimmed = value.trim();
+    if (TEXT[trimmed]) return value.replace(trimmed, TEXT[trimmed]);
+    const limit = trimmed.match(/^Limit ([0-9.]+\s*[KMG]?B) per file/i);
+    if (limit) return "1ファイルあたり上限 " + limit[1];
+    const limit2 = trimmed.match(/^Limit ([0-9.]+\s*[KMG]?B) per file\s*[•·-]\s*(.+)$/i);
+    if (limit2) return "1ファイルあたり上限 " + limit2[1] + "・" + limit2[2];
+    return value;
+  }
+  function localize() {
+    doc.querySelectorAll(
+      '[data-testid="stFileUploader"], [data-testid="stDataFrame"], ' +
+      '[data-testid="stDataEditor"], [data-testid="stStatusWidget"]'
+    ).forEach(function(zone) {
+      const walker = doc.createTreeWalker(zone, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const next = jaText(node.nodeValue);
+        if (next !== node.nodeValue) node.nodeValue = next;
+      }
+    });
+    doc.querySelectorAll("[aria-label], [title]").forEach(function(el) {
+      ["aria-label", "title"].forEach(function(attr) {
+        const cur = el.getAttribute(attr);
+        const next = jaText(cur);
+        if (next && next !== cur) el.setAttribute(attr, next);
+      });
+    });
+  }
+  let scheduled = false;
+  function schedule() {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(function() { scheduled = false; localize(); }, 120);
+  }
+  localize();
+  new MutationObserver(schedule).observe(doc.body, {
+    childList: true, subtree: true, characterData: true
+  });
+})();
+</script>
+"""

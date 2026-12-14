@@ -297,7 +297,10 @@ def count_registered_this_month(created_values, now=None) -> int:
 
 
 def monthly_status_text(used, limit: int = FREE_MONTHLY_LIMIT, suffix: str = "") -> str:
-    return f"FREE 今月残り {monthly_remaining(used, limit)}/{int(limit)} 件{suffix}"
+    return (
+        f"FREE 今月の使用 {int(used or 0)}/{int(limit)} 件"
+        f"（残り {monthly_remaining(used, limit)} 件）{suffix}"
+    )
 
 
 def monthly_free_badge_text(limit: int = FREE_MONTHLY_LIMIT) -> str:

@@ -21,7 +21,6 @@ from PIL import Image, ImageOps
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from un_common import (
-    page_language_script,
     ACCOUNT_CATEGORIES,
     MEMBERSHIP_MONITOR,
     MEMBERSHIP_PASSCODE,
@@ -47,6 +46,7 @@ from un_common import (
     is_email_not_confirmed_error,
     is_rate_limit_error,
     MARKETING_EMAIL_CONSENT_LABEL,
+    STREAMLIT_UI_JA_JS,
     TERMS_CONSENT_LABEL,
     legal_markdown,
     signup_consent_error,
@@ -68,7 +68,6 @@ from un_billing import (
     render_checkout_offer,
 )
 from un_receipt import (
-    inclusive_tax_amount,
     JOURNAL_CSV_FORMATS,
     analyze_receipt_bytes,
     analyze_receipts_parallel,
@@ -111,8 +110,6 @@ from un_referral import (
 )
 from un_session import (
     capture_auth_fragment,
-    pop_recovery_done_note,
-    render_recovery_password_form,
     forget_pending_deletes,
     is_expired_refresh_error,
     keep_session_cookie,
@@ -149,8 +146,6 @@ st.set_page_config(
 # 文字サイズの基準（本文 16px / 補足 13〜14px / 見出し 20px / タップ 44px）は
 # un_common.base_css() に一本化。ここでは色・余白・カードの形だけを足す。
 st.markdown(base_css(), unsafe_allow_html=True)
-# 日本語ページとして読ませる（lang="ja"・英語の部品名。2026-12-14 検収）
-components.html(page_language_script(), height=0)
 
 
 @st.cache_data(show_spinner=False)
@@ -695,14 +690,6 @@ _PRO_THEME_CSS = """
     /* 登録画面の下部に置く説明ブロックとの間隔 */
     .pro-signup-intro { margin-top: 26px; }
 
-    /* 入口ロゴ下の1行説明（2026-12-14 検収6） */
-    .pro-entry-lead {
-        text-align: center;
-        font-size: var(--un-fs-caption);
-        line-height: 1.6;
-        margin: 0 0 4px 0;
-        opacity: .85;
-    }
     /* --- 新規登録時の FREE / Standard 比較カード（選択中を強調） --- */
     .pro-plan-grid {
         display: grid;
@@ -1035,7 +1022,7 @@ _PRO_THEME_CSS = """
     }
     /* --- メイン画面のボタン統一（st.button 側） ---
        出力＝1次（濃い塗り）、状態ゾーンの再試行と各セクションの
-       「ホーム」＝2次（白＋線）。高さ 3.5rem・角丸 14px で
+       「メイン登録」＝2次（白＋線）。高さ 3.5rem・角丸 14px で
        アップローダのボタンとそろえる。 */
     .st-key-pro_goto_export button {
         min-height: 3.6rem;
@@ -2300,9 +2287,9 @@ def un_refresh_session() -> bool:
 def un_send_password_reset(email: str) -> dict:
     """パスワード再設定メールを送る（C3）。戻り先はこのアプリ自身。
 
-    リンクのトークン（URL ハッシュ）は capture_auth_fragment がブラウザ側で
-    保存し、?reset=1 付きで読み直す。戻った画面で新しいパスワードを決める
-    （render_recovery_password_form）。
+    新しいパスワードの確定は、ログイン後の「アカウント・設定」の
+    パスワード変更で行う（recovery セッションは URL ハッシュで返るため
+    Streamlit では受け取れない。メール確認の verified フローと同じ割り切り）。
     """
     return un_auth_request(
         build_recover_endpoint(pro_app_url()),
@@ -2844,7 +2831,6 @@ def load_records_from_un(email: str) -> list[dict]:
         return []
     records = []
     for r in rows:
-        _rate = parse_yen(r.get("tax_rate")) or 10
         records.append(
             {
                 "日付": str(r.get("tx_date") or "")[:10],
@@ -2853,16 +2839,13 @@ def load_records_from_un(email: str) -> list[dict]:
                 "税込金額": parse_yen(r.get("amount")),
                 # 税率・消費税額・登録番号・支払方法は保存列から復元する。
                 # 列が無い旧データは10%前提で消費税額を逆算する。
-                "税率(%)": _rate,
-                # 列が無い・空の旧データは税込金額から逆算する（1円未満切り捨て。
-                # 四捨五入だと同じレシートでも ¥142 / ¥141 とずれた。2026-12-14 再検収）。
+                "税率(%)": parse_yen(r.get("tax_rate")) or 10,
                 "消費税額": (
                     parse_yen(r.get("tax_amount"))
-                    or inclusive_tax_amount(r.get("amount"), _rate)
+                    or round(parse_yen(r.get("amount")) * 10 / 110)
                 ),
-                # 旧データの "None" 文字列などは空欄にそろえる（表に「None」と出ていた）
-                "インボイス番号": clean_text(r.get("invoice_no")),
-                "支払方法": clean_text(r.get("payment_method")),
+                "インボイス番号": str(r.get("invoice_no") or ""),
+                "支払方法": str(r.get("payment_method") or ""),
                 "摘要・品目": str(r.get("memo") or ""),
                 "画像ファイル名": "",
                 "_row_hash": str(r.get("row_hash") or ""),
@@ -2872,65 +2855,30 @@ def load_records_from_un(email: str) -> list[dict]:
     return records
 
 
-RECORDS_RELOAD_SECONDS = 60
-RECORDS_INLINE_RETRY_WAIT = 1.0
-
-
-def ensure_records_loaded(force: bool = False):
-    """ログイン済みで画面が空のとき、クラウドから明細を復元する。
-    これがないとリロードのたびに一覧と無料お試しカウントが 0 に戻る。
-
-    2026-12-14 再検収: 再読み込み・新しいタブで「今月 0 / 150件」「まだ
-    レシートがありません」のまま「出力」も押せず、次の1枚を撮った時点で
-    初めて過去分が出てきた（その間に同じレシートを撮ると二重登録になる）。
-    以前は1回目の読込が失敗・0件だと、そのまま 60 秒は読み直さなかった。
-    いまは同じ描画の中で少し待って読み直し（失敗は2回、0件は1回）、
-    結果を状態カードに出す。状態カードには手動の「読み込み直す」も置く。
-    """
+def ensure_records_loaded():
+    """ログイン済みで画面が空のとき、クラウドから明細を一度だけ復元する。
+    これがないとリロードのたびに一覧と無料お試しカウントが 0 に戻る。"""
     email = normalize_email(st.session_state.get("un_sync_email", ""))
     if not email or not st.session_state.get("un_access_token"):
         return
+    flag_key = f"records_loaded::{email}"
+    # 復元済みフラグは「成功した時刻」を持つ。失敗時や 0 件だったときに
+    # フラグだけ残ると、UN 側には明細があるのに単体版は 0 件のまま
+    # セッション中ずっと固まるため、少し待って再試行できるようにする。
+    attempted_at = float(st.session_state.get(flag_key) or 0)
     if st.session_state.get("records"):
         return
-    state_key = f"records_load_state::{email}"
-    state = st.session_state.get(state_key)
-    if not isinstance(state, dict):
-        state = {}
-    if not force:
-        if state.get("result") == "loaded":
-            # 一度読めたあとに空になった＝「データクリア」（表示だけ消す操作）。
-            # 勝手に戻さない（状態カードのボタンで読み込み直せる）。
-            return
-        if state.get("at") and time.time() - float(state["at"]) < RECORDS_RELOAD_SECONDS:
-            return
-    result, loaded, error = "empty", [], ""
-    for attempt in range(3):
-        if attempt:
-            time.sleep(RECORDS_INLINE_RETRY_WAIT)
-        try:
-            loaded = load_records_from_un(email)
-        except Exception as exc:
-            result, error = "error", str(exc)
-            continue
-        if loaded:
-            result = "loaded"
-            break
-        result, error = "empty", ""
-        if attempt >= 1:
-            break  # 0件は1回だけ読み直す（本当に0件の人を待たせすぎない）
-    st.session_state[state_key] = {"at": time.time(), "result": result, "error": error}
+    if attempted_at and time.time() - attempted_at < 60:
+        return
+    st.session_state[flag_key] = time.time()
+    try:
+        loaded = load_records_from_un(email)
+    except Exception as exc:
+        st.session_state["last_status"] = ("warning", f"クラウドのデータ読込に失敗しました: {exc}")
+        return
     if loaded:
         st.session_state["records"] = loaded
         st.session_state["export_dirty"] = True
-
-
-def records_load_state() -> dict:
-    """状態カード用: クラウドからの明細読込の結果（未ログインは空）。"""
-    email = normalize_email(st.session_state.get("un_sync_email", ""))
-    if not email:
-        return {}
-    state = st.session_state.get(f"records_load_state::{email}")
-    return state if isinstance(state, dict) else {}
 
 
 def fix_auth_autocomplete() -> None:
@@ -3011,7 +2959,7 @@ def fix_auth_autocomplete() -> None:
                 function onToggle(event) {
                     const target = event.target;
                     let button = target && target.closest
-                        ? target.closest('button[aria-label="Show password"], button[aria-label="Hide password"]')
+                        ? target.closest('button[aria-label="Show password"], button[aria-label="Hide password"], button[aria-label="パスワードを表示"], button[aria-label="パスワードを隠す"]')
                         : null;
                     if (!button && target && target.closest) {
                         // aria-label が付かない描画でも、パスワード欄の中の
@@ -3052,7 +3000,7 @@ def fix_auth_autocomplete() -> None:
                     // 自動生成パスワードの自動入力直後は React の再描画で
                     // type が password に戻ることがあるため、少し置いて再適用
                     [50, 200, 500].forEach(function(ms) { setTimeout(applyType, ms); });
-                    button.setAttribute("aria-label", show ? "Hide password" : "Show password");
+                    button.setAttribute("aria-label", show ? "パスワードを隠す" : "パスワードを表示");
                     button.setAttribute("aria-pressed", show ? "true" : "false");
                     button.querySelectorAll("*").forEach(function(node) {
                         const text = (node.textContent || "").trim();
@@ -3200,28 +3148,15 @@ def render_member_login_form(
     if st.checkbox("パスワードを忘れた方", key=f"{form_key}_reset_toggle"):
         st.caption(
             "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
-            "メール内のリンクを開くと、新しいパスワードを決める画面が開きます。"
+            "メール内のリンクを開くと自動でログインします。そのまま、"
+            "「アカウント・設定」の「パスワード変更」から新しいパスワードに変えてください。"
         )
-        # 上のログイン欄にメールアドレスが入っていれば、それを送り先にする
-        # （メール欄が2つ並んで見えないように。2026-12-14 検収10）。
-        _known_mail = normalize_email(u_mail or "")
-        if "@" in _known_mail and not st.session_state.get(f"{form_key}_reset_other"):
-            st.markdown(
-                f'送り先：<span class="un-email">{safe_email_html(_known_mail)}</span>',
-                unsafe_allow_html=True,
-            )
-            reset_mail = _known_mail
-            if st.button(
-                "別のアドレスに送る", key=f"{form_key}_reset_other_btn"
-            ):
-                st.session_state[f"{form_key}_reset_other"] = True
-                st.rerun()
-        else:
-            reset_mail = st.text_input(
-                "再設定メールを送るアドレス",
-                placeholder="example@gmail.com",
-                key=f"{form_key}_reset_mail",
-            )
+        reset_mail = st.text_input(
+            "再設定メールを送るアドレス",
+            placeholder="example@gmail.com",
+            key=f"{form_key}_reset_mail",
+            value=u_mail or "",
+        )
         if st.button("再設定メールを送る", key=f"{form_key}_reset_send", width="stretch"):
             if "@" not in str(reset_mail or ""):
                 st.warning("正しいメールアドレスを入力してください。")
@@ -3601,15 +3536,6 @@ def render_free_entry() -> None:
                     else:
                         st.error("パスコードが一致しません。")
     else:
-        # ログインが主役のまま、記事やリンクから初めて来た人にも何のアプリか
-        # 分かるよう、ロゴの下に1行だけ説明を置く（2026-12-14 検収6）。
-        # 詳しい説明・写真は従来どおり新規会員登録の画面にある。
-        st.markdown(
-            '<p class="pro-entry-lead">レシートを撮るだけで経費データに。'
-            "撮影 → 読み取り → 出力（CSV）。"
-            f"FREEは月{FREE_MONTHLY_LIMIT}件まで・カード登録不要。</p>",
-            unsafe_allow_html=True,
-        )
         render_member_login_form("pro_gate_login_form", prefill_email=saved_free_email)
         st.markdown(
             '<div class="pro-entry-divider"><span>はじめての方</span></div>',
@@ -3812,17 +3738,6 @@ if st.session_state.get("un_access_token"):
 elif st.session_state.get("pro_pending_email_confirmation"):
     render_email_confirmation_pending()
     st.stop()
-
-# パスワード再設定メールのリンクから戻った人は、まず新しいパスワードを決める
-render_recovery_password_form(
-    un_change_password,
-    st.session_state.get("un_access_token", ""),
-    "pro",
-    error_hint=auth_error_hint,
-)
-_recovery_note = pop_recovery_done_note("pro")
-if _recovery_note:
-    st.session_state["last_status"] = ("success", _recovery_note)
 
 if st.session_state.pop("_pro_booting", False):
     with st.spinner("前回の明細を読み込んでいます…"):
@@ -4070,14 +3985,14 @@ def render_keep_images_toggle():
 def render_keep_images_status():
     """出力タブ用：画像同梱の現在状態だけを表示する（設定は登録タブで行う）。"""
     if st.session_state["keep_images"]:
-        st.caption("画像同梱：オン（設定はホームの「3 出力」）")
+        st.caption("画像同梱：オン（設定はメイン登録の「3 出力」）")
     else:
-        st.caption("画像同梱：オフ（設定はホームの「3 出力」）")
+        st.caption("画像同梱：オフ（設定はメイン登録の「3 出力」）")
         if st.session_state["records"]:
             _help_expander(
                 "画像同梱について",
                 "今回の画像は保存されていません。"
-                "次回はホームの「3 出力」で「画像もZIPに同梱する」をオンにしてから撮影してください。",
+                "次回はメイン登録の「3 出力」で「画像もZIPに同梱する」をオンにしてから撮影してください。",
             )
 
 
@@ -4364,14 +4279,14 @@ def render_status_zone() -> None:
     total = len(st.session_state["records"])
     used = monthly_used()
     # 段階ラベルは全段階ともブロックの外（上）にそろえる
-    st.markdown(_step_label(2, "読み取り"), unsafe_allow_html=True)
+    st.markdown(_step_label(2, "状態"), unsafe_allow_html=True)
     with st.container(key="pro_status_zone"):
         limit = current_monthly_limit()
         remaining = max(limit - used, 0)
         # プラン名は上のバッジ（◆ Standard / ◆ FREE）で出すため、
         # 状態カードでは繰り返さない。
         # 項目ごとに1行ずつ縦に並べる（左ラベル・右値）
-        rows = [("今月", f"{used} / {limit:,} 件")]
+        rows = [("今月の使用量", f"{used} / {limit:,} 件（残り {remaining:,} 件）")]
         if total != used:
             rows.append(("累計登録", f"{total} 件"))
         rows_html = "".join(
@@ -4400,24 +4315,7 @@ def render_status_zone() -> None:
             unsafe_allow_html=True,
         )
         if total == 0:
-            _load_state = records_load_state()
-            if _load_state.get("result") == "error":
-                st.markdown(
-                    "**クラウドの明細を読み込めませんでした。** 通信の状態を確かめて、"
-                    "下の「クラウドの明細を読み込み直す」を押してください。"
-                )
-            else:
-                st.caption("まだレシートがありません。上の「撮影」から1枚目を登録しましょう。")
-            if st.session_state.get("un_access_token") and _load_state:
-                # 前回までの明細が出てこないときの逃げ道（2026-12-14 再検収）
-                if st.button(
-                    "クラウドの明細を読み込み直す",
-                    key="pro_reload_cloud_records",
-                    width="stretch",
-                ):
-                    with st.spinner("クラウドの明細を読み込んでいます…"):
-                        ensure_records_loaded(force=True)
-                    st.rerun()
+            st.caption("まだレシートがありません。上の「撮影」から1枚目を登録しましょう。")
         if status.get("ok"):
             st.markdown(f"**読み取り完了：{status['ok']} 件を登録しました**")
             if status.get("detail"):
@@ -4488,7 +4386,10 @@ if st.session_state["is_pro"]:
             break
     status_badge = '<span class="un-member-badge">◆ Standard</span>' if logged_in else ""
 elif logged_in:
-    status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ クラウド同期中")
+    # バッジ（◆ FREE）と重複させない。本文は使用量・残りだけにする。
+    status_text = monthly_status_text(
+        used_this_month, FREE_MONTHLY_LIMIT, " ・ クラウド同期中"
+    ).removeprefix("FREE ")
     status_badge = '<span class="un-member-badge">◆ FREE</span>'
 else:
     status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ メール登録済み")
@@ -4522,6 +4423,7 @@ def _apply_aria_labels() -> None:
         """,
         height=0,
     )
+    components.html(STREAMLIT_UI_JA_JS, height=0)
 
 
 def _drawer_outside_tap() -> None:
@@ -4593,7 +4495,7 @@ if logged_in and st.session_state.get("pro_invite_open"):
 if st.session_state.get("pro_menu_open"):
     _drawer_outside_tap()
     with st.container(key="pro_menu"):
-        if st.button("ホーム", key="pro_menu_input", width="stretch"):
+        if st.button("メイン登録", key="pro_menu_input", width="stretch"):
             st.session_state["pro_section"] = "input"
             st.session_state["pro_menu_open"] = False
             st.rerun()
@@ -4796,7 +4698,7 @@ if _section == "export":
             unsafe_allow_html=True,
         )
         render_keep_images_status()
-        st.info("データがありません。ホームでレシートを撮ると、ここに出力できます。")
+        st.info("データがありません。メイン登録でレシートを撮ると、ここに出力できます。")
     else:
         visible_records = [
             {key: value for key, value in rec.items() if not str(key).startswith("_")}
@@ -4828,10 +4730,6 @@ if _section == "export":
         for _col in df_view.columns:
             if _col not in ("税込金額", "税率(%)", "消費税額", "要確認"):
                 df_view[_col] = df_view[_col].fillna("").astype(str)
-        # 旧データの「None」「nan」が文字列のまま残っている列は空欄で見せる
-        for _col in ("支払方法", "インボイス番号"):
-            if _col in df_view.columns:
-                df_view[_col] = df_view[_col].map(clean_text)
         if "要確認" in df_view.columns:
             df_view["要確認"] = df_view["要確認"].fillna(False).astype(bool)
         sum_amount = int(pd.to_numeric(df_view["税込金額"], errors="coerce").fillna(0).sum())
@@ -5032,8 +4930,8 @@ if _section == "export":
             st.session_state["last_status"] = ("warning", "クリアしました。")
             st.rerun()
 
-    # 出力セクションからメインへ戻る動線（表記は「ホーム」に統一）
-    if st.button("ホーム", key="pro_back_to_input", width="stretch"):
+    # 出力セクションからメインへ戻る動線（表記は「メイン登録」に統一）
+    if st.button("メイン登録", key="pro_back_to_input", width="stretch"):
         st.session_state["pro_section"] = "input"
         st.rerun()
 
@@ -5043,7 +4941,7 @@ if _section == "export":
 if _section == "referral" and logged_in:
     render_referral_section()
 
-    if st.button("ホーム", key="pro_referral_back", width="stretch"):
+    if st.button("メイン登録", key="pro_referral_back", width="stretch"):
         st.session_state["pro_section"] = "input"
         st.rerun()
 
@@ -5143,10 +5041,19 @@ if _section == "account":
 
             st.markdown("**パスワード変更**")
             fix_auth_autocomplete()
-            with st.form("pro_pw_change_form"):
-                _pro_new_pw = st.text_input("新しいパスワード（8文字以上）", type="password", key="pro_new_pw")
-                _pro_new_pw2 = st.text_input("新しいパスワード（確認用）", type="password", key="pro_new_pw2")
-                _pro_pw_submit = st.form_submit_button("パスワードを変更する", width="stretch")
+            _pro_new_pw = st.text_input("新しいパスワード（8文字以上）", type="password", key="pro_new_pw")
+            _pro_new_pw2 = st.text_input("新しいパスワード（確認用）", type="password", key="pro_new_pw2")
+            _pro_pw_ready = (
+                len(str(_pro_new_pw or "")) >= 8 and _pro_new_pw == _pro_new_pw2
+            )
+            if _pro_new_pw and len(str(_pro_new_pw)) < 8:
+                st.caption("パスワードは8文字以上で設定してください。")
+            elif _pro_new_pw2 and _pro_new_pw != _pro_new_pw2:
+                st.caption("確認用パスワードが一致していません。")
+            _pro_pw_submit = st.button(
+                "パスワードを変更する", width="stretch",
+                disabled=not _pro_pw_ready, key="pro_pw_change_submit",
+            )
             if _pro_pw_submit:
                 if len(str(_pro_new_pw or "")) < 8:
                     st.warning("パスワードは8文字以上で設定してください。")
@@ -5160,14 +5067,15 @@ if _section == "account":
                         st.error(f"変更できませんでした：{auth_error_hint(exc)}")
 
             st.markdown("**メールアドレス変更**")
-            with st.form("pro_email_change_form"):
-                _pro_new_email = st.text_input(
-                    "新しいメールアドレス", placeholder="example@gmail.com",
-                    key="pro_new_email",
-                )
-                _pro_email_submit = st.form_submit_button(
-                    "確認メールを送る", width="stretch"
-                )
+            _pro_new_email = st.text_input(
+                "新しいメールアドレス", placeholder="example@gmail.com",
+                key="pro_new_email",
+            )
+            _pro_email_submit = st.button(
+                "確認メールを送る", width="stretch",
+                disabled="@" not in str(_pro_new_email or ""),
+                key="pro_email_change_submit",
+            )
             if _pro_email_submit:
                 if "@" not in str(_pro_new_email or ""):
                     st.warning("正しいメールアドレスを入力してください。")
@@ -5185,6 +5093,11 @@ if _section == "account":
                         st.error(f"変更できませんでした：{auth_error_hint(exc)}")
 
             st.markdown("**ご案内メール**")
+            st.caption(
+                "現在の設定：受け取る（保存済み）"
+                if st.session_state.get("pro_marketing_opt_in", False)
+                else "現在の設定：受け取らない（保存済み）"
+            )
             _marketing_now = st.toggle(
                 "使い方や新機能のご案内メールを受け取る",
                 value=bool(st.session_state.get("pro_marketing_opt_in", False)),
@@ -5365,6 +5278,6 @@ if _section == "account":
                     else:
                         st.error("パスコードが一致しません。")
 
-    if st.button("ホーム", key="pro_account_back", width="stretch"):
+    if st.button("メイン登録", key="pro_account_back", width="stretch"):
         st.session_state["pro_section"] = "input"
         st.rerun()

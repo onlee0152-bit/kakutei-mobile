@@ -721,6 +721,15 @@ def create_checkout_session(
     return CheckoutSessionResult(session_id=_text(_get(session, "id")), url=url)
 
 
+def _add_months(dt: datetime, months: int) -> datetime:
+    """月末を丸めながら月を加算する（次回課金日の目安表示用）。"""
+    month_index = dt.year * 12 + (dt.month - 1) + months
+    year, month = divmod(month_index, 12)
+    month += 1
+    day = min(dt.day, calendar.monthrange(year, month)[1])
+    return dt.replace(year=year, month=month, day=day)
+
+
 def confirmation_lines(
     plan: BillingPlan, *, start_at: Optional[datetime] = None
 ) -> tuple[str, ...]:
@@ -743,7 +752,14 @@ def confirmation_lines(
             lines.append(
                 f"初回料金 {plan.amount_jpy:,}円（税込）は、お申し込み時に課金されます。"
             )
-        lines.append(f"以後は{renewal}、同じ料金で自動更新・自動課金されます。")
+        if start_at is not None:
+            next_charge = _add_months(start_at, 1 if plan.interval == "month" else 12)
+            lines.append(
+                f"次回課金日は {format_jst_date(next_charge)} の予定です"
+                f"（以後{renewal}、同じ料金で自動更新・自動課金されます）。"
+            )
+        else:
+            lines.append(f"以後は{renewal}、同じ料金で自動更新・自動課金されます。")
         if plan.minimum_months:
             lines.append(
                 f"Standard月額プランは最低{plan.minimum_months}か月分の課金となります。"
@@ -757,6 +773,15 @@ def confirmation_lines(
             )
         lines.append(
             f"当社は更新課金日の{CHARGE_REMINDER_DAYS}日前に、課金予定をお知らせします。"
+        )
+        lines.append(
+            "解約手続き：ログイン後「アカウント・設定」内の契約管理"
+            "から解約を申請できます（メールや電話での解約手続きは不要です）。"
+        )
+        lines.append(
+            "決済事業者：Stripe（Stripe Japan株式会社）の決済システムを利用します。"
+            "クレジットカード等の決済手段は Stripe の安全な決済画面で登録され、"
+            "当社がカード番号を保持することはありません。"
         )
         return tuple(lines)
 
@@ -780,6 +805,12 @@ def confirmation_lines(
             "無料期間の終了日（課金日）に、選択したプランの料金が"
             "登録された決済手段へ自動で課金されます。"
         )
+    if start_at is not None:
+        _first = start_at + timedelta(days=plan.trial_days)
+        _next = _add_months(_first, 1 if plan.interval == "month" else 12)
+        lines.append(
+            f"次回課金日（2回目の課金）は {format_jst_date(_next)} の予定です。"
+        )
     lines.extend(
         [
             f"以後は{renewal}、同じ料金で自動更新・自動課金されます。",
@@ -795,6 +826,15 @@ def confirmation_lines(
             (
                 f"当社は解約期限（課金日の{CANCELLATION_DEADLINE_DAYS}日前）と"
                 f"課金日の{CHARGE_REMINDER_DAYS}日前に、課金予定をお知らせします。"
+            ),
+            (
+                "解約手続き：ログイン後「アカウント・設定」内の契約管理"
+                "から解約を申請できます（メールや電話での解約手続きは不要です）。"
+            ),
+            (
+                "決済事業者：Stripe（Stripe Japan株式会社）の決済システムを利用します。"
+                "クレジットカード等の決済手段は Stripe の安全な決済画面で登録され、"
+                "当社がカード番号を保持することはありません。"
             ),
         ]
     )
