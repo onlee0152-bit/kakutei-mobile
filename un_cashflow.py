@@ -1273,22 +1273,23 @@ _UN_THEME_CSS = """
        現在のステージ／パスワード変更／利用規約／ご契約／ログアウトの
        間隔が、個別マージンや区切り線でばらついていた（Kim指摘）。
        設定全体を1つのコンテナに入れ、直下の gap だけで間隔を決める。 */
-    /* gap だけだと、expander 等のレイアウトラッパー側マージンと
-       合算されて間隔がばらついた（ステージ→パスワード変更だけ
-       2-3px、他は17px）。gap を0にし、直下の全要素（要素コンテナ・
-       レイアウトラッパー問わず）の下マージン12pxだけでそろえる。 */
+    /* 間隔はコンテナの gap:12px だけで決める。直下要素（要素コンテナ・
+       レイアウトラッパー問わず）と内側ブロックのマージンは全て0にし、
+       合算でばらつかないようにする（ステージ→パスワード変更だけ
+       接していた Kim 指摘 2026-12-14）。マージン方式は要素コンテナの
+       表示形式次第で効かない場合があるため gap 方式にする。 */
     .st-key-un_settings_stack > [data-testid="stVerticalBlock"],
     .st-key-un_settings_stack > .stVerticalBlock,
     .st-key-un_settings_stack[data-testid="stVerticalBlock"],
     .st-key-un_settings_stack.stVerticalBlock {
-        gap: 0 !important;
+        gap: 12px !important;
     }
     .st-key-un_settings_stack > [data-testid="stVerticalBlock"] > *,
     .st-key-un_settings_stack > .stVerticalBlock > *,
     .st-key-un_settings_stack[data-testid="stVerticalBlock"] > *,
     .st-key-un_settings_stack.stVerticalBlock > * {
         margin-top: 0 !important;
-        margin-bottom: 12px !important;
+        margin-bottom: 0 !important;
     }
     .st-key-un_settings_stack > [data-testid="stVerticalBlock"] > *:last-child,
     .st-key-un_settings_stack > .stVerticalBlock > *:last-child,
