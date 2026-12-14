@@ -46,7 +46,7 @@ from un_common import (
     is_email_not_confirmed_error,
     is_rate_limit_error,
     MARKETING_EMAIL_CONSENT_LABEL,
-    STREAMLIT_UI_JA_JS,
+    page_language_script,
     TERMS_CONSENT_LABEL,
     legal_markdown,
     signup_consent_error,
@@ -73,6 +73,7 @@ from un_receipt import (
     analyze_receipts_parallel,
     build_journal_csv,
     build_store_category_hints,
+    inclusive_tax_amount,
     next_record_hash,
     normalize_receipt,
     receipt_to_record,
@@ -117,7 +118,9 @@ from un_session import (
     read_cookies,
     read_text_cookie,
     refresh_from_cookie,
+    pop_recovery_done_note,
     render_pending_deletes,
+    render_recovery_password_form,
     write_text_cookie,
 )
 
@@ -650,6 +653,12 @@ _PRO_THEME_CSS = """
     }
 
     /* --- 入口（ログイン主役＋新規会員登録ボタン） --- */
+    .pro-entry-lead {
+        text-align: center;
+        color: #5A5248;
+        font-size: 0.92rem;
+        margin: 2px 0 12px;
+    }
     .pro-entry-heading {
         font-size: 1.15rem;
         font-weight: 800;
@@ -1022,7 +1031,7 @@ _PRO_THEME_CSS = """
     }
     /* --- メイン画面のボタン統一（st.button 側） ---
        出力＝1次（濃い塗り）、状態ゾーンの再試行と各セクションの
-       「メイン登録」＝2次（白＋線）。高さ 3.5rem・角丸 14px で
+       「ホーム」＝2次（白＋線）。高さ 3.5rem・角丸 14px で
        アップローダのボタンとそろえる。 */
     .st-key-pro_goto_export button {
         min-height: 3.6rem;
@@ -1999,6 +2008,11 @@ def render_email_confirmation_pending() -> None:
         "レシートを撮るだけで経費データに。撮影 → 読み取り → 出力（CSV）まで、"
         f"FREEは月{FREE_MONTHLY_LIMIT}件まで無料・カード登録不要です。"
     )
+    st.markdown(
+        '<div class="pro-entry-lead">レシートを撮るだけで経費データに。'
+        "月150件まで無料です。</div>",
+        unsafe_allow_html=True,
+    )
     if pending_referral_code():
         st.caption("友達紹介の招待コードは覚えています。確認後にログインすると受け付けます。")
 
@@ -2831,6 +2845,7 @@ def load_records_from_un(email: str) -> list[dict]:
         return []
     records = []
     for r in rows:
+        _rate = parse_yen(r.get("tax_rate")) or 10
         records.append(
             {
                 "日付": str(r.get("tx_date") or "")[:10],
@@ -2839,23 +2854,26 @@ def load_records_from_un(email: str) -> list[dict]:
                 "税込金額": parse_yen(r.get("amount")),
                 # 税率・消費税額・登録番号・支払方法は保存列から復元する。
                 # 列が無い旧データは10%前提で消費税額を逆算する。
-                "税率(%)": parse_yen(r.get("tax_rate")) or 10,
+                "税率(%)": _rate,
                 "消費税額": (
                     parse_yen(r.get("tax_amount"))
-                    or round(parse_yen(r.get("amount")) * 10 / 110)
+                    or inclusive_tax_amount(r.get("amount"), _rate)
                 ),
-                "インボイス番号": str(r.get("invoice_no") or ""),
-                "支払方法": str(r.get("payment_method") or ""),
+                "インボイス番号": clean_text(r.get("invoice_no")),
+                "支払方法": clean_text(r.get("payment_method")),
                 "摘要・品目": str(r.get("memo") or ""),
                 "画像ファイル名": "",
                 "_row_hash": str(r.get("row_hash") or ""),
                 "_created_at": str(r.get("created_at") or ""),
             }
         )
+    for _rec in records:
+        for _col in ("支払方法", "インボイス番号"):
+            _rec[_col] = clean_text(_rec.get(_col))
     return records
 
 
-def ensure_records_loaded():
+def ensure_records_loaded(force: bool = False):
     """ログイン済みで画面が空のとき、クラウドから明細を一度だけ復元する。
     これがないとリロードのたびに一覧と無料お試しカウントが 0 に戻る。"""
     email = normalize_email(st.session_state.get("un_sync_email", ""))
@@ -2866,16 +2884,21 @@ def ensure_records_loaded():
     # フラグだけ残ると、UN 側には明細があるのに単体版は 0 件のまま
     # セッション中ずっと固まるため、少し待って再試行できるようにする。
     attempted_at = float(st.session_state.get(flag_key) or 0)
-    if st.session_state.get("records"):
+    if not force and st.session_state.get("records"):
         return
-    if attempted_at and time.time() - attempted_at < 60:
+    if not force and attempted_at and time.time() - attempted_at < 60:
         return
     st.session_state[flag_key] = time.time()
     try:
         loaded = load_records_from_un(email)
     except Exception as exc:
+        st.session_state["records_load_error"] = (
+            "クラウドの明細を読み込めませんでした。通信状態を確認して、"
+            "「クラウドの明細を読み込み直す」を押してください。"
+        )
         st.session_state["last_status"] = ("warning", f"クラウドのデータ読込に失敗しました: {exc}")
         return
+    st.session_state.pop("records_load_error", None)
     if loaded:
         st.session_state["records"] = loaded
         st.session_state["export_dirty"] = True
@@ -3148,15 +3171,16 @@ def render_member_login_form(
     if st.checkbox("パスワードを忘れた方", key=f"{form_key}_reset_toggle"):
         st.caption(
             "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
-            "メール内のリンクを開くと自動でログインします。そのまま、"
-            "「アカウント・設定」の「パスワード変更」から新しいパスワードに変えてください。"
+            "メール内のリンクを開くと、新しいパスワードを決める画面が開きます。"
         )
+        if u_mail:
+            st.caption(f"送信先：{u_mail}（別のアドレスに送る場合は下に入力）")
         reset_mail = st.text_input(
-            "再設定メールを送るアドレス",
+            "別のアドレスに送る場合のみ入力",
             placeholder="example@gmail.com",
             key=f"{form_key}_reset_mail",
-            value=u_mail or "",
-        )
+            value="",
+        ) or u_mail
         if st.button("再設定メールを送る", key=f"{form_key}_reset_send", width="stretch"):
             if "@" not in str(reset_mail or ""):
                 st.warning("正しいメールアドレスを入力してください。")
@@ -3739,6 +3763,16 @@ elif st.session_state.get("pro_pending_email_confirmation"):
     render_email_confirmation_pending()
     st.stop()
 
+render_recovery_password_form(
+    un_change_password,
+    st.session_state.get("un_access_token", ""),
+    "pro",
+    auth_error_hint,
+)
+_recovery_note = pop_recovery_done_note("pro")
+if _recovery_note:
+    st.success(_recovery_note)
+
 if st.session_state.pop("_pro_booting", False):
     with st.spinner("前回の明細を読み込んでいます…"):
         ensure_records_loaded()
@@ -3985,14 +4019,14 @@ def render_keep_images_toggle():
 def render_keep_images_status():
     """出力タブ用：画像同梱の現在状態だけを表示する（設定は登録タブで行う）。"""
     if st.session_state["keep_images"]:
-        st.caption("画像同梱：オン（設定はメイン登録の「3 出力」）")
+        st.caption("画像同梱：オン（設定はホームの「3 出力」）")
     else:
-        st.caption("画像同梱：オフ（設定はメイン登録の「3 出力」）")
+        st.caption("画像同梱：オフ（設定はホームの「3 出力」）")
         if st.session_state["records"]:
             _help_expander(
                 "画像同梱について",
                 "今回の画像は保存されていません。"
-                "次回はメイン登録の「3 出力」で「画像もZIPに同梱する」をオンにしてから撮影してください。",
+                "次回はホームの「3 出力」で「画像もZIPに同梱する」をオンにしてから撮影してください。",
             )
 
 
@@ -4279,7 +4313,7 @@ def render_status_zone() -> None:
     total = len(st.session_state["records"])
     used = monthly_used()
     # 段階ラベルは全段階ともブロックの外（上）にそろえる
-    st.markdown(_step_label(2, "状態"), unsafe_allow_html=True)
+    st.markdown(_step_label(2, "読み取り"), unsafe_allow_html=True)
     with st.container(key="pro_status_zone"):
         limit = current_monthly_limit()
         remaining = max(limit - used, 0)
@@ -4316,6 +4350,11 @@ def render_status_zone() -> None:
         )
         if total == 0:
             st.caption("まだレシートがありません。上の「撮影」から1枚目を登録しましょう。")
+        if st.session_state.get("records_load_error"):
+            st.error(st.session_state["records_load_error"])
+        if st.button("クラウドの明細を読み込み直す", key="pro_reload_records"):
+            ensure_records_loaded(force=True)
+            st.rerun()
         if status.get("ok"):
             st.markdown(f"**読み取り完了：{status['ok']} 件を登録しました**")
             if status.get("detail"):
@@ -4423,7 +4462,7 @@ def _apply_aria_labels() -> None:
         """,
         height=0,
     )
-    components.html(STREAMLIT_UI_JA_JS, height=0)
+    components.html(page_language_script(), height=0)
 
 
 def _drawer_outside_tap() -> None:
@@ -4495,7 +4534,7 @@ if logged_in and st.session_state.get("pro_invite_open"):
 if st.session_state.get("pro_menu_open"):
     _drawer_outside_tap()
     with st.container(key="pro_menu"):
-        if st.button("メイン登録", key="pro_menu_input", width="stretch"):
+        if st.button("ホーム", key="pro_menu_input", width="stretch"):
             st.session_state["pro_section"] = "input"
             st.session_state["pro_menu_open"] = False
             st.rerun()
@@ -4698,7 +4737,7 @@ if _section == "export":
             unsafe_allow_html=True,
         )
         render_keep_images_status()
-        st.info("データがありません。メイン登録でレシートを撮ると、ここに出力できます。")
+        st.info("データがありません。ホームでレシートを撮ると、ここに出力できます。")
     else:
         visible_records = [
             {key: value for key, value in rec.items() if not str(key).startswith("_")}
@@ -4930,8 +4969,8 @@ if _section == "export":
             st.session_state["last_status"] = ("warning", "クリアしました。")
             st.rerun()
 
-    # 出力セクションからメインへ戻る動線（表記は「メイン登録」に統一）
-    if st.button("メイン登録", key="pro_back_to_input", width="stretch"):
+    # 出力セクションからメインへ戻る動線（表記は「ホーム」に統一）
+    if st.button("ホーム", key="pro_back_to_input", width="stretch"):
         st.session_state["pro_section"] = "input"
         st.rerun()
 
@@ -4941,7 +4980,7 @@ if _section == "export":
 if _section == "referral" and logged_in:
     render_referral_section()
 
-    if st.button("メイン登録", key="pro_referral_back", width="stretch"):
+    if st.button("ホーム", key="pro_referral_back", width="stretch"):
         st.session_state["pro_section"] = "input"
         st.rerun()
 
@@ -5278,6 +5317,6 @@ if _section == "account":
                     else:
                         st.error("パスコードが一致しません。")
 
-    if st.button("メイン登録", key="pro_account_back", width="stretch"):
+    if st.button("ホーム", key="pro_account_back", width="stretch"):
         st.session_state["pro_section"] = "input"
         st.rerun()

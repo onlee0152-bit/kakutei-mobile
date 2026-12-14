@@ -51,7 +51,7 @@ from un_common import (
     is_rate_limit_error,
     is_missing,
     MARKETING_EMAIL_CONSENT_LABEL,
-    STREAMLIT_UI_JA_JS,
+    page_language_script,
     TERMS_CONSENT_LABEL,
     legal_markdown,
     signup_consent_error,
@@ -110,7 +110,9 @@ from un_session import (
     read_cookies,
     read_text_cookie,
     refresh_from_cookie,
+    pop_recovery_done_note,
     render_pending_deletes,
+    render_recovery_password_form,
     write_text_cookie,
 )
 from un_referral import (
@@ -258,10 +260,32 @@ _UN_THEME_CSS = """
         color: var(--text-main) !important;
         -webkit-text-fill-color: var(--text-main) !important;
     }
+    /* 上部余白を徹底的に詰める（Kim繰り返し指摘）。
+       Streamlit既定は stMainBlockContainer に padding-top:6rem が付き、
+       .block-container だけでは新版で負けるため両方を明示的に潰す。
+       高さ0のコンポーネントiframe（セッション復元・スクロール等）も
+       要素として縦gapを生むので表示自体を消す。 */
+    [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"],
+    [data-testid="stMainBlockContainer"],
     .block-container {
         max-width: 680px !important;
-        margin-inline: auto !important;
-        padding: 0 1.25rem 1.6rem !important;
+        margin: 0 auto !important;
+        padding-top: 0.35rem !important;
+        padding-left: 1.25rem !important;
+        padding-right: 1.25rem !important;
+    }
+    [data-testid="stAppViewContainer"] > section,
+    [data-testid="stMain"] {
+        padding-top: 0 !important;
+        margin-top: 0 !important;
+    }
+    [data-testid="stElementContainer"]:has(> iframe[height="0"]),
+    [data-testid="stElementContainer"]:has(iframe[style*="height: 0px"]),
+    [data-testid="stCustomComponentV1"]:has(> iframe[height="0"]) {
+        display: none !important;
+        height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
     }
     [data-testid="stAppViewContainer"] input,
     [data-testid="stAppViewContainer"] textarea,
@@ -271,7 +295,7 @@ _UN_THEME_CSS = """
     /* 縦のリズムはレシー撮ると同じく均一に詰める（余白は最小限）。 */
     .block-container > [data-testid="stVerticalBlock"],
     .block-container > div > [data-testid="stVerticalBlock"] {
-        gap: 0.85rem !important;
+        gap: 0.6rem !important;
     }
 
     /* ==========================================
@@ -1193,7 +1217,7 @@ _UN_THEME_CSS = """
         letter-spacing: 0.34em;
         text-indent: 0.34em;
         color: var(--gold-bright);
-        margin: 18px 0 2px;
+        margin: 2px 0 2px;
     }
     .un-entry-subtitle {
         text-align: center;
@@ -1211,6 +1235,8 @@ _UN_THEME_CSS = """
     .st-key-un_topbar {
         position: relative;
         z-index: 999995;
+        margin: 0 !important;
+        padding: 0 !important;
     }
     .st-key-un_topbar [data-testid="stHorizontalBlock"] {
         flex-wrap: nowrap !important;
@@ -3043,7 +3069,7 @@ def fix_auth_autocomplete():
 
 
 fix_auth_autocomplete()
-components.html(STREAMLIT_UI_JA_JS, height=0)
+components.html(page_language_script(), height=0)
 
 
 def parse_smartpay_screenshot(img_bytes: bytes) -> list[dict]:
@@ -3983,8 +4009,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
       with st.expander("パスワードを忘れた方"):
           st.caption(
               "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
-              "メール内のリンクを開くと自動でログインします。そのまま「設定」の"
-              "「パスワード変更」から新しいパスワードに変えてください"
+              "メール内のリンクを開くと、新しいパスワードを決める画面が開きます"
               "（パスワードを覚えていなくても大丈夫です）。"
           )
           _reset_email = st.text_input(
@@ -4005,6 +4030,16 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
     with st.expander("利用規約・プライバシー・解約条件"):
         st.markdown(legal_markdown())
     st.stop()
+
+render_recovery_password_form(
+    sb_change_password,
+    st.session_state.get("access_token", ""),
+    "un",
+    auth_error_hint,
+)
+_recovery_note = pop_recovery_done_note("un")
+if _recovery_note:
+    st.success(_recovery_note)
 
 current_email = st.session_state["user_email"]
 is_admin = current_email in get_admin_emails()
