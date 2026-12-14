@@ -51,11 +51,12 @@ def test_topbars_stay_above_drawers():
 
 
 def test_settings_items_share_one_gap():
-    # 設定全体が1コンテナに入り、直下要素の下マージン12pxだけで間隔が決まる
-    # （gap合算でステージ→パスワード変更だけ2-3pxになっていたため gap は0）
+    # 設定全体が1コンテナに入り、gap:12px だけで間隔が決まる
+    # （直下要素・内側ブロックのマージンは0にして合算を防ぐ。
+    #  ステージ→パスワード変更だけ接していた Kim 指摘の再発防止）
     assert 'with st.container(key="un_settings_stack"):' in UN
-    assert "gap: 0 !important" in UN
-    assert "margin-bottom: 12px !important" in UN
+    assert "gap: 12px !important" in UN
+    assert "margin-bottom: 0 !important" in UN
     # expander のレイアウトラッパーも含め直下全要素が対象
     assert '.st-key-un_settings_stack > [data-testid="stVerticalBlock"] > *' in UN
     # 個別マージン（ステージ帯・見出し・アカウント行）は打ち消す
