@@ -359,7 +359,9 @@ class MembershipKindTest(unittest.TestCase):
 
     def test_monitor_note(self):
         self.assertEqual(membership_portal_note("monitor"), MONITOR_PORTAL_NOTE)
-        self.assertEqual(MONITOR_PORTAL_NOTE, "モニター特別枠としてご利用中です（Stripe決済不要）")
+        self.assertIn("モニター特別枠としてご利用中です（Stripe決済不要）", MONITOR_PORTAL_NOTE)
+        self.assertIn("自動で有料プランへ移行", MONITOR_PORTAL_NOTE)
+        self.assertIn("期限は設定されておらず", MONITOR_PORTAL_NOTE)
         self.assertEqual(membership_portal_note("stripe"), "")
         self.assertEqual(membership_portal_note("free"), "")
 

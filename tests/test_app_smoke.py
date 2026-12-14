@@ -718,7 +718,7 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         text = _ui_text(at)
 
         # メール確認・ログイン済みの無料ユーザーのステータス
-        self.assertIn("FREE 今月残り 150/150 件", text)
+        self.assertIn("今月の使用 0/150 件（残り 150 件）", text)
         self.assertIn("レシー撮る", text)
         self.assertNotIn("撮るだけ確定申告 Pro", text)
         self.assertNotIn("UNログイン", text)
@@ -944,9 +944,9 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertEqual(1, len(at.data_editor))
         self.assertEqual([], list(at.file_uploader))
 
-        # 出力セクションの「ホーム」でメインへ戻れる（表記統一）
+        # 出力セクションの「メイン登録」でメインへ戻れる（表記統一）
         self.assertNotIn("撮影に戻る", [b.label for b in at.button])
-        next(b for b in at.button if b.label == "ホーム").click().run()
+        next(b for b in at.button if b.label == "メイン登録").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
@@ -963,7 +963,7 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertNotIn("✕ 閉じる", labels)
         # ドロワーが開いている間は上部バーの招待が消える
         self.assertNotIn("招待", labels)
-        self.assertIn("ホーム", labels)
+        self.assertIn("メイン登録", labels)
         self.assertIn("アカウント・設定", labels)
         # 出力はドロワーの行に入れない（「出力」ボタンはメイン画面の
         # 基本動線の1つだけ）
@@ -990,7 +990,7 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         self.assertFalse(at.session_state["pro_menu_open"])
         labels = [b.label for b in at.button]
-        self.assertNotIn("ホーム", labels)
+        self.assertNotIn("メイン登録", labels)
         self.assertNotIn("アカウント・設定", labels)
         self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
@@ -1007,16 +1007,16 @@ class ProMenuNavTest(_AppSmokeBase):
         )
         self.assertEqual([], list(at.file_uploader))
 
-        # アカウント画面の「ホーム」でもメインへ戻れる（表記統一）
+        # アカウント画面の「メイン登録」でもメインへ戻れる（表記統一）
         self.assertNotIn("メインに戻る", [b.label for b in at.button])
-        next(b for b in at.button if b.label == "ホーム").click().run()
+        next(b for b in at.button if b.label == "メイン登録").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
 
-        # メニューから「ホーム」へも戻れる
+        # メニューから「メイン登録」へも戻れる
         next(b for b in at.button if b.label == "メニュー").click().run()
-        next(b for b in at.button if b.label == "ホーム").click().run()
+        next(b for b in at.button if b.label == "メイン登録").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
@@ -1064,10 +1064,16 @@ class UnIntegratedProTest(_AppSmokeBase):
     def test_zip_toggle_is_remembered_in_session(self):
         at = self._run()
         toggle = next(t for t in at.toggle if t.label == "画像もZIPに同梱する")
-        self.assertFalse(toggle.value)
-        self.assertFalse(at.session_state["un_keep_images"])
+        # レシー撮ると初期値をそろえ、画像同梱はオンが既定
+        self.assertTrue(toggle.value)
+        self.assertTrue(at.session_state["un_keep_images"])
 
-        toggle.set_value(True).run()
+        toggle.set_value(False).run()
+        self.assertEqual([], list(at.exception))
+        self.assertFalse(at.session_state["un_keep_images"])
+        next(
+            t for t in at.toggle if t.label == "画像もZIPに同梱する"
+        ).set_value(True).run()
         self.assertEqual([], list(at.exception))
         self.assertTrue(at.session_state["un_keep_images"])
 
@@ -1466,7 +1472,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertIn("確認メールを送信しました", text)
         self.assertIn("既に登録済みの場合はメールは届きません", text)
         self.assertIn("ログインをお試しください", text)
-        self.assertNotIn("FREE 今月残り 150/150 件", text)
+        self.assertNotIn("今月の使用 0/150 件（残り 150 件）", text)
         self.assertEqual([], list(at.file_uploader))
 
     def test_short_password_is_rejected_and_nothing_is_stored(self):
@@ -1492,7 +1498,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         # メールを覚えているだけでは使用権を渡さない。ログイン入口へ戻す。
-        self.assertNotIn("FREE 今月残り 150/150 件", text)
+        self.assertNotIn("今月の使用 0/150 件（残り 150 件）", text)
         self.assertEqual([], list(at.file_uploader))
         self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
         self.assertNotIn("pro_free_mail", [ti.key for ti in at.text_input])
@@ -1905,7 +1911,7 @@ class ProMonthlyFreeLimitTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", self._free_state(150, _jst_month()))
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("FREE 今月残り 0/150 件", text)
+        self.assertIn("今月の使用 150/150 件（残り 0 件）", text)
         self.assertIn("今月のFREE（月150件）に達しました", text)
         # 上限に達した月は、撮影・選択の口を出さない
         self.assertEqual([], list(at.file_uploader))
@@ -1915,7 +1921,7 @@ class ProMonthlyFreeLimitTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", self._free_state(10, _jst_month()))
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("FREE 今月残り 140/150 件", text)
+        self.assertIn("今月の使用 10/150 件（残り 140 件）", text)
         self.assertNotIn("今月のFREE（月150件）に達しました", text)
         self.assertTrue(len(at.file_uploader) > 0)
 
@@ -1923,7 +1929,7 @@ class ProMonthlyFreeLimitTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", self._free_state(150, _jst_month(-1)))
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("FREE 今月残り 150/150 件", text)
+        self.assertIn("今月の使用 0/150 件（残り 150 件）", text)
         self.assertNotIn("今月のFREE（月150件）に達しました", text)
         self.assertTrue(len(at.file_uploader) > 0)
 

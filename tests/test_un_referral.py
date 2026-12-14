@@ -187,10 +187,10 @@ class MonthlyLimitTest(unittest.TestCase):
         self.assertEqual(count_registered_this_month(rows, NOW), 3)
 
     def test_status_texts(self):
-        self.assertEqual(monthly_status_text(120), "FREE 今月残り 30/150 件")
+        self.assertEqual(monthly_status_text(120), "FREE 今月の使用 120/150 件（残り 30 件）")
         self.assertEqual(
             monthly_status_text(0, suffix=" ・ UN自動同期中"),
-            "FREE 今月残り 150/150 件 ・ UN自動同期中",
+            "FREE 今月の使用 0/150 件（残り 150 件） ・ UN自動同期中",
         )
         self.assertEqual(monthly_free_badge_text(), "FREE ・ 月150件まで")
         self.assertIn("月150件", monthly_limit_reached_text())

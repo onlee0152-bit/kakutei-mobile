@@ -56,7 +56,7 @@ class InspectionFixesTest(unittest.TestCase):
         self.assertIn("画像もZIPに同梱する（撮影前にオン）", self.pro)
 
     def test_status_rows_not_duplicated(self):
-        self.assertIn('rows = [("今月"', self.pro)
+        self.assertIn('rows = [("今月の使用量"', self.pro)
         self.assertNotIn('("残り",', self.pro)
         self.assertIn("累計登録", self.pro)
 
