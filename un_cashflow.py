@@ -242,6 +242,12 @@ _UN_THEME_CSS = """
     #MainMenu,
     footer {
         display: none !important;
+        height: 0 !important;
+        min-height: 0 !important;
+        max-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
     }
     /* 画面切替時のフェード（stale 要素の薄表示）をなくし、すぐ切り替える */
     [data-stale="true"], [data-testid="stElementContainer"][data-stale="true"] {
@@ -270,14 +276,30 @@ _UN_THEME_CSS = """
     .block-container {
         max-width: 680px !important;
         margin: 0 auto !important;
-        padding-top: 0.35rem !important;
+        padding-top: 0 !important;
         padding-left: 1.25rem !important;
         padding-right: 1.25rem !important;
     }
+    [data-testid="stAppViewContainer"],
     [data-testid="stAppViewContainer"] > section,
-    [data-testid="stMain"] {
+    [data-testid="stMain"],
+    [data-testid="stMain"] > div {
         padding-top: 0 !important;
         margin-top: 0 !important;
+        top: 0 !important;
+    }
+    @media (max-width: 640px) {
+        [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"],
+        [data-testid="stMainBlockContainer"],
+        .block-container {
+            padding-top: 0 !important;
+            padding-left: 0.75rem !important;
+            padding-right: 0.75rem !important;
+        }
+        .block-container > [data-testid="stVerticalBlock"],
+        .block-container > div > [data-testid="stVerticalBlock"] {
+            gap: 0.45rem !important;
+        }
     }
     [data-testid="stElementContainer"]:has(> iframe[height="0"]),
     [data-testid="stElementContainer"]:has(iframe[style*="height: 0px"]),
@@ -1217,7 +1239,8 @@ _UN_THEME_CSS = """
         letter-spacing: 0.34em;
         text-indent: 0.34em;
         color: var(--gold-bright);
-        margin: 2px 0 2px;
+        margin: 0;
+        line-height: 1.05;
     }
     .un-entry-subtitle {
         text-align: center;
@@ -1236,6 +1259,12 @@ _UN_THEME_CSS = """
         position: relative;
         z-index: 999995;
         margin: 0 !important;
+        padding: 2px 0 0 !important;
+        line-height: 1 !important;
+    }
+    .st-key-un_topbar [data-testid="stElementContainer"],
+    .st-key-un_topbar [data-testid="stMarkdownContainer"] {
+        margin: 0 !important;
         padding: 0 !important;
     }
     .st-key-un_topbar [data-testid="stHorizontalBlock"] {
@@ -1250,11 +1279,14 @@ _UN_THEME_CSS = """
         font-size: 17px;
         font-weight: 700;
         letter-spacing: 0.30em;
+        line-height: 1;
+        margin: 0;
+        padding: 0;
         color: var(--gold-bright);
         white-space: nowrap;
     }
     .st-key-un_topbar [data-testid="stButton"] button {
-        min-height: 38px !important;
+        min-height: 44px !important;
         padding: 4px 8px !important;
         background: var(--bg-card) !important;
         border: 1px solid rgba(200, 169, 107, 0.38) !important;
