@@ -188,6 +188,51 @@ def make_row_hash(date_str: str, flow_type: str, store, amount, seq: int = 0) ->
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def assign_edited_record_hashes(previous: list, current: list) -> list:
+    """編集後の行へ、元の行の _row_hash/_created_at を内容で対応付ける。
+
+    以前は行番号で対応付けていたため、途中の行を削除すると後ろの行が
+    削除した行のハッシュを引き継ぎ、クラウドでは別の行が消えて
+    削除したはずの行が残った（2026-12-14 再検収）。まず内容が完全に
+    一致する行同士を対応付け（削除・並び替えに強い）、残りは編集された
+    行として順番に対応付ける。対応が付かなかった元の行が削除対象になる。
+    """
+    def _key(rec):
+        return (
+            str(rec.get("日付") or ""),
+            clean_text(rec.get("取引先・店名")).lower(),
+            parse_yen(rec.get("税込金額")),
+            clean_text(rec.get("勘定科目")),
+            clean_text(rec.get("摘要・品目")),
+        )
+
+    pool = [r for r in (previous or []) if isinstance(r, dict)]
+    unmatched_current = []
+    for rec in current or []:
+        if not isinstance(rec, dict):
+            continue
+        match = next((r for r in pool if _key(r) == _key(rec)), None)
+        if match is None:
+            unmatched_current.append(rec)
+            continue
+        pool.remove(match)
+        if match.get("_row_hash"):
+            rec["_row_hash"] = match["_row_hash"]
+        if match.get("_created_at"):
+            rec["_created_at"] = match["_created_at"]
+        if not rec.get("画像ファイル名") and match.get("画像ファイル名"):
+            rec["画像ファイル名"] = match["画像ファイル名"]
+    # 内容が変わった行は、残った元の行と順番に対応付ける（編集として PATCH）。
+    for rec, match in zip(unmatched_current, pool):
+        if match.get("_row_hash"):
+            rec["_row_hash"] = match["_row_hash"]
+        if match.get("_created_at"):
+            rec["_created_at"] = match["_created_at"]
+        if not rec.get("画像ファイル名") and match.get("画像ファイル名"):
+            rec["画像ファイル名"] = match["画像ファイル名"]
+    return current
+
+
 def records_signature(records: list) -> str:
     """画面レコードの内容指紋。中身が変わっていなければ同じ値になる。
 
@@ -1806,7 +1851,8 @@ LEGAL_SECTIONS = (
 6. アカウント登録は、確認メールのリンクを開いてメールアドレスの確認が完了した時点で完了し、確認が完了するまでは本サービスを利用できません。アカウント（メールアドレス・パスワード）の管理はご自身の責任で行ってください。第三者への貸与・譲渡はできません。
 7. 法令または公序良俗に反する利用、他者の権利を侵害する利用、当社の運営を妨げる行為を禁止します。
 8. 本サービスの内容は、予告なく変更・中断・終了することがあります。これにより生じた損害について、当社は故意または重過失がある場合を除き責任を負いません。
-9. 本規約は日本法に準拠します。""",
+9. 本規約は日本法に準拠します。
+（2026年12月14日 制定・改定）""",
     ),
     (
         "プライバシーポリシー",
@@ -1814,11 +1860,11 @@ LEGAL_SECTIONS = (
 
 - アカウント情報（メールアドレス）と、ご本人が入力・撮影したレシート画像および収支データ：アカウントに紐づけて当社のデータベース（Supabase）に保存します。ログインすると端末を変えても復元できます。
 - お支払い情報：ウェブ決済は Stripe が、アプリストア内課金は各ストアが処理し、カード番号そのものを当社が保持することはありません。
-- レシート画像の読み取りには AI 解析サービスを利用します。解析に必要な範囲でのみ画像を送信します。
+- レシート画像の読み取りには Google Gemini（Google LLC が提供する AI 解析サービス、米国）を利用します。解析に必要な範囲でのみ画像を送信します。
 - 取得した情報は、本サービスの提供・改善のためにのみ利用し、法令に基づく場合を除き第三者に提供しません。
 - 使い方や新機能のご案内メールは、登録時に同意いただいた方にのみ送信します。同意はいつでも撤回（配信停止）できます。確認メールや課金前のお知らせなど、契約・取引上必要なメールは、同意の有無にかかわらず送信します。
 - 個人情報の開示・訂正・削除のご請求や、その他のお問い合わせは info@onleeone.com（メール）までご連絡ください。退会時にアカウントと紐づくデータを削除します。
-- 委託先：データベース・認証に Supabase、決済に Stripe、レシート読み取りに AI 解析サービスを利用します。これらの事業者のサーバーは日本国外に所在する場合があります。当社は、アクセス制限等の安全管理措置を講じ、委託先を適切に監督します。
+- 委託先：データベース・認証に Supabase、決済に Stripe、レシート読み取りに Google Gemini（Google LLC、米国）を利用します。これらの事業者のサーバーは日本国外（米国等）に所在する場合があります。当社は、アクセス制限等の安全管理措置を講じ、委託先を適切に監督します。
 - 本ポリシーは2026年12月14日に改定しました。""",
     ),
     (

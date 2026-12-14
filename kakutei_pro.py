@@ -38,6 +38,7 @@ from un_common import (
     classify_cf_attribute,
     clean_text,
     classify_membership,
+    assign_edited_record_hashes,
     dedupe_row_hashes,
     email_confirmation_state,
     ios_download_note,
@@ -3146,7 +3147,7 @@ def render_member_login_form(
     if st.checkbox("パスワードを忘れた方", key=f"{form_key}_reset_toggle"):
         st.caption(
             "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
-            "メール内のリンクを開くとログインできるようになります。その後、"
+            "メール内のリンクを開くと自動でログインします。そのまま、"
             "「アカウント・設定」の「パスワード変更」から新しいパスワードに変えてください。"
         )
         reset_mail = st.text_input(
@@ -4065,6 +4066,31 @@ def _register_prepared(prep: dict, parsed: dict) -> dict:
     )
 
     row = receipt_to_record(parsed, image_filename=img_filename)
+    # 同じ日付・店名・金額が既にある場合は二重登録とみなして登録しない
+    # （再撮影・再取込で同じ明細が2件になるのを防ぐ。2026-12-14 再検収）。
+    # 本当に同額を同日に2回買った場合は、出力の表で手入力で追加できる。
+    _dup_key = (
+        normalize_date(row["日付"], default=""),
+        clean_text(row["取引先・店名"]).lower(),
+        parse_yen(row["税込金額"]),
+    )
+    if any(
+        isinstance(rec, dict)
+        and (
+            normalize_date(rec.get("日付"), default=""),
+            clean_text(rec.get("取引先・店名")).lower(),
+            parse_yen(rec.get("税込金額")),
+        )
+        == _dup_key
+        for rec in st.session_state["records"]
+    ):
+        st.session_state["processed_hashes"].add(prep["digest"])
+        st.session_state["last_status"] = (
+            "warning",
+            f"同じ明細（{row['日付']} / {row['取引先・店名']} / ¥{parse_yen(row['税込金額']):,}）"
+            "がすでにあるため、二重登録を避けて登録しませんでした。",
+        )
+        return None
     row["_row_hash"] = next_record_hash(
         st.session_state["records"], row["日付"], row["取引先・店名"], row["税込金額"]
     )
@@ -4178,6 +4204,8 @@ def _settle_ocr_batch(preps, results) -> None:
             _remember_ocr_failure(prep, busy=False)
             continue
         _forget_ocr_failure(prep["digest"])
+        if row is None:
+            continue  # 二重登録として登録しなかった分
         rows_to_sync.append(row)
         successes.append(row)
     un_note = _sync_rows_to_un(rows_to_sync)
@@ -4313,6 +4341,12 @@ def _register_one_prep(prep: dict) -> None:
     """準備済み1件を読み取って登録し、状態ゾーンに結果を置く（失敗は例外）。"""
     parsed = analyze_receipt(prep["payload_bytes"], mime_type=prep["mime_type"])
     row = _register_prepared(prep, parsed)
+    if row is None:
+        st.session_state["ocr_status"] = {
+            "ok": 0,
+            "detail": "同じ明細がすでにあるため、二重登録を避けて登録しませんでした。",
+        }
+        return
     un_note = _sync_rows_to_un([row])
     review_note = "（科目は要確認：出力で直せます）" if row.get("要確認") else ""
     st.session_state["ocr_status"] = {
@@ -4737,14 +4771,9 @@ if _section == "export":
         if not edited.equals(df_view):
             previous = st.session_state["records"]
             new_records = edited.to_dict(orient="records")
-            for index, rec in enumerate(new_records):
-                if index < len(previous) and isinstance(previous[index], dict):
-                    if previous[index].get("_row_hash"):
-                        rec["_row_hash"] = previous[index]["_row_hash"]
-                    if previous[index].get("_created_at"):
-                        rec["_created_at"] = previous[index]["_created_at"]
-                    if not rec.get("画像ファイル名") and previous[index].get("画像ファイル名"):
-                        rec["画像ファイル名"] = previous[index]["画像ファイル名"]
+            # 行番号ではなく内容で対応付ける（途中の行削除で後ろの行が
+            # 削除行のハッシュを引き継ぎ、クラウドで別の行が消えるのを防ぐ）。
+            assign_edited_record_hashes(previous, new_records)
 
             # クラウド（un_transactions）へ差分を反映
             try:

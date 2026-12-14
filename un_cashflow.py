@@ -1363,7 +1363,13 @@ _UN_THEME_CSS = """
     /* ゲスト体験（サンプル） */
     .un-guest-card { background: var(--bg-card); border: 1px solid rgba(200,169,107,.35);
         border-radius: 16px; padding: 18px; margin: 12px 0;
-        min-height: 196px; box-sizing: border-box; }
+        height: 232px; box-sizing: border-box; overflow: hidden;
+        display: flex; flex-direction: column; }
+    .un-guest-card .un-guest-value { margin-top: auto; }
+    /* 押せないボタン（体験の「戻る」等）は見た目でも分かるよう薄くする */
+    [data-testid="stButton"] button:disabled,
+    [data-testid="stFormSubmitButton"] button:disabled {
+        opacity: .35 !important; filter: grayscale(.6); cursor: not-allowed !important; }
     .un-guest-kicker { font-size: .82rem; letter-spacing: .14em; color: var(--gold-bright); }
     .un-guest-value { font-size: 1.9rem; font-weight: 800; margin: 6px 0; }
     .un-guest-note { color: var(--text-muted); line-height: 1.7; }
@@ -3669,17 +3675,27 @@ def _render_un_guest_demo() -> None:
     操作が5回を超えたらログイン／登録を促す（Kim・テスター案）。
     ゲストの入力は保存されず、実データにも触れない。
     """
+    st.markdown('<div class="un-entry-brand">UN</div><div class="un-entry-subtitle">金持ちのキャッシュフロー</div>', unsafe_allow_html=True)
+    st.caption("登録なし体験（サンプル表示・保存されません）")
+    # 先に手取り月給を聞き、1枚目の大きな数字もその入力で計算する
+    # （入力を変えてもカードの数字が ¥48,000 のまま、を防ぐ）。
+    _guest_salary = st.number_input(
+        "試しに手取り月給を入れてみる（円）",
+        min_value=0,
+        step=10000,
+        value=240000,
+        key="un_guest_salary",
+    )
+    _guest_savings = int(_guest_salary * 0.2)
     steps = [
-        ("1. UNとは", "給料日に、税金と生活費を分けて「今月貯蓄できるお金」を先に決めるアプリです。", "¥48,000", "サンプル：今月貯蓄できるお金"),
+        ("1. UNとは", "給料日に、税金と生活費を分けて「今月貯蓄できるお金」を先に決めるアプリです。", f"¥{_guest_savings:,}", "今月貯蓄できるお金（手取りの20%と仮定）"),
         ("2. 記録する", "レシートを撮るか、入金を1件入れるだけ。まず1つ記録して次へ進みます。", "1件", "サンプル：今日の記録"),
         ("3. 確認する", "今日使っていいお金と、安心の余白（何ヶ月暮らせるか）を1画面で確認します。", "¥3,200 / 日", "サンプル：今日使っていいお金"),
-        ("4. 整える", "税金の取り置きを分けておくので、税金の支払いで慌てません。", "2.4 ヶ月", "サンプル：安心の余白"),
+        ("4. 整える", "税金の取り置きを毎月分けておくので、税金の支払いで慌てません。", f"¥{int(_guest_salary * 0.05):,} / 月", "税金の取り置き（手取りの5%と仮定）"),
     ]
     step = int(st.session_state.get("_un_guest_step", 0))
     step = max(0, min(step, len(steps) - 1))
     title, note, value, label = steps[step]
-    st.markdown('<div class="un-entry-brand">UN</div><div class="un-entry-subtitle">金持ちのキャッシュフロー</div>', unsafe_allow_html=True)
-    st.caption("登録なし体験（サンプル表示・保存されません）")
     st.markdown(
         f'<div class="un-guest-card"><div class="un-guest-kicker">{html.escape(title)}</div>'
         f'<div class="un-guest-note">{html.escape(note)}</div>'
@@ -3688,16 +3704,7 @@ def _render_un_guest_demo() -> None:
         unsafe_allow_html=True,
     )
     st.caption(f"{step + 1} / {len(steps)}")
-    # 体験でも手で触れるように：手取り月給を入れると貯蓄できるお金の目安が出る。
-    _guest_salary = st.number_input(
-        "試しに手取り月給を入れてみる（円）",
-        min_value=0,
-        step=10000,
-        value=240000,
-        key="un_guest_salary",
-    )
     if _guest_salary > 0:
-        _guest_savings = int(_guest_salary * 0.2)
         st.caption(
             f"固定費・生活費を手取りの80%と仮定すると、今月貯蓄できるお金は "
             f"¥{_guest_savings:,}（手取りの20%）が目安です。登録後は実際の固定費で計算します。"
@@ -3875,16 +3882,24 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                 width="stretch",
                 disabled=_signup_sending,
             )
+        # 入力エラーは1回だけ出す（再描画で二重に重ならないよう session 経由）。
+        _signup_warning = st.session_state.pop("_un_signup_warning", "")
+        if _signup_warning:
+            st.warning(_signup_warning)
         if signup_submitted:
+            _validation_error = ""
             if "@" not in new_email or "." not in new_email:
-                st.warning("正しいメールアドレスを入力してください。")
+                _validation_error = "正しいメールアドレスを入力してください。"
             elif len(new_pw) < 8:
-                st.warning("パスワードは8文字以上で設定してください。")
+                _validation_error = "パスワードは8文字以上で設定してください。"
             elif new_pw != new_pw2:
-                st.warning("確認用パスワードが一致していません。")
+                _validation_error = "確認用パスワードが一致していません。"
             elif signup_consent_error(new_terms_agreed):
-                st.warning(signup_consent_error(new_terms_agreed))
-            elif (
+                _validation_error = signup_consent_error(new_terms_agreed)
+            if _validation_error:
+                st.session_state["_un_signup_warning"] = _validation_error
+                st.rerun()
+            if (
                 (st.session_state.get("_un_signup_last_attempt") or {}).get("email")
                 == str(new_email or "").strip().lower()
                 and time.time()
@@ -3965,8 +3980,9 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
       with st.expander("パスワードを忘れた方"):
           st.caption(
               "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
-              "メールを開いたあとは、この画面でログインし直し、「設定」の"
-              "「パスワード変更」から新しいパスワードに変えてください。"
+              "メール内のリンクを開くと自動でログインします。そのまま「設定」の"
+              "「パスワード変更」から新しいパスワードに変えてください"
+              "（パスワードを覚えていなくても大丈夫です）。"
           )
           _reset_email = st.text_input(
               "メールアドレス", placeholder="example@gmail.com", key="un_pw_reset_email"
@@ -4902,12 +4918,17 @@ if _section == VIEW_DASH:
                 var_name="区分", value_name="金額",
             )
             _chart_df["月"] = _chart_df["年月"].astype(str).str.slice(5, 7) + "月"
+            # 金額は必ず数値型で渡す（¥付き文字列だと棒が描かれない）。
+            _chart_df["金額"] = pd.to_numeric(
+                _chart_df["金額"], errors="coerce"
+            ).fillna(0).astype(int)
+            _chart_df["金額ラベル"] = _chart_df["金額"].map(lambda v: f"¥{v:,}")
             try:
                 import altair as alt
 
                 _bars = (
                     alt.Chart(_chart_df)
-                    .mark_bar()
+                    .mark_bar(size=28)
                     .encode(
                         x=alt.X(
                             "月:N", sort=None, title=None,
@@ -4916,8 +4937,9 @@ if _section == VIEW_DASH:
                                           domainColor="#3A4A5A"),
                         ),
                         y=alt.Y(
-                            "金額:Q", title=None,
-                            axis=alt.Axis(format="¥,.0f", labelColor="#C9BDAA",
+                            "金額:Q", title="円",
+                            scale=alt.Scale(domainMin=0),
+                            axis=alt.Axis(format=",.0f", labelColor="#C9BDAA",
                                           gridColor="rgba(200,169,107,0.14)",
                                           tickColor="#3A4A5A", domainColor="#3A4A5A"),
                         ),
@@ -4932,18 +4954,18 @@ if _section == VIEW_DASH:
                         ),
                         xOffset="区分:N",
                         tooltip=["月:N", "区分:N",
-                                 alt.Tooltip("金額:Q", format="¥,.0f")],
+                                 alt.Tooltip("金額:Q", format=",.0f", title="金額（円）")],
                     )
                 )
                 _labels = _bars.mark_text(
                     dy=-6, fontSize=11, color="#EAE0D0"
-                ).encode(text=alt.Text("金額:Q", format="¥,.0f"))
+                ).encode(text="金額ラベル:N")
                 _chart = (
                     (_bars + _labels)
-                    .properties(height=280, background="transparent")
+                    .properties(width="container", height=280, background="transparent")
                     .configure_view(stroke=None)
                 )
-                st.altair_chart(_chart, width="stretch")
+                st.altair_chart(_chart, width="stretch", theme=None)
             except Exception:
                 st.bar_chart(
                     monthly_df.set_index("年月")[["入金", "出金"]],
@@ -4956,6 +4978,10 @@ if _section == VIEW_DASH:
             out_df = df_all[df_all["区分"] == "出金"]
             if not out_df.empty:
                 attr_df = out_df.groupby("CF属性", as_index=False)["金額"].sum()
+                attr_df["金額"] = pd.to_numeric(
+                    attr_df["金額"], errors="coerce"
+                ).fillna(0).astype(int)
+                attr_df["金額ラベル"] = attr_df["金額"].map(lambda v: f"¥{v:,}")
                 if len(attr_df) <= 1:
                     # 属性が1つだけのときは棒1本のグラフにせず、内訳表で見せる（U4）。
                     st.caption("支出の属性がまだ1種類だけのため、グラフではなく内訳で表示しています。")
@@ -4967,7 +4993,7 @@ if _section == VIEW_DASH:
 
                         _attr_bars = (
                             alt.Chart(attr_df)
-                            .mark_bar(color="#C8A96B")
+                            .mark_bar(color="#C8A96B", size=36)
                             .encode(
                                 x=alt.X(
                                     "CF属性:N", sort=None, title=None,
@@ -4977,26 +5003,27 @@ if _section == VIEW_DASH:
                                                   domainColor="#3A4A5A"),
                                 ),
                                 y=alt.Y(
-                                    "金額:Q", title=None,
-                                    axis=alt.Axis(format="¥,.0f",
+                                    "金額:Q", title="円",
+                                    scale=alt.Scale(domainMin=0),
+                                    axis=alt.Axis(format=",.0f",
                                                   labelColor="#C9BDAA",
                                                   gridColor="rgba(200,169,107,0.14)",
                                                   tickColor="#3A4A5A",
                                                   domainColor="#3A4A5A"),
                                 ),
                                 tooltip=["CF属性:N",
-                                         alt.Tooltip("金額:Q", format="¥,.0f")],
+                                         alt.Tooltip("金額:Q", format=",.0f", title="金額（円）")],
                             )
                         )
                         _attr_labels = _attr_bars.mark_text(
                             dy=-6, fontSize=11, color="#EAE0D0"
-                        ).encode(text=alt.Text("金額:Q", format="¥,.0f"))
+                        ).encode(text="金額ラベル:N")
                         _attr_chart = (
                             (_attr_bars + _attr_labels)
-                            .properties(height=280, background="transparent")
+                            .properties(width="container", height=280, background="transparent")
                             .configure_view(stroke=None)
                         )
-                        st.altair_chart(_attr_chart, width="stretch")
+                        st.altair_chart(_attr_chart, width="stretch", theme=None)
                     except Exception:
                         st.bar_chart(
                             attr_df.set_index("CF属性")["金額"],
@@ -5888,31 +5915,31 @@ if _section == VIEW_DETAIL:
                 # ピクセル幅で固定する。合計は本文幅（最大680px−左右余白
                 # ≒640px）から行頭チェック欄を引いた幅に収め、右端の
                 # 出所列まで初期表示で見切れないようにする
-                # 生活分類を足した分、メモ・取引先を詰めて合計610pxに収める
-                # （84+80+68+80+116+50+64+68=610px）。
+                # 取引先・メモ・出所が切れないよう広げ、他を詰めて合計594pxに収める
+                # （80+72+56+72+132+42+76+64=594px）。
                 "日付": st.column_config.TextColumn(
-                    "日付", help="YYYY-MM-DD", width=84
+                    "日付", help="YYYY-MM-DD", width=80
                 ),
                 "区分": st.column_config.SelectboxColumn(
-                    options=list(FLOW_OPTIONS), width=50
+                    options=list(FLOW_OPTIONS), width=42
                 ),
                 "取引先・内容": st.column_config.TextColumn(
-                    "取引先・内容", width=116
+                    "取引先・内容", width=132
                 ),
                 "生活分類": st.column_config.TextColumn(
-                    "生活分類", help="表示用（保存は勘定科目）", width=68
+                    "生活分類", help="表示用（保存は勘定科目）", width=56
                 ),
                 "勘定科目": st.column_config.SelectboxColumn(
                     "勘定科目",
                     options=list(ACCOUNT_CATEGORIES)
                     + ["売上・入金", "事業売上", "配当・資産収入", "その他入金"],
-                    width=80,
+                    width=72,
                 ),
                 "金額": st.column_config.NumberColumn(
-                    "金額", format="¥%,d", min_value=0, width=80
+                    "金額", format="¥%,d", min_value=0, width=72
                 ),
-                "メモ": st.column_config.TextColumn("メモ", width=64),
-                "出所": st.column_config.TextColumn("出所", width=68),
+                "メモ": st.column_config.TextColumn("メモ", width=76),
+                "出所": st.column_config.TextColumn("出所", width=64),
             },
         )
 
