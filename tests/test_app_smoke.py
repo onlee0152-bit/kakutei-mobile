@@ -486,10 +486,10 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         # 新デザイン：主役の数字は「貯蓄できるお金」（前月の固定費を除いた見込み）
         self.assertIn("貯蓄できるお金", text)
         self.assertIn("前月の固定費を除いた見込み（使わなければ残る額）", text)
-        self.assertIn("今月の予算の残り（目安）", text)
         self.assertIn("税金の取り置き目安", text)
         self.assertIn("安心の余白", text)
-        self.assertIn("レシートを撮る", [b.label for b in at.button])
+        self.assertNotIn("レシートを撮る", [b.label for b in at.button])
+        self.assertIn("流れ", [b.label for b in at.button])
         # 上部バーはメニュー（2本線）と招待だけ。旧・下タブは左ドロワーの行に置き換えた
         self.assertIn("メニュー", [b.label for b in at.button])
         self.assertIn("招待", [b.label for b in at.button])
@@ -499,7 +499,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         )
         next(b for b in at.button if b.label == "メニュー").click().run()
         self.assertEqual([], list(at.exception))
-        for label in ("メイン", "撮影", "記録・取込", "明細", "友達紹介", "アカウント・設定"):
+        for label in ("メイン", "流れ", "撮影", "記録・取込", "明細", "友達紹介", "アカウント・設定"):
             self.assertIn(label, [b.label for b in at.button])
         # ドロワーが開いていてもメインは隠れない
         self.assertIn("貯蓄できるお金", _ui_text(at))
@@ -538,8 +538,9 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("追加して保存", [button.label for button in at.button])
         self.assertEqual(2, len([b for b in at.button if b.label == "削除"]))
 
-        # 月別の詳細テーブルはメインの折りたたみの中
-        _open_un_section(at, "メイン")
+        # 月別の詳細テーブルは「流れ」の折りたたみの中
+        _open_un_section(at, "流れ")
+        self.assertIn("今月の予算の残り（目安）", _ui_text(at))
         expander_labels = [expander.label for expander in at.expander]
         self.assertIn("月別の詳細データを見る", expander_labels)
         self.assertIn("支出属性の内訳を見る", expander_labels)
@@ -564,9 +565,10 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertNotIn("mailto", text)
 
     def test_capture_cta_opens_the_capture_view(self):
-        """ホームの「レシートを撮る」から、そのまま撮影タブへ移る（新デザインの主導線）。"""
+        """下部メニューの「撮影」から撮影タブへ移る（メインの主ボタンは廃止）。"""
         at = self._run(MEMBER_EMAIL)
-        next(b for b in at.button if b.label == "レシートを撮る").click().run()
+        self.assertNotIn("レシートを撮る", [b.label for b in at.button])
+        next(b for b in at.button if b.label == "撮影").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("撮影", at.session_state["un_view"])
 
@@ -1171,7 +1173,6 @@ class UnVariableCostRemovalTest(_AppSmokeBase):
         # DB に残っていても読みません（48,000 は引かない）。
         # 今日使っていいお金は残高基準（旧 ¥855,000）ではなく月予算基準。
         self.assertNotIn("¥855,000", text)
-        self.assertIn("今月の予算の残り（目安）", text)
         self.assertIn("毎月の支出 ¥165,000/月", text)
         self.assertNotIn("変動必須費", text)
 
