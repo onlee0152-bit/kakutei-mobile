@@ -272,6 +272,36 @@ ACCOUNT_CATEGORIES = [
 INVEST_CATEGORIES = {"広告宣伝費", "外注工賃", "新聞図書費"}
 WATCH_CATEGORIES = {"接待交際費", "会議費", "雑費"}
 
+# UN（個人向け）の生活分類。DB の勘定科目はレシー撮ると共有するため変えず、
+# UN の画面表示だけ生活の言葉に置き換える。
+PERSONAL_CATEGORY_LABELS = {
+    "会議費": "食費・交際",
+    "接待交際費": "食費・交際",
+    "消耗品費": "日用品",
+    "旅費交通費": "交通費",
+    "通信費": "通信費",
+    "水道光熱費": "光熱費",
+    "地代家賃": "住まい",
+    "新聞図書費": "学び",
+    "広告宣伝費": "仕事",
+    "外注工賃": "仕事",
+    "車両費": "車",
+    "支払手数料": "手数料",
+    "修繕費": "住まい",
+    "租税公課": "税金",
+    "雑費": "その他",
+    "売上・入金": "収入",
+    "事業売上": "収入",
+    "配当・資産収入": "収入",
+    "その他入金": "収入",
+}
+
+
+def personal_category_label(category) -> str:
+    """勘定科目を UN 向けの生活分類ラベルにする（未知はそのまま）。"""
+    cat = clean_text(category)
+    return PERSONAL_CATEGORY_LABELS.get(cat, cat or "その他")
+
 
 def normalize_flow_type(value) -> str:
     """「入金」「出金」以外（空・収入・経費など）を安全に寄せる。"""
@@ -800,6 +830,29 @@ def _runway_months(net_cash: int, monthly_burn: float) -> float | None:
     return max(0.0, float(net_cash) / float(monthly_burn))
 
 
+RUNWAY_DISPLAY_CAP_MONTHS = 24.0
+
+
+def runway_months_label(months, prefix: str = "") -> str:
+    """余白の月数表示。24ヶ月を超える推計は「24ヶ月以上」に丸める。"""
+    if months is None:
+        return "—"
+    value = float(months)
+    if value >= RUNWAY_DISPLAY_CAP_MONTHS:
+        return f"{prefix}24ヶ月以上"
+    return f"{prefix}{value:.1f} ヶ月"
+
+
+def runway_data_sufficient(months_count=0, fixed_monthly_expense=0) -> bool:
+    """安心の余白を出してよい材料があるか。
+
+    記録が1ヶ月分だけ（例：レシート2枚）で固定費も未入力だと、月支出が
+    極端に小さく見えて「219ヶ月」式の非現実的な数字になる。固定費が
+    入っているか、記録が2ヶ月以上にまたがるときだけ表示する。
+    """
+    return parse_yen(fixed_monthly_expense) > 0 or int(months_count or 0) >= 2
+
+
 def calculate_dual_runway(
     current_cash=0,
     tax_reserve=0,
@@ -841,9 +894,9 @@ def calculate_dual_runway(
             now_label, now_months = "収支均衡（余白キープ）", None
         else:
             now_months = _runway_months(net_cash, -monthly_surplus)
-            now_label = f"あと {now_months:.1f} ヶ月" if now_months is not None else "—"
+            now_label = runway_months_label(now_months, prefix="あと ")
         quit_months = _runway_months(net_cash, monthly_out)
-        quit_label = f"あと {quit_months:.1f} ヶ月" if quit_months is not None else "—"
+        quit_label = runway_months_label(quit_months, prefix="あと ")
 
     return {
         "net_cash": net_cash,
@@ -1222,8 +1275,8 @@ def mask_ref(ref: str) -> str:
 AUTH_ERROR_HINTS = (
     (
         ("invalid login credentials", "invalid_grant"),
-        "メールアドレスかパスワードが違います。UN（金持ちのキャッシュフロー）と同じ"
-        "メールアドレス・パスワードかご確認ください（別のメールアドレスを使っていませんか）。",
+        "メールアドレスかパスワードが違います。レシー撮ると同じアカウントです。"
+        "登録したメールアドレス・パスワードかご確認ください（別のメールアドレスを使っていませんか）。",
     ),
     (
         ("email not confirmed", "email_not_confirmed"),
@@ -1431,6 +1484,45 @@ def daily_allowance(spendable, today=None) -> dict:
         "days_left": days_left,
         "spendable": base,
         "month_end": month_end,
+    }
+
+
+def monthly_budget_allowance(
+    income=0,
+    fixed_expense=0,
+    savings_goal=0,
+    tax_reserve_monthly=0,
+    spent_this_month=0,
+    today=None,
+) -> dict:
+    """「今日使っていいお金」を月予算から出す（残高基準にしない）。
+
+    月予算 = 収入 − 固定費 − 貯蓄目標（毎月の積立）− 税金の取り置き（月割）。
+    そこから今月すでに使った変動支出を引いた残りを、月末までの残り日数で
+    割る。手元資金（残高）は土台にしないので、貯蓄できるお金 ¥0 の月に
+    「残高のほぼ全部を使ってよい」表示にはならない。
+    収入または固定費が未設定（0）のときは ready=False で、呼び出し側は
+    数字の代わりに設定案内を出す。
+    """
+    income_yen = max(0, parse_yen(income))
+    fixed_yen = max(0, parse_yen(fixed_expense))
+    savings_yen = max(0, parse_yen(savings_goal))
+    tax_yen = max(0, parse_yen(tax_reserve_monthly))
+    spent_yen = max(0, parse_yen(spent_this_month))
+    budget = income_yen - fixed_yen - savings_yen - tax_yen
+    remaining = max(0, budget - spent_yen)
+    daily = daily_allowance(remaining, today=today)
+    return {
+        "ready": income_yen > 0 and fixed_yen > 0,
+        "income": income_yen,
+        "fixed_expense": fixed_yen,
+        "savings_goal": savings_yen,
+        "tax_reserve_monthly": tax_yen,
+        "budget": budget,
+        "spent_this_month": spent_yen,
+        "remaining": remaining,
+        "daily": daily["daily"],
+        "days_left": daily["days_left"],
     }
 
 
@@ -1706,7 +1798,7 @@ LEGAL_SECTIONS = (
         "利用規約",
         """本サービス（「レシー撮る」および「UN｜金持ちのキャッシュフロー」、以下「本サービス」）は、オンリー株式会社（以下「当社」）が提供します。
 
-1. 本サービスは、レシート等の読み取り、収支の記録、キャッシュフローの可視化を支援するツールです。税務申告の正確性を保証するものではなく、最終的な申告内容はご自身（または税理士）でご確認ください。
+1. 本サービスは、レシート等の読み取り、収支の記録、キャッシュフローの可視化を支援するツールです。税務申告の正確性を保証するものではなく、最終的な申告内容はご自身（または税理士）でご確認ください。また、本サービスは投資助言・金融商品の勧誘を行うものではありません。表示される金額・スコアは目安であり、将来の収支や資産の増減を保証するものではありません。
 2. 無料利用の範囲：「レシー撮る」は、決済手段の登録なしに、FREEで月150件までレシート等を読み取ることができます。「UN｜金持ちのキャッシュフロー」は、有料プランの申込により、最初の2ヶ月間を無料で利用できます（次項）。
 3. 有料プラン：「レシー撮る」のStandardは月額 550円／年額 5,500円（税込）で、月1,000件までレシート等を読み取ることができます。無料体験はなく、申込時に決済手段を登録していただき、初回料金が申込時に課金されます。以後は月額プランの場合は毎月、年額プランの場合は毎年、自動で更新・課金されます。なお、Standard月額プランは最低3か月分の課金となります。「UN｜金持ちのキャッシュフロー」の有料プランは月額 880円／年額 8,800円（税込）です。申込時に決済手段を登録していただき、申込から最初の2ヶ月間は無料です。無料期間の終了日（課金日）に、選択したプランの料金が登録された決済手段へ自動で課金され、以後は月額プランの場合は毎月、年額プランの場合は毎年、自動で更新・課金されます。
 4. 解約：「レシー撮る」のStandardは、いつでも解約を申請できます。月額プランで契約開始から3か月以内に申請した場合は、3か月目の期間末日に解約の効力が生じ、それまでの更新課金が行われます。3か月経過後または年額プランの解約は、支払い済み期間の末日に効力が生じます。効力が生じるまではご利用いただけます。当社は、更新課金日の7日前に、登録メールアドレス宛てのメール等により課金予定をお知らせします。「UN｜金持ちのキャッシュフロー」は、課金日の15日前までに解約を申請した場合、その課金は行われません。課金日の15日前を過ぎてから解約を申請した場合は、次回課金が行われたうえで、その課金に対応する期間の末日に解約の効力が生じます。解約の効力が生じるまでは、ご利用いただけます。当社は、解約期限（課金日の15日前）および課金日の7日前に、登録メールアドレス宛てのメール等により課金予定をお知らせします。アプリストア内課金を利用する場合、解約および返金は各ストアの定める規則によります。

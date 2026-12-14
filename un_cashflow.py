@@ -60,7 +60,11 @@ from un_common import (
     needs_onboarding,
     normalize_date,
     normalize_fixed_items,
+    monthly_budget_allowance,
     normalize_essential_items,
+    personal_category_label,
+    runway_data_sufficient,
+    runway_months_label,
     parse_yen,
     safe_email_html,
     should_show_stripe_portal,
@@ -284,8 +288,8 @@ _UN_THEME_CSS = """
         background-color: #0A131C;
         background-image:
             linear-gradient(180deg,
-                rgba(10, 19, 28, 0.34) 0%,
-                rgba(10, 19, 28, 0.04) 30%,
+                rgba(10, 19, 28, 0.72) 0%,
+                rgba(10, 19, 28, 0.18) 30%,
                 rgba(10, 19, 28, 0.58) 62%,
                 rgba(10, 19, 28, 0.97) 100%),
             url("__HERO_UN__");
@@ -307,13 +311,15 @@ _UN_THEME_CSS = """
         letter-spacing: 0.38em;
         color: var(--gold-bright);
         text-transform: uppercase;
+        text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9);
     }
     .un-wordmark small {
         display: block;
         font-family: "Noto Sans JP", sans-serif;
         font-size: 13px;
         letter-spacing: 0.12em;
-        color: rgba(231, 206, 154, 0.78);
+        color: rgba(243, 234, 216, 0.95);
+        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
         margin-top: 4px;
         white-space: nowrap;
     }
@@ -1040,6 +1046,9 @@ _UN_THEME_CSS = """
         background: rgba(20, 37, 51, 0.92) !important;
         color: var(--text-main) !important;
     }
+    [data-testid="stAlert"] p, [data-testid="stAlert"] li {
+        color: var(--text-main) !important;
+    }
     [data-testid="stMarkdownContainer"] a { color: var(--gold) !important; }
 
     /* --- Streamlit 標準の入力部品も夜の面にそろえる --- */
@@ -1353,7 +1362,8 @@ _UN_THEME_CSS = """
     }
     /* ゲスト体験（サンプル） */
     .un-guest-card { background: var(--bg-card); border: 1px solid rgba(200,169,107,.35);
-        border-radius: 16px; padding: 18px; margin: 12px 0; }
+        border-radius: 16px; padding: 18px; margin: 12px 0;
+        min-height: 196px; box-sizing: border-box; }
     .un-guest-kicker { font-size: .82rem; letter-spacing: .14em; color: var(--gold-bright); }
     .un-guest-value { font-size: 1.9rem; font-weight: 800; margin: 6px 0; }
     .un-guest-note { color: var(--text-muted); line-height: 1.7; }
@@ -1943,17 +1953,28 @@ def checkout_returned() -> bool:
 
 
 def render_upgrade_gate(email: str, feature_name: str):
+    # 検収: 全タブ下に最終確認リストまで繰り返さない。1行＋ボタンだけ置き、
+    # 最終確認はボタンを押した後の1画面（この場の展開）でのみ見せる。
+    gate_key = "un_billing_" + hashlib.sha256(feature_name.encode("utf-8")).hexdigest()[:8]
     st.markdown(
         f"""
         <div class="upgrade-box">
           <div class="upgrade-title">UN メンバーシップ限定機能：{feature_name}</div>
-          <div class="upgrade-desc">UNの全機能が使えます。</div>
+          <div class="upgrade-desc">月額880円／年額8,800円（税込）・最初の2ヶ月無料。料金と解約期限の最終確認は下のボタンから。</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
-
-    gate_key = "un_billing_" + hashlib.sha256(feature_name.encode("utf-8")).hexdigest()[:8]
+    _gate_open_key = f"{gate_key}_open"
+    if not st.session_state.get(_gate_open_key):
+        if st.button(
+            "有料プランの最終確認を見る",
+            key=f"{gate_key}_open_btn",
+            width="stretch",
+        ):
+            st.session_state[_gate_open_key] = True
+            st.rerun()
+        return
     render_checkout_offer(
         st,
         stripe_module=stripe,
@@ -3603,6 +3624,43 @@ keep_session_cookie(
     st.session_state.get("refresh_token", ""),
 )
 
+def _request_scroll_top() -> None:
+    """画面切替の次描画で先頭へスクロールするよう予約する。"""
+    st.session_state["_un_scroll_top_nonce"] = (
+        int(st.session_state.get("_un_scroll_top_nonce", 0) or 0) + 1
+    )
+
+
+def _render_scroll_top() -> None:
+    """予約があれば親ドキュメントを先頭へ戻す（タブ切替・体験遷移用）。"""
+    nonce = int(st.session_state.get("_un_scroll_top_nonce", 0) or 0)
+    if not nonce or st.session_state.get("_un_scroll_top_done") == nonce:
+        return
+    st.session_state["_un_scroll_top_done"] = nonce
+    components.html(
+        f"""
+        <script>
+        (function() {{
+            const doc = (window.parent && window.parent.document) || document;
+            const win = window.parent || window;
+            const nonce = "{nonce}";
+            if (doc.documentElement.dataset.unScrollTop === nonce) return;
+            doc.documentElement.dataset.unScrollTop = nonce;
+            const go = function() {{
+                try {{ win.scrollTo(0, 0); }} catch (e) {{}}
+                const main = doc.querySelector('[data-testid="stAppViewContainer"]')
+                    || doc.querySelector('section.main') || doc.scrollingElement;
+                if (main) main.scrollTop = 0;
+                if (doc.scrollingElement) doc.scrollingElement.scrollTop = 0;
+            }};
+            go(); setTimeout(go, 60); setTimeout(go, 250);
+        }})();
+        </script>
+        """,
+        height=0,
+    )
+
+
 def _render_un_guest_demo() -> None:
     """登録なし体験：サンプル数字で1画面ずつ見せる（保存・課金なし）。
 
@@ -3612,10 +3670,10 @@ def _render_un_guest_demo() -> None:
     ゲストの入力は保存されず、実データにも触れない。
     """
     steps = [
-        ("UNとは", "給料日に、税金と生活費を分けて「今月貯蓄できるお金」を先に決めるアプリです。", "¥48,000", "サンプル：今月貯蓄できるお金"),
-        ("1. 記録する", "レシートを撮るか、入金を1件入れるだけ。まず1つ記録して次へ進みます。", "1件", "サンプル：今日の記録"),
-        ("2. 確認する", "今日使っていいお金と、安心の余白（Runway）を1画面で確認します。", "¥3,200 / 日", "サンプル：今日使っていいお金"),
-        ("3. 整える", "納税リザーブを分けておくので、税金の支払いで慌てません。", "2.4 ヶ月", "サンプル：Runway"),
+        ("1. UNとは", "給料日に、税金と生活費を分けて「今月貯蓄できるお金」を先に決めるアプリです。", "¥48,000", "サンプル：今月貯蓄できるお金"),
+        ("2. 記録する", "レシートを撮るか、入金を1件入れるだけ。まず1つ記録して次へ進みます。", "1件", "サンプル：今日の記録"),
+        ("3. 確認する", "今日使っていいお金と、安心の余白（何ヶ月暮らせるか）を1画面で確認します。", "¥3,200 / 日", "サンプル：今日使っていいお金"),
+        ("4. 整える", "税金の取り置きを分けておくので、税金の支払いで慌てません。", "2.4 ヶ月", "サンプル：安心の余白"),
     ]
     step = int(st.session_state.get("_un_guest_step", 0))
     step = max(0, min(step, len(steps) - 1))
@@ -3624,27 +3682,46 @@ def _render_un_guest_demo() -> None:
     st.caption("登録なし体験（サンプル表示・保存されません）")
     st.markdown(
         f'<div class="un-guest-card"><div class="un-guest-kicker">{html.escape(title)}</div>'
+        f'<div class="un-guest-note">{html.escape(note)}</div>'
         f'<div class="un-guest-value">{html.escape(value)}</div>'
-        f'<div class="un-guest-note">{html.escape(label)}<br>{html.escape(note)}</div></div>',
+        f'<div class="un-guest-note">{html.escape(label)}</div></div>',
         unsafe_allow_html=True,
     )
     st.caption(f"{step + 1} / {len(steps)}")
+    # 体験でも手で触れるように：手取り月給を入れると貯蓄できるお金の目安が出る。
+    _guest_salary = st.number_input(
+        "試しに手取り月給を入れてみる（円）",
+        min_value=0,
+        step=10000,
+        value=240000,
+        key="un_guest_salary",
+    )
+    if _guest_salary > 0:
+        _guest_savings = int(_guest_salary * 0.2)
+        st.caption(
+            f"固定費・生活費を手取りの80%と仮定すると、今月貯蓄できるお金は "
+            f"¥{_guest_savings:,}（手取りの20%）が目安です。登録後は実際の固定費で計算します。"
+        )
     cols = st.columns(2)
     if cols[0].button("戻る", key="un_guest_back", width="stretch", disabled=step == 0):
         st.session_state["_un_guest_step"] = step - 1
         st.session_state["_un_guest_clicks"] = int(st.session_state.get("_un_guest_clicks", 0)) + 1
+        _request_scroll_top()
         st.rerun()
     if cols[1].button("次へ" if step < len(steps) - 1 else "最初へ", key="un_guest_next", width="stretch"):
         st.session_state["_un_guest_step"] = step + 1 if step < len(steps) - 1 else 0
         st.session_state["_un_guest_clicks"] = int(st.session_state.get("_un_guest_clicks", 0)) + 1
+        _request_scroll_top()
         st.rerun()
     if int(st.session_state.get("_un_guest_clicks", 0)) >= 5:
         st.info("体験はここまででも十分です。自分の数字で使うには、ログインまたは新規会員登録へどうぞ。")
     if st.button("新規会員登録へ", key="un_guest_to_signup", width="stretch"):
         st.session_state["_un_entry_view"] = "signup"
+        _request_scroll_top()
         st.rerun()
     if st.button("ログインへ戻る", key="un_guest_to_login", width="stretch"):
         st.session_state["_un_entry_view"] = "login"
+        _request_scroll_top()
         st.rerun()
 
 
@@ -3731,6 +3808,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
     # 最初の画面はタイトル＋ログイン＋新規会員登録ボタンだけに絞る
     # （レシー撮ると同じ原則、2026-12-11 Kim 指示）。写真ヒーローと
     # 説明は新規会員登録画面の中へ移した。
+    _render_scroll_top()
     _un_entry_view = st.session_state.get("_un_entry_view", "login")
     if _un_entry_view not in ("signup", "guest"):
         st.markdown(
@@ -3881,6 +3959,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
             st.session_state["_un_entry_view"] = "guest"
             st.session_state["_un_guest_step"] = 0
             st.session_state["_un_guest_clicks"] = 0
+            _request_scroll_top()
             st.rerun()
     if _un_entry_view not in ("signup", "guest"):
       with st.expander("パスワードを忘れた方"):
@@ -3997,7 +4076,7 @@ if _on_main_view and needs_onboarding(
         f'<div class="section-title">{_ob_title}</div>',
         unsafe_allow_html=True,
     )
-    st.caption("固定収入・固定費・手元資金を入れると、UN SCOREとRunwayが動き出します。")
+    st.caption("固定収入・固定費・手元資金を入れると、UN SCOREと安心の余白が動き出します。")
     if st.button("あとで設定する", key="ob_skip_all", width="stretch"):
         _finish_onboarding(
             "初期設定はあとで大丈夫です。「記録・取込」からいつでも登録できます。"
@@ -4285,13 +4364,10 @@ dash_tax_base = period_net_cf(df_all, dash_tax_year) if dash_tax_year != "全期
 dash_tax_rate = int(st.session_state.get("tax_reserve_rate", 20))
 dash_tax_reserve = int(max(0, dash_tax_base) * (dash_tax_rate / 100.0))
 dash_tax_label = "全期間" if dash_tax_year == "全期間" else f"{dash_tax_year}年"
-# 「今月使っていいお金」は、手元資金から納税リザーブと毎月の支出（固定＋変動）1ヶ月分を引いた余白。
 monthly_buffer = monthly_total_out
-spendable = max(0, current_cash - dash_tax_reserve - monthly_total_out)
 runway_pct = max(0.0, min(100.0, runway_months / 12.0 * 100.0)) if monthly_total_out > 0 else 0.0
 
-# 2つのRunway（今のまま / 会社を辞めたら）。納税リザーブを除いた手元資金が土台。
-# 2つのRunway（今のまま / 会社を辞めたら）。納税リザーブを除いた手元資金が土台。
+# 2つの余白（今のまま / 会社を辞めたら）。税金の取り置きを除いた手元資金が土台。
 runway_dual = calculate_dual_runway(
     current_cash=current_cash,
     tax_reserve=dash_tax_reserve,
@@ -4301,7 +4377,7 @@ runway_dual = calculate_dual_runway(
     fixed_monthly_expense=monthly_fixed_expense,
 )
 
-# 上部カード（02 / RUNWAY）の Runway は「会社を辞めたら」と同じ土台に統一する。
+# 上部カード（02 / 安心の余白）は「会社を辞めたら」と同じ土台に統一する。
 # 以前は上部だけ納税リザーブを引く前の手元資金で計算していたため、
 # 上部 8.5 ヶ月 / 辞めたら 8.4 ヶ月 のように同じ画面で食い違って見えた（U5）。
 if runway_dual.get("quit_months") is not None:
@@ -4314,6 +4390,34 @@ if runway_dual.get("quit_months") is not None:
 # 使わなければそのまま残る額、という意味。
 monthly_income_est = int(round(monthly_fixed_income + avg_monthly_in))
 savings_available = monthly_income_est - monthly_fixed_expense
+
+# --- 今日使っていいお金（月予算基準・検収最優先） -------------------------
+# 残高（手元資金）基準だと、貯蓄できるお金が ¥0 でも残高のほぼ全部を
+# 「使っていい」と見せてしまう。月予算 = 収入 − 固定費 − 貯蓄目標
+# （毎月の積立）− 税金の取り置き（年間の目安を月割）から、今月すでに
+# 使った分を引いた残りを日割りする。収入・固定費が未設定なら数字を出さない。
+_this_month = datetime.now().strftime("%Y-%m")
+spent_this_month = 0
+if not df_all.empty:
+    spent_this_month = int(
+        df_all.loc[
+            (df_all["年月"] == _this_month) & (df_all["区分"] == "出金"), "金額"
+        ].sum()
+    )
+_savings_goal_monthly = int(st.session_state.get("un_monthly_invest", 0) or 0)
+_tax_reserve_monthly = int(round(dash_tax_reserve / 12)) if dash_tax_reserve > 0 else 0
+budget_allowance = monthly_budget_allowance(
+    income=monthly_income_est,
+    fixed_expense=monthly_fixed_expense,
+    savings_goal=_savings_goal_monthly,
+    tax_reserve_monthly=_tax_reserve_monthly,
+    spent_this_month=spent_this_month,
+)
+# 安心の余白は材料が足りない間は出さない（レシート2枚で219ヶ月防止）。
+runway_sufficient = runway_data_sufficient(
+    months_count=months_count if tx_rows else 0,
+    fixed_monthly_expense=monthly_fixed_expense,
+)
 
 # 「先月より」の比較用：前月の実際の純キャッシュフロー（入金−出金）。
 prev_delta = None
@@ -4414,6 +4518,7 @@ def _un_nav_to(label: str) -> None:
     """
     st.session_state["un_view"] = label
     st.session_state["un_menu_open"] = False
+    _request_scroll_top()
 
 
 def _un_toggle_menu() -> None:
@@ -4488,6 +4593,8 @@ with st.container(key="un_bottom_nav"):
                     type="primary" if _section == _label else "secondary",
                     on_click=_un_nav_to, args=(_label,))
 
+_render_scroll_top()
+
 # ==========================================
 # メイン：流れ（ダッシュボード）
 # ==========================================
@@ -4506,7 +4613,20 @@ if _section == VIEW_DASH:
         ),
         unsafe_allow_html=True,
     )
-    runway_str = f"{runway_months:.1f} ヶ月" if monthly_total_out > 0 else "—"
+    if not runway_sufficient:
+        runway_str = "データ不足"
+    elif monthly_total_out > 0:
+        runway_str = runway_months_label(runway_months)
+    else:
+        runway_str = "—"
+    _runway_now_label = runway_dual["now_label"] if runway_sufficient else "データ不足"
+    _runway_quit_label = runway_dual["quit_label"] if runway_sufficient else "データ不足"
+    _runway_note = (
+        "税金の取り置きを除いた手元資金 ÷ 毎月の支出 "
+        f"¥{monthly_buffer:,}/月（12ヶ月で満タン）"
+        if runway_sufficient
+        else "固定費を入力するか、記録が2ヶ月分たまると表示されます"
+    )
     ret_str = f"{retention_rate:.1f}%" if total_in > 0 else "—"
     preview_class = "" if is_member else " preview"
     preview_pill = "" if is_member else '<div class="preview-pill">プレビュー</div>'
@@ -4515,22 +4635,34 @@ if _section == VIEW_DASH:
         st.markdown(
             """
             <div class="preview-headline">税金と生活費を混ぜない。<br>今月「貯蓄できるお金」が一目でわかる</div>
-            <div class="preview-sub">UN メンバーシップなら、貯蓄できるお金・納税リザーブ・安心の余白が、毎月ひと目で整います。</div>
+            <div class="preview-sub">UN メンバーシップなら、貯蓄できるお金・税金の取り置き・安心の余白が、毎月ひと目で整います。</div>
             """,
             unsafe_allow_html=True,
         )
 
-    # --- 今日使っていいお金（日次の目安） ---------------------------------
-    # 土台は従来の「今月使っていいお金」(spendable)。実支出を反映した余白を
-    # 月末までの残り日数（今日を含む）で割るだけなので、二重控除にならない。
-    _daily_info = daily_allowance(spendable)
+    # --- 今日使っていいお金（月予算基準） ---------------------------------
+    # 残高ではなく月予算（収入−固定費−貯蓄目標−税金の取り置き月割）が土台。
+    if budget_allowance["ready"]:
+        _daily_value = f"¥{budget_allowance['daily']:,}"
+        _daily_note = (
+            f"月予算 ¥{budget_allowance['budget']:,}（収入 ¥{budget_allowance['income']:,}"
+            f" − 固定費 ¥{budget_allowance['fixed_expense']:,}"
+            f" − 貯蓄目標 ¥{budget_allowance['savings_goal']:,}"
+            f" − 税金の取り置き ¥{budget_allowance['tax_reserve_monthly']:,}/月）"
+            f"から今月の支出 ¥{budget_allowance['spent_this_month']:,} を引いた残り"
+            f" ¥{budget_allowance['remaining']:,} を、月末までの残り "
+            f"{budget_allowance['days_left']} 日で割った1日あたりの目安"
+        )
+    else:
+        _daily_value = "設定すると表示されます"
+        _daily_note = "収入と固定費を設定すると表示されます（残高からは計算しません）"
     st.markdown(
         f"""
         <div class="decision-grid single{preview_class}">
-          <div class="decision-card">{preview_pill}<div class="decision-kicker">TODAY / DAILY</div>
+          <div class="decision-card">{preview_pill}<div class="decision-kicker">今日の目安</div>
             <div class="decision-label">今日使っていいお金</div>
-            <div class="decision-value">¥{_daily_info['daily']:,}</div>
-            <div class="decision-note">今月使っていいお金 ¥{spendable:,} を、月末までの残り {_daily_info['days_left']} 日（今日を含む）で割った1日あたりの目安</div>
+            <div class="decision-value">{_daily_value}</div>
+            <div class="decision-note">{_daily_note}</div>
           </div>
         </div>
         """,
@@ -4542,17 +4674,17 @@ if _section == VIEW_DASH:
     st.markdown(
         f"""
         <div class="decision-grid two{preview_class}">
-          <div class="decision-card">{preview_pill}<div class="decision-kicker">01 / TAX RESERVE</div>
-            <div class="decision-label">納税リザーブ目安</div>
+          <div class="decision-card">{preview_pill}<div class="decision-kicker">01 / 税金の取り置き</div>
+            <div class="decision-label">税金の取り置き目安</div>
             <div class="decision-value">¥{dash_tax_reserve:,}</div>
             <div class="decision-note">{dash_tax_label}の黒字の {dash_tax_rate}% を、生活費と混ぜずに確保</div>
           </div>
           <div class="decision-card">
-            <div class="decision-kicker">02 / RUNWAY</div>
-            <div class="decision-label">安心の余白</div>
+            <div class="decision-kicker">02 / 安心の余白</div>
+            <div class="decision-label">安心の余白（何ヶ月暮らせるか）</div>
             <div class="decision-value">{runway_str}</div>
-            <div class="cushion-track"><div class="cushion-fill" style="width:{runway_pct:.0f}%"></div></div>
-            <div class="decision-note">納税リザーブを除いた手元資金 ÷ 毎月の支出 ¥{monthly_buffer:,}/月（12ヶ月で満タン）</div>
+            <div class="cushion-track"><div class="cushion-fill" style="width:{runway_pct if runway_sufficient else 0:.0f}%"></div></div>
+            <div class="decision-note">{_runway_note}</div>
           </div>
         </div>
         """,
@@ -4562,7 +4694,7 @@ if _section == VIEW_DASH:
         st.markdown(
             '<div class="decision-grid single preview"><div class="decision-card">'
             '<div class="preview-pill">メンバーシップで全機能が開きます</div>'
-            '<div class="decision-note">貯蓄できるお金・納税リザーブ・UN SCORE・2つの余白・レシート撮影まで、UNの有料プランで使えます。</div>'
+            '<div class="decision-note">貯蓄できるお金・税金の取り置き・UN SCORE・2つの余白・レシート撮影まで、UNの有料プランで使えます。</div>'
             "</div></div>",
             unsafe_allow_html=True,
         )
@@ -4590,7 +4722,12 @@ if _section == VIEW_DASH:
         unsafe_allow_html=True,
     )
     st.markdown(
-        '<div class="capture-note">レシートを撮ると、この数字が育ちます。</div>',
+        '<div class="un-about-note">（レシートを撮ると、この数字が育ちます。）</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        '<div class="un-about-note">表示される金額・スコアは目安です。'
+        "投資助言ではありません。</div>",
         unsafe_allow_html=True,
     )
 
@@ -4605,16 +4742,16 @@ if _section == VIEW_DASH:
         f"""
         <div class="decision-grid two{preview_class}">
           <div class="decision-card">
-            <div class="decision-kicker">01 / KEEP GOING</div>
+            <div class="decision-kicker">01 / このまま</div>
             <div class="decision-label">このまま ・ 今のペースなら</div>
-            <div class="decision-value compact">{html.escape(runway_dual['now_label'])}</div>
+            <div class="decision-value compact">{html.escape(_runway_now_label)}</div>
             <div class="decision-note">毎月の収入 固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,} ／ 支出 ¥{monthly_buffer:,}/月</div>
           </div>
           <div class="decision-card">
-            <div class="decision-kicker">02 / IF YOU QUIT</div>
+            <div class="decision-kicker">02 / 離れたら</div>
             <div class="decision-label">離れたら ・ 会社を辞めたら（固定収入ゼロ）</div>
-            <div class="decision-value compact">{html.escape(runway_dual['quit_label'])}</div>
-            <div class="decision-note">納税リザーブを除いた手元資金 ¥{runway_dual['net_cash']:,} ÷ 毎月の支出 ¥{monthly_buffer:,}/月</div>
+            <div class="decision-value compact">{html.escape(_runway_quit_label)}</div>
+            <div class="decision-note">税金の取り置きを除いた手元資金 ¥{runway_dual['net_cash']:,} ÷ 毎月の支出 ¥{monthly_buffer:,}/月</div>
           </div>
         </div>
         <div class="balance-strip">
@@ -4679,7 +4816,7 @@ if _section == VIEW_DASH:
             _rows_html.append(
                 f'<div class="flow-row">'
                 f'<div><div class="flow-name">{html.escape(str(_row["取引先・内容"]))}</div>'
-                f'<div class="flow-meta">{_short} ・ {html.escape(str(_row["勘定科目"]))}</div></div>'
+                f'<div class="flow-meta">{_short} ・ {html.escape(personal_category_label(_row["勘定科目"]))}</div></div>'
                 f'<div class="flow-amt {_cls}">{_sign}¥{int(_row["金額"]):,}</div>'
                 f"</div>"
             )
@@ -4716,20 +4853,20 @@ if _section == VIEW_DASH:
             f"""
             <div class="decision-grid two">
               <div class="decision-card">
-                <div class="decision-kicker">03 / THIS MONTH</div>
-                <div class="decision-label">今月使っていいお金（目安）</div>
-                <div class="decision-value">¥{spendable:,}</div>
-                <div class="decision-note">手元資金 ¥{current_cash:,} から、納税リザーブと毎月の支出（固定費 ¥{monthly_fixed_expense:,} ＋ 変動 平均 ¥{monthly_variable_out:,}）を引いた余白</div>
+                <div class="decision-kicker">03 / 今月</div>
+                <div class="decision-label">今月の予算の残り（目安）</div>
+                <div class="decision-value">{'¥{:,}'.format(budget_allowance['remaining']) if budget_allowance['ready'] else '設定すると表示されます'}</div>
+                <div class="decision-note">月予算（収入−固定費−貯蓄目標−税金の取り置き）から今月の支出を引いた残り。手元資金 ¥{current_cash:,} は土台にしていません</div>
               </div>
               <div class="decision-card">
-                <div class="decision-kicker">04 / SAVING</div>
+                <div class="decision-kicker">04 / 貯蓄</div>
                 <div class="decision-label">貯蓄できるお金の内訳</div>
                 <div class="decision-value">¥{savings_available:,}</div>
                 <div class="decision-note">今月の見込み収入 ¥{monthly_income_est:,}（固定 ¥{monthly_fixed_income:,} ＋ 変動 平均 ¥{int(avg_monthly_in):,}）− 前月の固定費 ¥{monthly_fixed_expense:,}</div>
               </div>
             </div>
             <div class="balance-strip">
-              スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計収支 ¥{net_cf:+,} ／ 累計のプラス（純CF）¥{net_cf:+,} ／ 未来へ残る比率：{ret_str}
+              スタート時の手元資金 ¥{st.session_state['opening_balance']:,} ／ 累計の収支 {'−¥{:,}'.format(abs(net_cf)) if net_cf < 0 else '¥{:,}'.format(net_cf)} ／ 未来へ残る比率：{ret_str}
             </div>
             """,
             unsafe_allow_html=True,
@@ -4754,7 +4891,7 @@ if _section == VIEW_DASH:
         monthly_df = pd.DataFrame(m_rows)
 
         with st.expander("月ごとの流れ・支出の質を見る"):
-            st.markdown('<div class="section-kicker">MONTHLY FLOW</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-kicker">月ごとの流れ</div>', unsafe_allow_html=True)
             if monthly_fixed_income > 0 or monthly_fixed_expense > 0:
                 st.caption(
                     f"グラフは入出金記録のみです。毎月の固定収入 ¥{monthly_fixed_income:,}・固定費 ¥{monthly_fixed_expense:,} は、"
@@ -4768,26 +4905,43 @@ if _section == VIEW_DASH:
             try:
                 import altair as alt
 
-                _chart = (
+                _bars = (
                     alt.Chart(_chart_df)
                     .mark_bar()
                     .encode(
                         x=alt.X(
                             "月:N", sort=None, title=None,
-                            axis=alt.Axis(labelAngle=0, labelFontSize=12),
+                            axis=alt.Axis(labelAngle=0, labelFontSize=12,
+                                          labelColor="#C9BDAA", tickColor="#3A4A5A",
+                                          domainColor="#3A4A5A"),
                         ),
-                        y=alt.Y("金額:Q", title=None),
+                        y=alt.Y(
+                            "金額:Q", title=None,
+                            axis=alt.Axis(format="¥,.0f", labelColor="#C9BDAA",
+                                          gridColor="rgba(200,169,107,0.14)",
+                                          tickColor="#3A4A5A", domainColor="#3A4A5A"),
+                        ),
                         color=alt.Color(
                             "区分:N",
                             scale=alt.Scale(
                                 domain=["入金", "出金"],
                                 range=["#C8A96B", "#6E7F8F"],
                             ),
-                            legend=alt.Legend(title=None, orient="top"),
+                            legend=alt.Legend(title=None, orient="top",
+                                              labelColor="#EAE0D0"),
                         ),
                         xOffset="区分:N",
+                        tooltip=["月:N", "区分:N",
+                                 alt.Tooltip("金額:Q", format="¥,.0f")],
                     )
-                    .properties(height=280)
+                )
+                _labels = _bars.mark_text(
+                    dy=-6, fontSize=11, color="#EAE0D0"
+                ).encode(text=alt.Text("金額:Q", format="¥,.0f"))
+                _chart = (
+                    (_bars + _labels)
+                    .properties(height=280, background="transparent")
+                    .configure_view(stroke=None)
                 )
                 st.altair_chart(_chart, width="stretch")
             except Exception:
@@ -4798,7 +4952,7 @@ if _section == VIEW_DASH:
             with st.expander("月別の詳細データを見る"):
                 st.dataframe(monthly_df, width="stretch", hide_index=True)
 
-            st.markdown('<div class="section-kicker">WHERE IT GOES</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-kicker">支出の行き先</div>', unsafe_allow_html=True)
             out_df = df_all[df_all["区分"] == "出金"]
             if not out_df.empty:
                 attr_df = out_df.groupby("CF属性", as_index=False)["金額"].sum()
@@ -4811,17 +4965,36 @@ if _section == VIEW_DASH:
                     try:
                         import altair as alt
 
-                        _attr_chart = (
+                        _attr_bars = (
                             alt.Chart(attr_df)
                             .mark_bar(color="#C8A96B")
                             .encode(
                                 x=alt.X(
                                     "CF属性:N", sort=None, title=None,
-                                    axis=alt.Axis(labelAngle=0, labelFontSize=12),
+                                    axis=alt.Axis(labelAngle=0, labelFontSize=12,
+                                                  labelColor="#C9BDAA",
+                                                  tickColor="#3A4A5A",
+                                                  domainColor="#3A4A5A"),
                                 ),
-                                y=alt.Y("金額:Q", title=None),
+                                y=alt.Y(
+                                    "金額:Q", title=None,
+                                    axis=alt.Axis(format="¥,.0f",
+                                                  labelColor="#C9BDAA",
+                                                  gridColor="rgba(200,169,107,0.14)",
+                                                  tickColor="#3A4A5A",
+                                                  domainColor="#3A4A5A"),
+                                ),
+                                tooltip=["CF属性:N",
+                                         alt.Tooltip("金額:Q", format="¥,.0f")],
                             )
-                            .properties(height=280)
+                        )
+                        _attr_labels = _attr_bars.mark_text(
+                            dy=-6, fontSize=11, color="#EAE0D0"
+                        ).encode(text=alt.Text("金額:Q", format="¥,.0f"))
+                        _attr_chart = (
+                            (_attr_bars + _attr_labels)
+                            .properties(height=280, background="transparent")
+                            .configure_view(stroke=None)
                         )
                         st.altair_chart(_attr_chart, width="stretch")
                     except Exception:
@@ -4835,9 +5008,9 @@ if _section == VIEW_DASH:
     # --- 3つの器（写真バンドから開く配分シミュレーション） -----------------
     with st.expander("3つの器（守る・増やす・使う）"):
         if not is_member:
-            render_upgrade_gate(current_email, "3つの器（納税リザーブ・資産配分シミュレーション）")
+            render_upgrade_gate(current_email, "3つの器（税金の取り置き・資産配分シミュレーション）")
         else:
-            st.markdown('<div class="section-kicker">THREE VESSELS</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-kicker">3つの器</div>', unsafe_allow_html=True)
 
             # 納税リザーブは「全期間累計」ではなく、選んだ年の純CFから計算する
             years = available_years(df_all)
@@ -4845,11 +5018,11 @@ if _section == VIEW_DASH:
             default_year = default_tax_year(years)
             default_index = year_options.index(default_year) if default_year in year_options else 0
             selected_year = st.selectbox(
-                "対象期間（納税リザーブの計算元）",
+                "対象期間（税金の取り置きの計算元）",
                 year_options,
                 index=default_index,
                 key="tax_reserve_year",
-                help="その年の純キャッシュフロー（入金−出金）の黒字分から納税リザーブを計算します。",
+                help="その年の純キャッシュフロー（入金−出金）の黒字分から税金の取り置きを計算します。",
             )
             period_cf = period_net_cf(df_all, selected_year)
             period_label = "全期間累計" if selected_year == "全期間" else f"{selected_year} 年"
@@ -4858,7 +5031,7 @@ if _section == VIEW_DASH:
             base_profit = max(0, period_cf)
             saved_tax_rate = int(st.session_state["tax_reserve_rate"])
             tax_rate = st.slider(
-                "納税リザーブ率（%）",
+                "税金の取り置き率（%）",
                 0,
                 40,
                 saved_tax_rate,
@@ -4869,10 +5042,10 @@ if _section == VIEW_DASH:
                 # 画面を戻さないよう即時反映し、DB へも保存する（失敗時はその場で知らせる）
                 st.session_state["tax_reserve_rate"] = tax_rate
                 if persist_tax_reserve_rate(current_email, tax_rate):
-                    st.caption(f"納税リザーブ率 {tax_rate}% で保存しました。")
+                    st.caption(f"税金の取り置き率 {tax_rate}% で保存しました。")
                 else:
                     st.warning(
-                        "納税リザーブ率をクラウドに保存できませんでした。"
+                        "税金の取り置き率をクラウドに保存できませんでした。"
                         "この画面では反映されていますが、次回ログイン時に元に戻る可能性があります。"
                     )
             tax_reserve = int(base_profit * (tax_rate / 100.0))
@@ -4881,7 +5054,7 @@ if _section == VIEW_DASH:
             st.markdown(
                 f"""
                 <div class="balance-card">
-                  <div class="balance-label">最優先：納税リザーブ（手をつけないお金）</div>
+                  <div class="balance-label">最優先：税金の取り置き（手をつけないお金）</div>
                   <div class="balance-value">¥{tax_reserve:,}</div>
                   <div class="balance-note">{period_label}の黒字 ¥{base_profit:,} のうち {tax_rate}% ／ 残りの自由配分キャッシュ：¥{free_cash:,}</div>
                 </div>
@@ -4930,7 +5103,7 @@ if _section == VIEW_DASH:
             # 「なんとなく不安」を「見える未来」に変えるための概算試算。
             # 計算は un_simulation の純粋関数に寄せ、ここは表示だけを行う。
             st.markdown(
-                '<div class="section-kicker">FUTURE / 育てる器の未来</div>',
+                '<div class="section-kicker">育てる器の未来</div>',
                 unsafe_allow_html=True,
             )
             st.caption(
@@ -5682,16 +5855,19 @@ if _section == VIEW_DETAIL:
         _help_expander(
             "明細の編集について",
             "表のセルをそのまま直せます。不要な行は行頭のチェックで選んで削除してください。"
-            "変更は下の「変更を保存」を押したときにだけ、クラウドと 流れ の数字へ反映されます。",
+            "変更は下の「変更を保存」を押したときにだけ、クラウドと 流れ の数字へ反映されます。"
+            "レシー撮るで登録した行もここで直せて、保存すれば両アプリに反映されます"
+            "（削除も同じです）。「生活分類」は表示用で、保存されるのは「勘定科目」です。",
         )
         edit_source = df_all.drop(columns=["年月", "CF属性"], errors="ignore").copy()
         edit_source["日付"] = edit_source["日付"].astype(str)
+        edit_source["生活分類"] = edit_source["勘定科目"].map(personal_category_label)
         # 初期表示で日付・金額・勘定科目が切れずに読めるよう主要列を前へ。
         # 列幅の合計は本文幅に収め、右端列まで見切れないようにする
         # （幅の内訳は column_config 側のコメント参照）。
         _edit_cols = [
             c
-            for c in ["日付", "金額", "勘定科目", "取引先・内容", "区分", "メモ", "出所", "ID"]
+            for c in ["日付", "金額", "生活分類", "勘定科目", "取引先・内容", "区分", "メモ", "出所", "ID"]
             if c in edit_source.columns
         ]
         edit_source = edit_source[_edit_cols]
@@ -5705,36 +5881,38 @@ if _section == VIEW_DETAIL:
             width="stretch",
             hide_index=True,
             key=editor_key,
-            disabled=["ID", "出所"],
+            disabled=["ID", "出所", "生活分類"],
             column_config={
                 "ID": None,
                 # small/medium だと見出し・日付が初期表示で切れるため
                 # ピクセル幅で固定する。合計は本文幅（最大680px−左右余白
                 # ≒640px）から行頭チェック欄を引いた幅に収め、右端の
                 # 出所列まで初期表示で見切れないようにする
-                # （90+64+92+120+60+100+84=610px。見出し「取引先・内容」・
-                # 出所「レシー撮る」・メモが切れない幅を優先し、日付・金額・
-                # 勘定科目を詰める。スマホ幅では従来どおり横スクロール）。
+                # 生活分類を足した分、メモ・取引先を詰めて合計610pxに収める
+                # （84+80+68+80+116+50+64+68=610px）。
                 "日付": st.column_config.TextColumn(
-                    "日付", help="YYYY-MM-DD", width=90
+                    "日付", help="YYYY-MM-DD", width=84
                 ),
                 "区分": st.column_config.SelectboxColumn(
-                    options=list(FLOW_OPTIONS), width=60
+                    options=list(FLOW_OPTIONS), width=50
                 ),
                 "取引先・内容": st.column_config.TextColumn(
-                    "取引先・内容", width=120
+                    "取引先・内容", width=116
+                ),
+                "生活分類": st.column_config.TextColumn(
+                    "生活分類", help="表示用（保存は勘定科目）", width=68
                 ),
                 "勘定科目": st.column_config.SelectboxColumn(
                     "勘定科目",
                     options=list(ACCOUNT_CATEGORIES)
                     + ["売上・入金", "事業売上", "配当・資産収入", "その他入金"],
-                    width=92,
+                    width=80,
                 ),
                 "金額": st.column_config.NumberColumn(
-                    "金額", format="%d", min_value=0, width=64
+                    "金額", format="¥%,d", min_value=0, width=80
                 ),
-                "メモ": st.column_config.TextColumn("メモ", width=100),
-                "出所": st.column_config.TextColumn("出所", width=84),
+                "メモ": st.column_config.TextColumn("メモ", width=64),
+                "出所": st.column_config.TextColumn("出所", width=68),
             },
         )
 
