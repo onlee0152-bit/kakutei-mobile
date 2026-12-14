@@ -1,7 +1,7 @@
 """UN画面再構成（2026-12-14 Kim指示）の回帰テスト。
 
 記録は番号別に閉じた expander、メインの小さい説明文は
-「数字の説明を見る」に集約、「守る・増やす・使う」以下は
+「数字の説明を見る」に集約、「守る・攻める・育てる」以下は
 別メニュー「流れ」へ移し、メインの撮影ボタンは廃止。
 """
 from pathlib import Path
@@ -26,12 +26,12 @@ def test_flow_section_holds_photo_band_onward():
     capture = UN.index("if _section == VIEW_CAPTURE:")
     assert main < flow < capture
     flow_body = UN[flow:capture]
-    for label in ("守る・増やす・使う", "くわしい指標を見る",
-                  "月ごとの流れ・支出の質を見る", "3つの器（守る・増やす・使う）"):
+    for label in ("守る・攻める・育てる", "くわしい指標を見る",
+                  "月ごとの流れ・支出の質を見る", "3つの器（守る・攻める・育てる）"):
         assert label in flow_body
     assert "最近の流れ" not in flow_body
     main_body = UN[main:flow]
-    for label in ('photo-band-title">守る・増やす・使う', "最近の流れ", "くわしい指標を見る"):
+    for label in ('photo-band-title">守る・攻める・育てる', "最近の流れ", "くわしい指標を見る"):
         assert label not in main_body
 
 
