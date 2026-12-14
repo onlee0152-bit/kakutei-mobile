@@ -1,7 +1,8 @@
-"""UN設定の間隔統一と上部バー固定（2026-12-14 Kim指示）の回帰テスト。
+"""UN設定の間隔統一と上部バー通常配置（2026-12-14）の回帰テスト。
 
-sticky は Streamlit のラッパー構造で効かずスクロールで消えたため、
-両アプリとも position: fixed + 本文上余白で固定する。
+position: fixed のバーが画面中央に表示され本文を覆ったため固定を諦め、
+両アプリとも通常配置に戻した。本文が見えることが最優先。
+設定の間隔統一は維持する。
 """
 import re
 from pathlib import Path
@@ -17,34 +18,25 @@ def _rule(src: str, selector: str) -> str:
     return m.group(1)
 
 
-def test_un_topbar_is_fixed_with_body_top_padding():
+def test_un_topbar_is_normal_flow_not_fixed():
     block = _rule(UN, ".st-key-un_topbar")
-    assert "position: fixed !important" in block
+    assert "position: relative" in block
+    assert "position: fixed" not in block
     assert "position: sticky" not in block
-    assert "top: 0" in block
-    assert "height: 48px" in block
-    assert "max-width: 680px" in block
-    assert "background: var(--bg-main) !important" in block
-    # 本文がバーに隠れないよう、バーがある画面だけ上余白48px
-    assert ".block-container:has(.st-key-un_topbar)" in UN
-    assert "padding-top: 48px !important" in UN
-    # 親ラッパーは高さ0（display:none は固定した子まで消えるので不可）
-    assert '[data-testid="stLayoutWrapper"]:has(> .st-key-un_topbar)' in UN
+    # 固定バー用の本文上余白・親ラッパー潰しは残さない
+    assert ".block-container:has(.st-key-un_topbar)" not in UN
+    assert "padding-top: 48px !important" not in UN
+    assert '[data-testid="stLayoutWrapper"]:has(> .st-key-un_topbar)' not in UN
 
 
-def test_pro_topbar_is_fixed_with_body_top_padding():
+def test_pro_topbar_is_normal_flow_not_fixed():
     block = _rule(PRO, ".st-key-pro_topbar")
-    assert "position: fixed !important" in block
+    assert "position: relative" in block
+    assert "position: fixed" not in block
     assert "position: sticky" not in block
-    assert "top: 0" in block
-    assert "height: 54px" in block
-    assert "max-width: 680px" in block
-    assert "background: #F7F4EE !important" in block
-    assert ".block-container:has(.st-key-pro_topbar)" in PRO
-    assert "padding-top: 54px !important" in PRO
-    assert '[data-testid="stLayoutWrapper"]:has(> .st-key-pro_topbar)' in PRO
-    # 後段の relative 指定で固定が上書きされていないこと
-    assert ".st-key-pro_topbar {\n        position: relative" not in PRO
+    assert ".block-container:has(.st-key-pro_topbar)" not in PRO
+    assert "padding-top: 54px !important" not in PRO
+    assert '[data-testid="stLayoutWrapper"]:has(> .st-key-pro_topbar)' not in PRO
 
 
 def test_topbars_stay_above_drawers():
