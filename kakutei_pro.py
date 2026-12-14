@@ -44,7 +44,11 @@ from un_common import (
     is_already_registered_error,
     is_email_not_confirmed_error,
     is_rate_limit_error,
+    MARKETING_EMAIL_CONSENT_LABEL,
+    TERMS_CONSENT_LABEL,
     legal_markdown,
+    signup_consent_error,
+    signup_consent_metadata,
     make_row_hash,
     normalize_date,
     ocr_error_is_busy,
@@ -2092,7 +2096,14 @@ def handle_signup_response(email: str, res: dict, plan: str = "free") -> None:
     )
 
 
-def handle_free_signup(email_raw: str, password: str, plan: str = "free", password2: str = "") -> None:
+def handle_free_signup(
+    email_raw: str,
+    password: str,
+    plan: str = "free",
+    password2: str = "",
+    terms_agreed: bool = False,
+    marketing_opt_in: bool = False,
+) -> None:
     """入口の新規登録。FREE / Standard の選択を覚え、確認完了後に使い始める。"""
     email = normalize_email(email_raw)
     local, _, domain = email.partition("@")
@@ -2104,6 +2115,10 @@ def handle_free_signup(email_raw: str, password: str, plan: str = "free", passwo
         return
     if password2 and password != password2:
         st.warning("確認用パスワードが一致していません。")
+        return
+    _consent_error = signup_consent_error(terms_agreed)
+    if _consent_error:
+        st.warning(_consent_error)
         return
 
     # 二重押下・連打で確認メールを複数送らない（直近60秒の同一アドレスは
@@ -2127,13 +2142,21 @@ def handle_free_signup(email_raw: str, password: str, plan: str = "free", passwo
     st.session_state["_pro_defer_cookie_writes"] = True
     try:
         remember_signup_plan_choice(email, plan)
-        register_free_lead(email)
+        # 案内メール用リードは事前同意（オプトイン）した方だけ残す。
+        if marketing_opt_in:
+            register_free_lead(email)
 
         with st.spinner("登録しています…"):
             try:
                 res = un_auth_request(
                     signup_endpoint(),
-                    {"email": email, "password": password},
+                    {
+                        "email": email,
+                        "password": password,
+                        "data": signup_consent_metadata(
+                            terms_agreed, marketing_opt_in
+                        ),
+                    },
                 )
             except Exception as exc:
                 message = str(exc)
@@ -3354,6 +3377,14 @@ def render_free_entry() -> None:
                 type="password",
                 key="pro_free_pw2",
             )
+            free_terms_agreed = st.checkbox(
+                TERMS_CONSENT_LABEL, value=False, key="pro_free_terms_agreed"
+            )
+            free_marketing_opt_in = st.checkbox(
+                MARKETING_EMAIL_CONSENT_LABEL,
+                value=False,
+                key="pro_free_marketing_opt_in",
+            )
             _signup_sending = time.time() - float(
                 st.session_state.get("_pro_signup_submitting_at", 0) or 0
             ) < 60
@@ -3364,11 +3395,19 @@ def render_free_entry() -> None:
                 disabled=_signup_sending,
             )
         if free_submitted:
-            handle_free_signup(free_mail, free_pw, signup_plan, free_pw2)
+            handle_free_signup(
+                free_mail,
+                free_pw,
+                signup_plan,
+                free_pw2,
+                terms_agreed=free_terms_agreed,
+                marketing_opt_in=free_marketing_opt_in,
+            )
 
         st.caption(
-            "ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります。"
-            "不要なときは配信停止できます。"
+            "利用規約・プライバシーポリシーは、下の「利用規約・プライバシー・特商法」"
+            "から確認できます。ご案内メールは、チェックした方にのみお送りします"
+            "（いつでも配信停止できます）。"
         )
         if st.button("ログインへ戻る", key="pro_entry_back_to_login", width="stretch"):
             st.session_state["_pro_entry_view"] = "login"
@@ -4874,6 +4913,14 @@ if _section == "account":
                     s_mail = st.text_input("メールアドレス", placeholder="example@gmail.com", key="pro_su_mail")
                     s_pw = st.text_input("パスワード（6文字以上）", type="password", key="pro_su_pw")
                     s_pw2 = st.text_input("パスワード（確認用）", type="password", key="pro_su_pw2")
+                    s_terms_agreed = st.checkbox(
+                        TERMS_CONSENT_LABEL, value=False, key="pro_su_terms_agreed"
+                    )
+                    s_marketing_opt_in = st.checkbox(
+                        MARKETING_EMAIL_CONSENT_LABEL,
+                        value=False,
+                        key="pro_su_marketing_opt_in",
+                    )
                     _acct_sending = time.time() - float(
                         st.session_state.get("_pro_signup_submitting_at", 0) or 0
                     ) < 60
@@ -4889,6 +4936,8 @@ if _section == "account":
                         st.warning("パスワードは6文字以上で設定してください。")
                     elif s_pw != s_pw2:
                         st.warning("確認用パスワードが一致していません。")
+                    elif signup_consent_error(s_terms_agreed):
+                        st.warning(signup_consent_error(s_terms_agreed))
                     elif (
                         (st.session_state.get("_pro_signup_last_attempt") or {}).get(
                             "email"
@@ -4915,12 +4964,19 @@ if _section == "account":
                         st.session_state["_pro_signup_submitting_at"] = time.time()
                         # 入口登録と同じく、処理中は Cookie 描画を遅らせる
                         st.session_state["_pro_defer_cookie_writes"] = True
-                        register_free_lead(normalize_email(s_mail))
+                        if s_marketing_opt_in:
+                            register_free_lead(normalize_email(s_mail))
                         with st.spinner("アカウントを作成しています…"):
                             try:
                                 res = un_auth_request(
                                     signup_endpoint(),
-                                    {"email": normalize_email(s_mail), "password": s_pw},
+                                    {
+                                        "email": normalize_email(s_mail),
+                                        "password": s_pw,
+                                        "data": signup_consent_metadata(
+                                            s_terms_agreed, s_marketing_opt_in
+                                        ),
+                                    },
                                 )
                                 handle_signup_response(
                                     normalize_email(s_mail),

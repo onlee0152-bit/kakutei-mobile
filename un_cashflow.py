@@ -50,7 +50,11 @@ from un_common import (
     is_email_not_confirmed_error,
     is_rate_limit_error,
     is_missing,
+    MARKETING_EMAIL_CONSENT_LABEL,
+    TERMS_CONSENT_LABEL,
     legal_markdown,
+    signup_consent_error,
+    signup_consent_metadata,
     make_row_hash,
     membership_portal_note,
     needs_onboarding,
@@ -2028,10 +2032,19 @@ def resend_endpoint() -> str:
     return "resend?redirect_to=" + urllib.parse.quote(verified_url(), safe="")
 
 
-def sb_signup(email: str, password: str) -> dict:
+def sb_signup(
+    email: str,
+    password: str,
+    terms_agreed: bool = False,
+    marketing_opt_in: bool = False,
+) -> dict:
     return sb_auth_request(
         signup_endpoint(),
-        {"email": email.strip().lower(), "password": password},
+        {
+            "email": email.strip().lower(),
+            "password": password,
+            "data": signup_consent_metadata(terms_agreed, marketing_opt_in),
+        },
     )
 
 
@@ -3768,6 +3781,14 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
             new_email = st.text_input("メールアドレス", placeholder="example@gmail.com", key="su_email")
             new_pw = st.text_input("パスワード（6文字以上）", type="password", key="su_pw")
             new_pw2 = st.text_input("パスワード（確認用）", type="password", key="su_pw2")
+            new_terms_agreed = st.checkbox(
+                TERMS_CONSENT_LABEL, value=False, key="su_terms_agreed"
+            )
+            new_marketing_opt_in = st.checkbox(
+                MARKETING_EMAIL_CONSENT_LABEL,
+                value=False,
+                key="su_marketing_opt_in",
+            )
             _signup_sending = time.time() - float(
                 st.session_state.get("_un_signup_submitting_at", 0) or 0
             ) < 60
@@ -3783,6 +3804,8 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                 st.warning("パスワードは6文字以上で設定してください。")
             elif new_pw != new_pw2:
                 st.warning("確認用パスワードが一致していません。")
+            elif signup_consent_error(new_terms_agreed):
+                st.warning(signup_consent_error(new_terms_agreed))
             elif (
                 (st.session_state.get("_un_signup_last_attempt") or {}).get("email")
                 == str(new_email or "").strip().lower()
@@ -3806,7 +3829,12 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                 st.session_state["_un_signup_submitting_at"] = time.time()
                 with st.spinner("アカウントを作成しています…"):
                     try:
-                        res = sb_signup(new_email, new_pw)
+                        res = sb_signup(
+                            new_email,
+                            new_pw,
+                            terms_agreed=new_terms_agreed,
+                            marketing_opt_in=new_marketing_opt_in,
+                        )
                         handle_signup_response(new_email, res or {})
                         st.rerun()
                     except Exception as exc:
