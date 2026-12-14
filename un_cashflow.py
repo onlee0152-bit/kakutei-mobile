@@ -132,9 +132,19 @@ try:
 except ImportError:
     stripe = None
 
+def _page_icon():
+    """UNのアイコン画像。読めなければ文字アイコンにフォールバック。"""
+    try:
+        return Image.open(
+            Path(__file__).resolve().parent / "assets" / "un-icon-512.png"
+        )
+    except Exception:
+        return "UN"
+
+
 st.set_page_config(
     page_title="UN｜金持ちのキャッシュフロー",
-    page_icon="UN",
+    page_icon=_page_icon(),
     layout="centered",
     initial_sidebar_state="collapsed",
 )
