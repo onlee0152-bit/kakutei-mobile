@@ -4,7 +4,7 @@
 アプリごとに分かれる（2026-12-11 決定）。
 
 - 1日の無料枠: 日本時間（JST）の「今日」に登録した件数で数える。日付が変われば 0 に戻る。
-- 月の無料枠（レシー撮る FREE）: 日本時間（JST）の「今月」に登録した件数で数える（月300件）。
+- 月の無料枠（レシー撮る FREE）: 日本時間（JST）の「今月」に登録した件数で数える（月150件）。
   月が変われば 0 に戻る。月末にまとめて撮っても枠に当たらないようにするための形。
 - 友達紹介（アプリ別）:
   * レシー撮る: 招待した人とされた人の両方に Standard 1ヶ月（30日・月1,000件）を無料で
@@ -39,7 +39,7 @@ APP_RESHITORU = "reshitoru"
 APP_UN = "un"
 REFERRAL_APPS = (APP_RESHITORU, APP_UN)
 # 特典1ヶ月分の金額（有料課金中の人への残高クレジット用。月額プランの税込価格）。
-REFERRAL_MONTHLY_PRICE_JPY = {APP_RESHITORU: 500, APP_UN: 880}
+REFERRAL_MONTHLY_PRICE_JPY = {APP_RESHITORU: 550, APP_UN: 880}
 # 特典の渡し方: trial=Supabase の無料期間を延ばす / stripe_trial=Stripe の
 # 無料期間（trial_end）を延ばす / credit=Stripe 顧客残高へ1ヶ月分を入れる。
 REWARD_TRIAL = "trial"
@@ -234,12 +234,12 @@ def is_daily_limit_reached(used, limit: int = FREE_DAILY_LIMIT) -> bool:
 # ==========================================
 # 月の無料枠（Pro の無料お試し）
 # ==========================================
-# Pro（レシー撮る）の無料お試しは「月（JST）300件」まで（2026-12-10 決定）。
+# Pro（レシー撮る）の無料お試しは「月（JST）150件」まで（2026-12-10 決定）。
 # 日割り（1日10件）だと月末に領収書の山をまとめて撮る人が初日に壁に当たるため、
-# 同じ月間総量（10件×30日）を「月300件・毎月1日（日本時間）にリセット」に変えた。
-FREE_MONTHLY_LIMIT = 300
+# 同じ月間総量（10件×30日）を「月150件・毎月1日（日本時間）にリセット」に変えた。
+FREE_MONTHLY_LIMIT = 150
 # レシー撮るStandardの上限（2026-12-11 決定）。無料体験は無く、
-# Standard転換でFREE月300件 → 月1,000件になる。
+# Standard転換でFREE月150件 → 月1,000件になる。
 PAID_MONTHLY_LIMIT = 1000
 
 
@@ -315,7 +315,7 @@ def monthly_limit_reached_text(
     return (
         f"今月のFREE（月{int(limit)}件）に達しました。毎月1日（日本時間）にリセットされ、"
         f"またFREEで使えます。今月さらに登録するには、Standard"
-        f"（月{PAID_MONTHLY_LIMIT:,}件まで・月額500円）をご検討ください。"
+        f"（月{PAID_MONTHLY_LIMIT:,}件まで・月額550円）をご検討ください。"
     )
 
 

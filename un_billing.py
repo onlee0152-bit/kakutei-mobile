@@ -1,6 +1,6 @@
 """アプリ別に異なる有料プラン（レシー撮る / UN）。
 
-- レシー撮る: FREE（月300件）常設＋Standard転換で月1,000件。無料体験は無く、
+- レシー撮る: FREE（月150件）常設＋Standard転換で月1,000件。無料体験は無く、
   Standard申込時に即時課金。月額Standardは最低3か月分の課金で、解約申請は
   いつでもできるが、開始後3か月以内の申請は3か月目の期間末に効力が生じる。
 - UN: 申込時に決済手段を登録し、最初の2ヶ月無料のあと自動課金。
@@ -40,7 +40,7 @@ except Exception:  # pragma: no cover - 実行環境差の保険
 APP_RESHITORU = "reshitoru"
 APP_UN = "un"
 TRIAL_DAYS = 60  # UN のみ
-RESHITORU_FREE_MONTHLY_LIMIT = 300
+RESHITORU_FREE_MONTHLY_LIMIT = 150
 RESHITORU_PAID_MONTHLY_LIMIT = 1_000
 RESHITORU_STANDARD_MINIMUM_MONTHS = 3
 CANCELLATION_DEADLINE_DAYS = 15  # UN のみ
@@ -105,7 +105,7 @@ class BillingPlan:
 
 PLANS: Mapping[tuple[str, str], BillingPlan] = {
     (APP_RESHITORU, "month"): BillingPlan(
-        APP_RESHITORU, "レシー撮る", "month", 500,
+        APP_RESHITORU, "レシー撮る", "month", 550,
         monthly_receipt_limit=RESHITORU_PAID_MONTHLY_LIMIT,
         minimum_months=RESHITORU_STANDARD_MINIMUM_MONTHS,
     ),
@@ -141,7 +141,7 @@ def plans_for_app(app: str) -> tuple[BillingPlan, BillingPlan]:
 
 
 def yearly_discount_months(app: str) -> int:
-    """年額が月額12か月分より何か月分安いか（レシー撮る1、UN2）。"""
+    """年額が月額12か月分より何か月分安いか（レシー撮る2、UN2）。"""
     monthly = get_plan(app, "month").amount_jpy
     yearly = get_plan(app, "year").amount_jpy
     if monthly <= 0:

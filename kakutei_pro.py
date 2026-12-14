@@ -1288,7 +1288,7 @@ st.markdown(
 )
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
-# FREEは「月（JST）300件」まで（un_referral.FREE_MONTHLY_LIMIT）。
+# FREEは「月（JST）150件」まで（un_referral.FREE_MONTHLY_LIMIT）。
 # Standardは月1,000件まで（PAID_MONTHLY_LIMIT）。無料体験は無い（2026-12-11 決定）。
 # 以前の「1日10件」だと月末にまとめて撮る人が初日に壁に当たるため、同じ月間総量を
 # 月単位（毎月1日・日本時間にリセット）に変えた（2026-12-10 決定）。
@@ -1296,7 +1296,7 @@ FREE_TRIAL_LIMIT = FREE_MONTHLY_LIMIT  # 旧名（通算ではなく「今月」
 
 
 def current_monthly_limit() -> int:
-    """今月の読み取り上限。FREEは月300件、Standardは月1,000件。"""
+    """今月の読み取り上限。FREEは月150件、Standardは月1,000件。"""
     return PAID_MONTHLY_LIMIT if st.session_state.get("is_pro") else FREE_MONTHLY_LIMIT
 
 
@@ -1959,7 +1959,7 @@ def render_email_confirmation_pending() -> None:
             "Standardのお申し込み（最終確認）へ進めます。"
         )
     else:
-        pending_sub = "登録を完了すると、FREE（月300件まで）を使い始められます。"
+        pending_sub = "登録を完了すると、FREE（月150件まで）を使い始められます。"
     st.markdown(
         f"""
         <div class="pro-hero">
@@ -3301,7 +3301,7 @@ def render_signup_plan_choice(key: str) -> str:
           </div>
           <div class="{standard_class}">
             <div class="pro-plan-name">Standard</div>
-            <div class="pro-plan-detail">月{PAID_MONTHLY_LIMIT:,}件まで<br>月額500円（税込）・最低3か月課金</div>
+            <div class="pro-plan-detail">月{PAID_MONTHLY_LIMIT:,}件まで<br>月額550円（税込）・最低3か月課金</div>
           </div>
         </div>
         """,
@@ -3366,7 +3366,7 @@ def _render_pro_guest_demo() -> None:
 
     テスター指摘（2026-12-12）：体験してから登録したい。操作が5回を
     超えたらログイン／登録を促す。実レシートの読み取りは登録後
-    （FREE 月300件）で、ゲストではサンプル表示のみ。
+    （FREE 月150件）で、ゲストではサンプル表示のみ。
     """
     steps = [
         ("1. 撮影", "レシートを撮影するか、画像・PDFを選ぶだけです。", "サンプルレシート", "コンビニ　¥1,280"),
@@ -3376,7 +3376,7 @@ def _render_pro_guest_demo() -> None:
     step = max(0, min(int(st.session_state.get("_pro_guest_step", 0)), len(steps) - 1))
     title, note, value, label = steps[step]
     st.markdown('<div class="pro-entry-heading">登録なし体験</div>', unsafe_allow_html=True)
-    st.caption("サンプル表示です。入力・保存はされません。実際の読み取りは登録後（FREE 月300件まで）です。")
+    st.caption("サンプル表示です。入力・保存はされません。実際の読み取りは登録後（FREE 月150件まで）です。")
     st.info(f"{title}\n\n{value}　{label}\n\n{note}")
     st.caption(f"{step + 1} / {len(steps)}")
     cols = st.columns(2)
@@ -3399,9 +3399,9 @@ def _render_pro_guest_demo() -> None:
 
 
 def render_free_entry() -> None:
-    """無料入口。メール確認が完了してから「月300件」の無料枠を始める。
+    """無料入口。メール確認が完了してから「月150件」の無料枠を始める。
 
-    最初の画面はロゴ＋ログイン＋「FREE 月300件まで 新規会員登録」ボタン
+    最初の画面はロゴ＋ログイン＋「FREE 月150件まで 新規会員登録」ボタン
     だけ。ヒーロー写真・3ステップ・説明文は登録画面の中へ移した
     （2026-12-11 Kim 指示）。
     """
@@ -3436,7 +3436,7 @@ def render_free_entry() -> None:
 
     # 入口はログイン主役（2026-12-11 Kim 指示）。戻ってきた人がすぐ入れるよう
     # メールアドレス・パスワード・ログインボタン・「パスワードを忘れた方」を
-    # 最初の画面に出し、新規会員登録は「FREE 月300件まで 新規会員登録」
+    # 最初の画面に出し、新規会員登録は「FREE 月150件まで 新規会員登録」
     # ボタンから開く別画面にする（登録フォームと FREE / Standard 選択は
     # その画面の中で従来どおり）。
     saved_free_email = normalize_email(
@@ -3508,7 +3508,7 @@ def render_free_entry() -> None:
         st.markdown(
             f'<div class="free-foot">FREE：月{FREE_MONTHLY_LIMIT}件まで'
             f'　／　<strong>Standard：月{PAID_MONTHLY_LIMIT:,}件まで</strong>'
-            "（月額 500円／年額 5,500円・税込）。</div>",
+            "（月額 550円／年額 5,500円・税込）。</div>",
             unsafe_allow_html=True,
         )
         _help_expander(
@@ -4948,7 +4948,7 @@ if _section == "account":
                     st.info(
                         "新規登録時にStandardを選択いただきました。"
                         "内容をご確認のうえ、お申し込みへお進みください。"
-                        "今はFREE（月300件まで）のままです。"
+                        "今はFREE（月150件まで）のままです。"
                     )
                 render_checkout_offer(
                     st,
