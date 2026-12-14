@@ -623,7 +623,7 @@ _UN_THEME_CSS = """
         margin-top: 8px;
     }
 
-    /* --- 写真バンド（守る・増やす・使う） --- */
+    /* --- 写真バンド（守る・攻める・育てる） --- */
     .photo-band {
         position: relative;
         min-height: 160px;
@@ -4952,15 +4952,15 @@ if _section == VIEW_DASH:
         )
 
 # ==========================================
-# 流れ（守る・増やす・使う以下）
+# 流れ（守る・攻める・育てる以下）
 # ==========================================
 if _section == VIEW_FLOW:
-    # --- 写真バンド（守る・増やす・使う） --------------------------------
+    # --- 写真バンド（守る・攻める・育てる） --------------------------------
     st.markdown(
         """
         <div class="photo-band">
           <div class="photo-band-copy">
-            <div class="photo-band-title">守る・増やす・使う</div>
+            <div class="photo-band-title">守る・攻める・育てる</div>
             <div class="photo-band-sub">余白を3つの器に分けて、混ぜずに育てる</div>
           </div>
         </div>
@@ -5029,6 +5029,145 @@ if _section == VIEW_FLOW:
         render_upgrade_gate(current_email, "UN フル機能の解放")
         with st.expander("利用規約・プライバシー・解約条件"):
             st.markdown(legal_markdown())
+
+    # --- 3つの器（写真バンドから開く配分シミュレーション） -----------------
+    with st.expander("3つの器（守る・攻める・育てる）"):
+        if not is_member:
+            render_upgrade_gate(current_email, "3つの器（税金の取り置き・資産配分シミュレーション）")
+        else:
+            st.markdown('<div class="section-kicker">3つの器</div>', unsafe_allow_html=True)
+
+            # 納税リザーブは「全期間累計」ではなく、選んだ年の純CFから計算する
+            years = available_years(df_all)
+            year_options = ["全期間"] + years
+            default_year = default_tax_year(years)
+            default_index = year_options.index(default_year) if default_year in year_options else 0
+            selected_year = st.selectbox(
+                "対象期間（税金の取り置きの計算元）",
+                year_options,
+                index=default_index,
+                key="tax_reserve_year",
+                help="その年の純キャッシュフロー（入金−出金）の黒字分から税金の取り置きを計算します。",
+            )
+            period_cf = period_net_cf(df_all, selected_year)
+            period_label = "全期間累計" if selected_year == "全期間" else f"{selected_year} 年"
+            st.caption(f"{period_label}の純キャッシュフロー：¥{period_cf:+,}（この黒字分から計算）")
+
+            base_profit = max(0, period_cf)
+            saved_tax_rate = int(st.session_state["tax_reserve_rate"])
+            tax_rate = st.slider(
+                "税金の取り置き率（%）",
+                0,
+                40,
+                saved_tax_rate,
+                key="tax_reserve_slider",
+                help="変更すると自動で保存され、次回ログイン時も同じ率で開きます。",
+            )
+            if tax_rate != saved_tax_rate:
+                # 画面を戻さないよう即時反映し、DB へも保存する（失敗時はその場で知らせる）
+                st.session_state["tax_reserve_rate"] = tax_rate
+                if persist_tax_reserve_rate(current_email, tax_rate):
+                    st.caption(f"税金の取り置き率 {tax_rate}% で保存しました。")
+                else:
+                    st.warning(
+                        "税金の取り置き率をクラウドに保存できませんでした。"
+                        "この画面では反映されていますが、次回ログイン時に元に戻る可能性があります。"
+                    )
+            tax_reserve = int(base_profit * (tax_rate / 100.0))
+            free_cash = max(0, base_profit - tax_reserve)
+
+            st.markdown(
+                f"""
+                <div class="balance-card">
+                  <div class="balance-label">最優先：税金の取り置き（手をつけないお金）</div>
+                  <div class="balance-value">¥{tax_reserve:,}</div>
+                  <div class="balance-note">{period_label}の黒字 ¥{base_profit:,} のうち {tax_rate}% ／ 残りの自由配分キャッシュ：¥{free_cash:,}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            v1, v2, v3 = st.columns(3)
+            # 値はセッションキーで持ち、表題直下のABCカードと共有する。
+            w_guard = v1.number_input(
+                "守り %", min_value=0, max_value=100, key="vessel_w_guard"
+            )
+            w_grow = v2.number_input(
+                "攻め %", min_value=0, max_value=100, key="vessel_w_grow"
+            )
+            w_asset = v3.number_input(
+                "育てる %", min_value=0, max_value=100, key="vessel_w_asset"
+            )
+            w_sum = max(1, w_guard + w_grow + w_asset)
+            v_asset = free_cash - int(free_cash * (w_guard / w_sum)) - int(
+                free_cash * (w_grow / w_sum)
+            )
+            st.caption("器A・B・Cの金額は、このすぐ上に表示しています。")
+
+            # --- 育てる器の未来シミュレーション ---------------------------
+            # 「なんとなく不安」を「見える未来」に変えるための概算試算。
+            # 計算は un_simulation の純粋関数に寄せ、ここは表示だけを行う。
+            st.markdown(
+                '<div class="section-kicker">育てる器の未来</div>',
+                unsafe_allow_html=True,
+            )
+            st.caption(
+                "毎月の積立を続けたら、将来いくらになっているか。"
+                "見えない未来は不安ですが、数字にすると「次の一歩」が決まります。"
+            )
+            _sim_invest = int(st.session_state.get("un_monthly_invest", 0) or 0)
+            if _sim_invest > 0:
+                _sim_default = _sim_invest
+            else:
+                # 育てる配分（毎月の貯蓄見込み × 育てる比率）から出した目安
+                _sim_default = int(max(0, savings_available) * (w_asset / w_sum))
+            sim_monthly = st.number_input(
+                "毎月の積立額（円）",
+                min_value=0,
+                step=1000,
+                value=int(_sim_default),
+                key="sim_monthly",
+                help="初期設定で決めた積立額、または育てる器の配分から出した目安が入っています。",
+            )
+            sim_rate = st.slider(
+                "期待する年率リターン（%）",
+                0.0,
+                10.0,
+                5.0,
+                step=0.5,
+                key="sim_rate",
+            )
+            sim_years = st.select_slider(
+                "期間（年）",
+                options=[5, 10, 20, 30],
+                value=20,
+                key="sim_years",
+            )
+            _sim_initial = int(v_asset)
+            _sim_long = monthly_projection(
+                sim_monthly, sim_rate, 30, initial=_sim_initial
+            )
+            _sim_years = int(sim_years)
+            _sim_df = pd.DataFrame(
+                {
+                    "元本（積立＋今の器）": [
+                        total_contributions(sim_monthly, _y, initial=_sim_initial)
+                        for _y in range(_sim_years + 1)
+                    ],
+                    "残高の見込み": _sim_long[: _sim_years + 1],
+                },
+                index=list(range(_sim_years + 1)),
+            )
+            _sim_df.index.name = "経過年"
+            st.line_chart(_sim_df, color=["#6E7F8F", "#C8A96B"], height=280)
+            _m10, _m20, _m30 = st.columns(3)
+            _m10.metric("10年後", f"¥{int(_sim_long[10]):,}")
+            _m20.metric("20年後", f"¥{int(_sim_long[20]):,}")
+            _m30.metric("30年後", f"¥{int(_sim_long[30]):,}")
+            st.caption(
+                "※ これは概算の試算です。将来の収益を保証するものではなく、"
+                "医療・税務のアドバイスでもありません。"
+            )
 
 
     # --- くわしい指標（従来の「今月使っていいお金」もここに残す） ---------
@@ -5199,145 +5338,6 @@ if _section == VIEW_FLOW:
                         )
                     with st.expander("支出属性の内訳を見る"):
                         st.dataframe(attr_df, width="stretch", hide_index=True)
-
-    # --- 3つの器（写真バンドから開く配分シミュレーション） -----------------
-    with st.expander("3つの器（守る・増やす・使う）"):
-        if not is_member:
-            render_upgrade_gate(current_email, "3つの器（税金の取り置き・資産配分シミュレーション）")
-        else:
-            st.markdown('<div class="section-kicker">3つの器</div>', unsafe_allow_html=True)
-
-            # 納税リザーブは「全期間累計」ではなく、選んだ年の純CFから計算する
-            years = available_years(df_all)
-            year_options = ["全期間"] + years
-            default_year = default_tax_year(years)
-            default_index = year_options.index(default_year) if default_year in year_options else 0
-            selected_year = st.selectbox(
-                "対象期間（税金の取り置きの計算元）",
-                year_options,
-                index=default_index,
-                key="tax_reserve_year",
-                help="その年の純キャッシュフロー（入金−出金）の黒字分から税金の取り置きを計算します。",
-            )
-            period_cf = period_net_cf(df_all, selected_year)
-            period_label = "全期間累計" if selected_year == "全期間" else f"{selected_year} 年"
-            st.caption(f"{period_label}の純キャッシュフロー：¥{period_cf:+,}（この黒字分から計算）")
-
-            base_profit = max(0, period_cf)
-            saved_tax_rate = int(st.session_state["tax_reserve_rate"])
-            tax_rate = st.slider(
-                "税金の取り置き率（%）",
-                0,
-                40,
-                saved_tax_rate,
-                key="tax_reserve_slider",
-                help="変更すると自動で保存され、次回ログイン時も同じ率で開きます。",
-            )
-            if tax_rate != saved_tax_rate:
-                # 画面を戻さないよう即時反映し、DB へも保存する（失敗時はその場で知らせる）
-                st.session_state["tax_reserve_rate"] = tax_rate
-                if persist_tax_reserve_rate(current_email, tax_rate):
-                    st.caption(f"税金の取り置き率 {tax_rate}% で保存しました。")
-                else:
-                    st.warning(
-                        "税金の取り置き率をクラウドに保存できませんでした。"
-                        "この画面では反映されていますが、次回ログイン時に元に戻る可能性があります。"
-                    )
-            tax_reserve = int(base_profit * (tax_rate / 100.0))
-            free_cash = max(0, base_profit - tax_reserve)
-
-            st.markdown(
-                f"""
-                <div class="balance-card">
-                  <div class="balance-label">最優先：税金の取り置き（手をつけないお金）</div>
-                  <div class="balance-value">¥{tax_reserve:,}</div>
-                  <div class="balance-note">{period_label}の黒字 ¥{base_profit:,} のうち {tax_rate}% ／ 残りの自由配分キャッシュ：¥{free_cash:,}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-            v1, v2, v3 = st.columns(3)
-            # 値はセッションキーで持ち、表題直下のABCカードと共有する。
-            w_guard = v1.number_input(
-                "守り %", min_value=0, max_value=100, key="vessel_w_guard"
-            )
-            w_grow = v2.number_input(
-                "攻め %", min_value=0, max_value=100, key="vessel_w_grow"
-            )
-            w_asset = v3.number_input(
-                "育てる %", min_value=0, max_value=100, key="vessel_w_asset"
-            )
-            w_sum = max(1, w_guard + w_grow + w_asset)
-            v_asset = free_cash - int(free_cash * (w_guard / w_sum)) - int(
-                free_cash * (w_grow / w_sum)
-            )
-            st.caption("器A・B・Cの金額は、この画面の表題のすぐ下に表示しています。")
-
-            # --- 育てる器の未来シミュレーション ---------------------------
-            # 「なんとなく不安」を「見える未来」に変えるための概算試算。
-            # 計算は un_simulation の純粋関数に寄せ、ここは表示だけを行う。
-            st.markdown(
-                '<div class="section-kicker">育てる器の未来</div>',
-                unsafe_allow_html=True,
-            )
-            st.caption(
-                "毎月の積立を続けたら、将来いくらになっているか。"
-                "見えない未来は不安ですが、数字にすると「次の一歩」が決まります。"
-            )
-            _sim_invest = int(st.session_state.get("un_monthly_invest", 0) or 0)
-            if _sim_invest > 0:
-                _sim_default = _sim_invest
-            else:
-                # 育てる配分（毎月の貯蓄見込み × 育てる比率）から出した目安
-                _sim_default = int(max(0, savings_available) * (w_asset / w_sum))
-            sim_monthly = st.number_input(
-                "毎月の積立額（円）",
-                min_value=0,
-                step=1000,
-                value=int(_sim_default),
-                key="sim_monthly",
-                help="初期設定で決めた積立額、または育てる器の配分から出した目安が入っています。",
-            )
-            sim_rate = st.slider(
-                "期待する年率リターン（%）",
-                0.0,
-                10.0,
-                5.0,
-                step=0.5,
-                key="sim_rate",
-            )
-            sim_years = st.select_slider(
-                "期間（年）",
-                options=[5, 10, 20, 30],
-                value=20,
-                key="sim_years",
-            )
-            _sim_initial = int(v_asset)
-            _sim_long = monthly_projection(
-                sim_monthly, sim_rate, 30, initial=_sim_initial
-            )
-            _sim_years = int(sim_years)
-            _sim_df = pd.DataFrame(
-                {
-                    "元本（積立＋今の器）": [
-                        total_contributions(sim_monthly, _y, initial=_sim_initial)
-                        for _y in range(_sim_years + 1)
-                    ],
-                    "残高の見込み": _sim_long[: _sim_years + 1],
-                },
-                index=list(range(_sim_years + 1)),
-            )
-            _sim_df.index.name = "経過年"
-            st.line_chart(_sim_df, color=["#6E7F8F", "#C8A96B"], height=280)
-            _m10, _m20, _m30 = st.columns(3)
-            _m10.metric("10年後", f"¥{int(_sim_long[10]):,}")
-            _m20.metric("20年後", f"¥{int(_sim_long[20]):,}")
-            _m30.metric("30年後", f"¥{int(_sim_long[30]):,}")
-            st.caption(
-                "※ これは概算の試算です。将来の収益を保証するものではなく、"
-                "医療・税務のアドバイスでもありません。"
-            )
 
 # 撮影（レシー撮る一体型）
 # ==========================================
@@ -6220,15 +6220,6 @@ if _section == VIEW_SETTINGS:
         f'<div class="balance-strip">現在のステージ：<strong>{html.escape(stage_label)}</strong></div>',
         unsafe_allow_html=True,
     )
-    if st.button("ログアウト", width="stretch", key="un_logout"):
-        clear_login_state()
-        st.rerun()
-    st.caption("共用端末では、使い終わりにログアウトしてください。")
-    _help_expander(
-        "ログイン状態について",
-        "レシート撮影はメニューの「撮影」から、この画面のまま行えます（別アプリへの移動・再ログインは不要）。"
-        "このブラウザは30日間ログインしたまま開けます。共用の端末では、使い終わりにログアウトしてください。",
-    )
 
     with st.expander("パスワード変更"):
         _new_pw = st.text_input("新しいパスワード（8文字以上）", type="password", key="un_new_pw")
@@ -6354,3 +6345,14 @@ if _section == VIEW_SETTINGS:
                         cat_sum["amount"] = pd.to_numeric(cat_sum["amount"], errors="coerce").fillna(0).astype(int)
                     st.bar_chart(cat_sum.set_index("category")["amount"], color="#C8A96B")
                     st.dataframe(cat_sum, width="stretch", hide_index=True)
+
+    # ログアウトは設定の一番下（誤タップ防止）
+    if st.button("ログアウト", width="stretch", key="un_logout"):
+        clear_login_state()
+        st.rerun()
+    st.caption("共用端末では、使い終わりにログアウトしてください。")
+    _help_expander(
+        "ログイン状態について",
+        "レシート撮影はメニューの「撮影」から、この画面のまま行えます（別アプリへの移動・再ログインは不要）。"
+        "このブラウザは30日間ログインしたまま開けます。共用の端末では、使い終わりにログアウトしてください。",
+    )

@@ -18,7 +18,7 @@ def _flow_body():
 
 def test_vessel_abc_right_under_flow_title():
     body = _flow_body()
-    title = body.index('photo-band-title">守る・増やす・使う')
+    title = body.index('photo-band-title">守る・攻める・育てる')
     a = body.index("器 A｜守り（手元現金・好機待機）")
     b = body.index("器 B｜攻め（事業・自己投資）")
     c = body.index("器 C｜育てる（長期資産・積立）")
