@@ -1304,7 +1304,7 @@ _UN_THEME_CSS = """
        2026-12-14）。枠自体に margin-bottom:12px を付け、確実に空ける。
        他の項目間はコンテナの gap:12px のまま。 */
     .st-key-un_settings_stack .balance-strip {
-        margin: 0 0 12px !important;
+        margin: 0 0 17px !important;
     }
     .st-key-un_settings_stack .account-line {
         padding: 0 !important;
