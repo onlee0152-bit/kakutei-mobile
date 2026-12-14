@@ -49,7 +49,7 @@ class DesktopLayoutFixesTest(unittest.TestCase):
     def test_table_primary_columns_first_with_pixel_widths(self):
         un = read("un_cashflow.py")
         self.assertIn('["日付", "金額", "生活分類", "勘定科目", "取引先・内容", "区分", "メモ", "出所", "ID"]', un)
-        self.assertIn('"日付", help="YYYY-MM-DD", width=84', un)
+        self.assertIn('"日付", help="YYYY-MM-DD", width=80', un)
         pro = read("kakutei_pro.py")
         self.assertIn('"日付", "取引先・店名", "税込金額", "勘定科目", "支払方法"', pro)
         self.assertIn('st.column_config.SelectboxColumn(', pro)
@@ -162,9 +162,9 @@ class DesktopLayoutFixesTest(unittest.TestCase):
     def test_un_detail_table_heading_columns_wide_enough(self):
         # 見出し「取引先・内容」・出所「レシー撮る」・メモが切れない幅。
         src = read("un_cashflow.py")
-        self.assertIn('"取引先・内容", width=116', src)
-        self.assertIn('"メモ": st.column_config.TextColumn("メモ", width=64)', src)
-        self.assertIn('"出所": st.column_config.TextColumn("出所", width=68)', src)
+        self.assertIn('"取引先・内容", width=132', src)
+        self.assertIn('"メモ": st.column_config.TextColumn("メモ", width=76)', src)
+        self.assertIn('"出所": st.column_config.TextColumn("出所", width=64)', src)
 
 
 if __name__ == "__main__":

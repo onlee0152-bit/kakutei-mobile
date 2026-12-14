@@ -136,7 +136,7 @@ class WordingAndLabelsTest(unittest.TestCase):
 
 class UiFixesTest(unittest.TestCase):
     def test_guest_card_fixed_height_and_numbering(self):
-        self.assertIn("min-height: 196px", UN)
+        self.assertIn("height: 232px", UN)
         for title in ("1. UNとは", "2. 記録する", "3. 確認する", "4. 整える"):
             self.assertIn(title, UN)
         self.assertIn("試しに手取り月給を入れてみる", UN)
@@ -151,7 +151,7 @@ class UiFixesTest(unittest.TestCase):
 
     def test_chart_dark_transparent_yen_labels(self):
         self.assertIn('background="transparent"', UN)
-        self.assertIn('format="¥,.0f"', UN)
+        self.assertIn("金額ラベル", UN)
         self.assertIn("mark_text(", UN)
 
     def test_detail_amount_and_personal_column(self):
