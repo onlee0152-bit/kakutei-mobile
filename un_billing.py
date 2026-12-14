@@ -1172,6 +1172,8 @@ def render_checkout_offer(
     selected_interval = st.radio(
         "プランを選択してください",
         [plan.interval for plan in plans],
+        # 高い年額を初期選択にしない（検収34）。月額を既定にする。
+        index=[plan.interval for plan in plans].index("month"),
         format_func=lambda interval: labels[interval],
         horizontal=True,
         key=f"{key_prefix}_plan",
@@ -1182,7 +1184,11 @@ def render_checkout_offer(
         st.markdown(f"- {line}")
     confirmed = st.checkbox(
         (
-            "上記の料金・月1,000件までの上限・自動更新・最低課金期間を含む解約条件を確認しました"
+            (
+                "上記の料金・月1,000件までの上限・自動更新・最低3か月分の課金を含む解約条件を確認しました"
+                if plan.interval == "month"
+                else "上記の料金・月1,000件までの上限・自動更新・解約条件（期間末まで利用可）を確認しました"
+            )
             if is_reshitoru
             else "上記の料金・無料期間・自動課金・解約期限を確認しました"
         ),

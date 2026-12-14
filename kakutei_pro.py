@@ -1990,10 +1990,12 @@ def render_email_confirmation_pending() -> None:
             unsafe_allow_html=True,
         )
     st.caption(
-        "届かないときは順にご確認ください：①迷惑メールフォルダ "
-        "②送信先アドレスの入力違い ③既に登録済みのアドレスでは確認メールは届きません"
-        "（その場合は「ログイン画面へ戻る」からログインをお試しください）。"
+        "届かないときは、迷惑メールフォルダと送信先アドレスをご確認ください。"
         "リンクを開いたあとは、この画面でログインしてください。"
+    )
+    st.caption(
+        "レシートを撮るだけで経費データに。撮影 → 読み取り → 出力（CSV）まで、"
+        f"FREEは月{FREE_MONTHLY_LIMIT}件まで無料・カード登録不要です。"
     )
     if pending_referral_code():
         st.caption("友達紹介の招待コードは覚えています。確認後にログインすると受け付けます。")
@@ -2110,8 +2112,8 @@ def handle_free_signup(
     if not local or "." not in domain or " " in email:
         st.warning("メールアドレスの形式をご確認ください（例: example@gmail.com）。")
         return
-    if len(str(password or "")) < 6:
-        st.warning("パスワードは6文字以上で設定してください。")
+    if len(str(password or "")) < 8:
+        st.warning("パスワードは8文字以上で設定してください。")
         return
     if password2 and password != password2:
         st.warning("確認用パスワードが一致していません。")
@@ -2283,7 +2285,7 @@ def un_refresh_session() -> bool:
 def un_send_password_reset(email: str) -> dict:
     """パスワード再設定メールを送る（C3）。戻り先はこのアプリ自身。
 
-    新しいパスワードの確定は、ログイン後の「アカウント管理」の
+    新しいパスワードの確定は、ログイン後の「アカウント・設定」の
     パスワード変更で行う（recovery セッションは URL ハッシュで返るため
     Streamlit では受け取れない。メール確認の verified フローと同じ割り切り）。
     """
@@ -2293,15 +2295,15 @@ def un_send_password_reset(email: str) -> dict:
     )
 
 
-def un_change_password(access_token: str, new_password: str) -> dict:
-    """ログイン中のユーザーのパスワードを変更する（PUT /auth/v1/user）。"""
+def un_update_user(access_token: str, payload: dict) -> dict:
+    """ログイン中のユーザーを更新する（PUT /auth/v1/user）。"""
     base_url = get_secret("SUPABASE_URL").rstrip("/")
     api_key = get_secret("SUPABASE_KEY")
     if not base_url or not api_key or not access_token:
         raise RuntimeError("ログイン状態を確認できませんでした。")
     req = urllib.request.Request(
         f"{base_url}/auth/v1/user",
-        data=json.dumps({"password": new_password}).encode("utf-8"),
+        data=json.dumps(payload).encode("utf-8"),
         headers={
             "apikey": api_key,
             "Authorization": f"Bearer {access_token}",
@@ -2323,6 +2325,28 @@ def un_change_password(access_token: str, new_password: str) -> dict:
         raise RuntimeError(msg)
 
 
+def un_change_password(access_token: str, new_password: str) -> dict:
+    return un_update_user(access_token, {"password": new_password})
+
+
+def un_change_email(access_token: str, new_email: str) -> dict:
+    """メールアドレス変更（新アドレスへ確認メールが送られる）。"""
+    return un_update_user(access_token, {"email": normalize_email(new_email)})
+
+
+def un_set_marketing_opt_in(access_token: str, opt_in: bool) -> dict:
+    """案内メール同意を user_metadata に記録する（配信停止もここ）。"""
+    return un_update_user(
+        access_token,
+        {
+            "data": {
+                "marketing_email_opt_in": bool(opt_in),
+                "marketing_email_opt_in_at": datetime.now(timezone.utc).isoformat(),
+            }
+        },
+    )
+
+
 def render_legal_toggle(key: str) -> None:
     """利用規約・プライバシー・解約条件の表示（C4）。
 
@@ -2330,6 +2354,11 @@ def render_legal_toggle(key: str) -> None:
     チェックボックスで開閉する。
     """
     if st.checkbox("利用規約・プライバシー・解約条件を表示", key=key):
+        st.caption(
+            "独立ページでも確認できます："
+            "[利用規約・プライバシーポリシー・特商法表記]"
+            "(https://onlee0152-bit.github.io/kakutei-mobile/legal.html)"
+        )
         st.markdown(legal_markdown())
 
 
@@ -2499,7 +2528,7 @@ def verify_email_subscription(email: str, trial_ends_at: str = "") -> tuple[bool
             kind,
         )
     if kind == MEMBERSHIP_MONITOR:
-        return True, "Standard有効中（特別枠）", "特別メンバー枠で確認しました。", kind
+        return True, "Standard有効中（運営付与枠・決済不要）", "運営付与枠で確認しました。", kind
     if kind == MEMBERSHIP_TRIAL:
         return (
             True,
@@ -2534,7 +2563,24 @@ def record_to_transaction(record: dict, email: str, row_hash: str = "") -> dict:
         "amount": amt,
         "memo": memo,
         "source": "kakutei_pro",
+        # 検収25・26: 支払方法・登録番号・消費税額もクラウドへ保存する
+        # （列が無い環境では送信側で落として再送する）。
+        "tax_rate": parse_yen(record.get("税率(%)")) or 10,
+        "tax_amount": parse_yen(record.get("消費税額")),
+        "invoice_no": clean_text(record.get("インボイス番号")),
+        "payment_method": clean_text(record.get("支払方法")),
     }
+
+
+_RECEIPT_FIELD_KEYS = ("tax_rate", "tax_amount", "invoice_no", "payment_method")
+
+
+def _is_missing_column_error(exc) -> bool:
+    message = str(exc).lower()
+    return any(
+        marker in message
+        for marker in ("pgrst204", "column", "schema cache")
+    ) and any(key in message for key in _RECEIPT_FIELD_KEYS)
 
 
 def un_patch_transaction(email: str, row_hash: str, payload: dict) -> int:
@@ -2563,7 +2609,7 @@ def sync_edited_records(previous: list[dict], current: list[dict]) -> dict:
     - 既存行の変更 → PATCH（user_email + row_hash）
     - 日付/取引先/金額が変わったら row_hash も更新する（衝突時は旧 hash のまま再送）
     - 新規行 → 従来の重複スキップ付き INSERT
-    - 行削除はクラウドに反映しない（誤操作で消さないため UI で告知する）
+    - 行削除もクラウドへ反映する（UNと数字をずらさない）
     """
     email = normalize_email(st.session_state.get("un_sync_email", ""))
     if not email or not st.session_state.get("un_access_token"):
@@ -2634,7 +2680,19 @@ def sync_edited_records(previous: list[dict], current: list[dict]) -> dict:
             continue
 
         try:
-            updated = un_patch_transaction(email, row_hash, payload)
+            try:
+                updated = un_patch_transaction(email, row_hash, payload)
+            except Exception as patch_exc:
+                if not _is_missing_column_error(patch_exc):
+                    raise
+                stripped = {
+                    k: v for k, v in payload.items() if k not in _RECEIPT_FIELD_KEYS
+                }
+                updated = (
+                    un_patch_transaction(email, row_hash, stripped)
+                    if stripped
+                    else 0
+                )
             result["updated"] += updated
             if updated > 0 and payload.get("row_hash"):
                 # 画面側の識別キーも新しくする（次回編集の PATCH 先が消えないように）
@@ -2653,7 +2711,19 @@ def sync_edited_records(previous: list[dict], current: list[dict]) -> dict:
             else:
                 result["failed"].append(f"更新: {exc}")
 
-    result["deleted"] = len(set(prev_by_hash) - current_hashes)
+    # 検収27: 行削除もクラウドへ同期する（UNと数字をずらさない）。
+    deleted_hashes = sorted(set(prev_by_hash) - current_hashes)
+    for deleted_hash in deleted_hashes:
+        try:
+            removed = un_rest_request(
+                "DELETE",
+                "un_transactions",
+                {"user_email": f"eq.{email}", "row_hash": f"eq.{deleted_hash}"},
+                prefer="return=representation",
+            )
+            result["deleted"] += len(removed) if isinstance(removed, list) else 1
+        except Exception as exc:
+            result["failed"].append(f"削除: {exc}")
     return result
 
 
@@ -2677,13 +2747,29 @@ def sync_records_to_un(items: list[dict]) -> int:
         return 0
 
     dedupe_row_hashes(rows)
-    res = un_rest_request(
-        "POST",
-        "un_transactions",
-        {"on_conflict": "user_email,row_hash"},
-        payload=rows,
-        prefer="resolution=ignore-duplicates,return=representation",
-    )
+    try:
+        res = un_rest_request(
+            "POST",
+            "un_transactions",
+            {"on_conflict": "user_email,row_hash"},
+            payload=rows,
+            prefer="resolution=ignore-duplicates,return=representation",
+        )
+    except Exception as exc:
+        if not _is_missing_column_error(exc):
+            raise
+        # 列追加SQL未適用の環境では従来列だけで保存する（明細自体は落とさない）
+        stripped_rows = [
+            {k: v for k, v in row.items() if k not in _RECEIPT_FIELD_KEYS}
+            for row in rows
+        ]
+        res = un_rest_request(
+            "POST",
+            "un_transactions",
+            {"on_conflict": "user_email,row_hash"},
+            payload=stripped_rows,
+            prefer="resolution=ignore-duplicates,return=representation",
+        )
     added = len(res) if isinstance(res, list) else 0
     if added > 0:
         bonus_un = added * 20
@@ -2749,13 +2835,15 @@ def load_records_from_un(email: str) -> list[dict]:
                 "取引先・店名": str(r.get("partner") or ""),
                 "勘定科目": str(r.get("category") or "雑費"),
                 "税込金額": parse_yen(r.get("amount")),
-                # un_transactions に税率の列が無いため、復元時は
-                # 出力CSVと同じ前提（10%）で埋める。8%の明細は
-                # 出力表で直せる。空欄のまま出すと全行欠落に見える。
-                "税率(%)": 10,
-                "消費税額": "",
-                "インボイス番号": "",
-                "支払方法": "",
+                # 税率・消費税額・登録番号・支払方法は保存列から復元する。
+                # 列が無い旧データは10%前提で消費税額を逆算する。
+                "税率(%)": parse_yen(r.get("tax_rate")) or 10,
+                "消費税額": (
+                    parse_yen(r.get("tax_amount"))
+                    or round(parse_yen(r.get("amount")) * 10 / 110)
+                ),
+                "インボイス番号": str(r.get("invoice_no") or ""),
+                "支払方法": str(r.get("payment_method") or ""),
                 "摘要・品目": str(r.get("memo") or ""),
                 "画像ファイル名": "",
                 "_row_hash": str(r.get("row_hash") or ""),
@@ -3058,11 +3146,14 @@ def render_member_login_form(
     if st.checkbox("パスワードを忘れた方", key=f"{form_key}_reset_toggle"):
         st.caption(
             "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
-            "メールを開いたあとは、この画面でログインし直し、「アカウント管理」の"
-            "「パスワード変更」から新しいパスワードに変えてください。"
+            "メール内のリンクを開くとログインできるようになります。その後、"
+            "「アカウント・設定」の「パスワード変更」から新しいパスワードに変えてください。"
         )
         reset_mail = st.text_input(
-            "メールアドレス", placeholder="example@gmail.com", key=f"{form_key}_reset_mail"
+            "再設定メールを送るアドレス",
+            placeholder="example@gmail.com",
+            key=f"{form_key}_reset_mail",
+            value=u_mail or "",
         )
         if st.button("再設定メールを送る", key=f"{form_key}_reset_send", width="stretch"):
             if "@" not in str(reset_mail or ""):
@@ -3210,7 +3301,7 @@ def render_signup_plan_choice(key: str) -> str:
           </div>
           <div class="{standard_class}">
             <div class="pro-plan-name">Standard</div>
-            <div class="pro-plan-detail">月{PAID_MONTHLY_LIMIT:,}件まで<br>月額500円（税込）・最低3ヶ月課金</div>
+            <div class="pro-plan-detail">月{PAID_MONTHLY_LIMIT:,}件まで<br>月額500円（税込）・最低3か月課金</div>
           </div>
         </div>
         """,
@@ -3242,23 +3333,23 @@ def _render_pro_signup_intro(entry_title: str) -> None:
 <div class="pro-photo-badge">{html.escape(monthly_free_badge_text(FREE_MONTHLY_LIMIT))}</div>
 <div class="pro-photo-body">
 {entry_title}
-<div class="pro-photo-sub">レシートを撮るだけ、確定申告。<br>日付・店名・金額まで、その場で明細になります。</div>
+<div class="pro-photo-sub">レシートを撮るだけで経費データに。<br>確定申告の準備がぐっとラクになります。</div>
 </div>
 </div>
 <div class="step-grid">
 <div class="step-card">
 <div class="step-num">1</div>
-<div class="step-title">撮る</div>
+<div class="step-title">撮影</div>
 <div class="step-sub">カメラを向けるだけ</div>
 </div>
 <div class="step-card">
 <div class="step-num">2</div>
-<div class="step-title">読み取る</div>
-<div class="step-sub">日付・店名・金額を</div>
+<div class="step-title">読み取り</div>
+<div class="step-sub">日付・店名・金額を自動で</div>
 </div>
 <div class="step-card">
 <div class="step-num">3</div>
-<div class="step-title">書き出す</div>
+<div class="step-title">出力</div>
 <div class="step-sub">CSV・画像ZIP</div>
 </div>
 </div>
@@ -3278,9 +3369,9 @@ def _render_pro_guest_demo() -> None:
     （FREE 月300件）で、ゲストではサンプル表示のみ。
     """
     steps = [
-        ("1. 撮る", "レシートを撮影するか、画像・PDFを選ぶだけです。", "サンプルレシート", "コンビニ　¥1,280"),
-        ("2. 読み取る", "日付・店名・金額・勘定科目を自動で読み取ります。", "会議費", "2026-12-09 / ¥1,280"),
-        ("3. 出力する", "明細CSVや会計ソフト用CSV（freee・マネーフォワード・弥生）で保存できます。", "CSV", "確定申告の準備が整います"),
+        ("1. 撮影", "レシートを撮影するか、画像・PDFを選ぶだけです。", "サンプルレシート", "コンビニ　¥1,280"),
+        ("2. 読み取り", "日付・店名・金額・勘定科目を自動で読み取ります。", "消耗品費", "コンビニ / 2026-12-09 / ¥1,280"),
+        ("3. 出力", "明細CSVや会計ソフト用CSV（freee・マネーフォワード・弥生）で保存できます。", "CSV", "確定申告の準備がぐっとラクに"),
     ]
     step = max(0, min(int(st.session_state.get("_pro_guest_step", 0)), len(steps) - 1))
     title, note, value, label = steps[step]
@@ -3367,10 +3458,9 @@ def render_free_entry() -> None:
                 "メールアドレス", placeholder="example@gmail.com", key="pro_free_mail"
             )
             free_pw = st.text_input(
-                "パスワード（6文字以上）",
+                "パスワード（8文字以上）",
                 type="password",
                 key="pro_free_pw",
-                help="次回からこのメールアドレスとパスワードでログインできます。",
             )
             free_pw2 = st.text_input(
                 "パスワード（確認用）",
@@ -3405,7 +3495,7 @@ def render_free_entry() -> None:
             )
 
         st.caption(
-            "利用規約・プライバシーポリシーは、下の「利用規約・プライバシー・特商法」"
+            "利用規約・プライバシーポリシーは、下の「利用規約・プライバシー・解約条件を表示」"
             "から確認できます。ご案内メールは、チェックした方にのみお送りします"
             "（いつでも配信停止できます）。"
         )
@@ -3494,7 +3584,7 @@ def init_session():
         "pro_signup_standard_pending": False,
         "records": [],
         "saved_images": {},
-        "keep_images": False,
+        "keep_images": True,
         "processed_hashes": set(),
         "last_status": None,
         "zip_bytes": None,
@@ -3878,7 +3968,7 @@ def render_keep_images_toggle():
     出力タブでは render_keep_images_status() で状態表示だけを行う。
     """
     keep_val = st.toggle(
-        "画像もZIPに同梱する",
+        "画像もZIPに同梱する（撮影前にオン）",
         value=st.session_state["keep_images"],
         key="pro_keep_images",
         help="撮影・選択した画像を ZIP にまとめて保存します。画像は撮影した時点で保持されるため、必要なときは撮影前にオンにしてください。画像はこの画面にだけ保持されます。",
@@ -3893,14 +3983,14 @@ def render_keep_images_toggle():
 def render_keep_images_status():
     """出力タブ用：画像同梱の現在状態だけを表示する（設定は登録タブで行う）。"""
     if st.session_state["keep_images"]:
-        st.caption("画像同梱：オン（設定は「登録」タブ）")
+        st.caption("画像同梱：オン（設定はメイン登録の「3 出力」）")
     else:
-        st.caption("画像同梱：オフ（設定は「登録」タブ）")
+        st.caption("画像同梱：オフ（設定はメイン登録の「3 出力」）")
         if st.session_state["records"]:
             _help_expander(
                 "画像同梱について",
                 "今回の画像は保存されていません。"
-                "次回は「登録」タブで「画像もZIPに同梱する」をオンにしてから撮影してください。",
+                "次回はメイン登録の「3 出力」で「画像もZIPに同梱する」をオンにしてから撮影してください。",
             )
 
 
@@ -4001,7 +4091,7 @@ def _sync_rows_to_un(rows: list) -> str:
         try:
             synced = sync_records_to_un(rows)
             if synced > 0:
-                un_note = f" ／ UNクラウドへ自動保存（+{synced * 20} UN）"
+                un_note = " ／ クラウドへ自動保存しました（UNアプリにも反映されます）"
         except Exception as sync_exc:
             un_note = f"（UN同期スキップ: {sync_exc}）"
     return un_note
@@ -4167,11 +4257,9 @@ def render_status_zone() -> None:
         # プラン名は上のバッジ（◆ Standard / ◆ FREE）で出すため、
         # 状態カードでは繰り返さない。
         # 項目ごとに1行ずつ縦に並べる（左ラベル・右値）
-        rows = [
-            ("今月登録", f"{used} / {limit:,} 件"),
-            ("残り", f"{remaining:,} 件"),
-            ("登録済み", f"{total} 件"),
-        ]
+        rows = [("今月", f"{used} / {limit:,} 件")]
+        if total != used:
+            rows.append(("累計登録", f"{total} 件"))
         rows_html = "".join(
             '<div class="pro-status-row">'
             f'<span class="pro-status-label">{html.escape(label)}</span>'
@@ -4197,6 +4285,8 @@ def render_status_zone() -> None:
             f"</div>",
             unsafe_allow_html=True,
         )
+        if total == 0:
+            st.caption("まだレシートがありません。上の「撮影」から1枚目を登録しましょう。")
         if status.get("ok"):
             st.markdown(f"**読み取り完了：{status['ok']} 件を登録しました**")
             if status.get("detail"):
@@ -4261,11 +4351,40 @@ if st.session_state["is_pro"]:
             break
     status_badge = '<span class="un-member-badge">◆ Standard</span>' if logged_in else ""
 elif logged_in:
-    status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ UN自動同期中")
+    status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ クラウド同期中")
     status_badge = '<span class="un-member-badge">◆ FREE</span>'
 else:
     status_text = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT, " ・ メール登録済み")
     status_badge = ""
+
+
+
+def _apply_aria_labels() -> None:
+    """主要ボタンの読み上げ名を付ける（検収36: メニュー・招待・出力・アップロード）。"""
+    components.html(
+        """
+        <script>
+        (function() {
+          const doc = (window.parent && window.parent.document) || document;
+          const set = (sel, label) => {
+            const el = doc.querySelector(sel);
+            if (el && !el.getAttribute("aria-label")) el.setAttribute("aria-label", label);
+          };
+          set(".st-key-pro_menu_toggle button", "メニューを開く・閉じる");
+          set(".st-key-pro_top_invite button", "友達を招待する");
+          set(".st-key-pro_goto_export button", "出力画面へ進む");
+          doc.querySelectorAll('[data-testid="stFileUploader"] button').forEach((b) => {
+            if (!b.getAttribute("aria-label")) {
+              const zone = b.closest('[data-testid="stFileUploader"]');
+              const label = zone ? (zone.getAttribute("aria-label") || "") : "";
+              b.setAttribute("aria-label", label || "ファイルを選択する");
+            }
+          });
+        })();
+        </script>
+        """,
+        height=0,
+    )
 
 
 def _drawer_outside_tap() -> None:
@@ -4297,6 +4416,7 @@ def _drawer_outside_tap() -> None:
 # 上部バー（1行だけ）：左にメニュー（2本線）、真ん中にロゴ、右に「招待」。
 # 招待パネルはこのバーのすぐ下に開く（内容は友達紹介セクションと共通）。
 # ドロワーが開いている間は「招待」を出さない（ドロワーと競合させない）。
+_apply_aria_labels()
 _menu_open = bool(st.session_state.get("pro_menu_open"))
 with st.container(key="pro_topbar"):
     _menu_col, _brand_col, _invite_col = st.columns(
@@ -4385,7 +4505,7 @@ else:
         f"""
         <div class="pro-hero">
           {_pro_logo_html("horizontal", "pro-logo-horizontal", '<div class="pro-brand">確定申告 × UN</div><div class="pro-title">レシー撮る</div>')}
-          <div class="pro-sub">レシートを撮るだけ。確定申告の「あとでやる」をゼロに。</div>
+          <div class="pro-sub">レシートを撮るだけで経費データに。確定申告の準備がぐっとラクに。</div>
           <div class="pro-status">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
         </div>
         """,
@@ -4411,13 +4531,12 @@ if _section == "input":
     # 今月の件数・残りは状態ゾーンのカードに集約した（render_status_zone）。
     warn_threshold = WARN_LIMIT_WITH_IMAGES if st.session_state["keep_images"] else WARN_LIMIT_TEXT_ONLY
     if total_records >= warn_threshold:
-        st.warning(f"現在 {total_records} 件登録されています。出力タブから保存してください。")
+        st.warning(f"現在 {total_records} 件登録されています。「3 出力」から保存してください。")
     if not allowed:
         st.warning(monthly_limit_message())
 
     else:
         st.markdown(_step_label(1, "撮影"), unsafe_allow_html=True)
-        render_keep_images_toggle()
 
         apply_camera_capture_preference()
 
@@ -4520,7 +4639,13 @@ if _section == "input":
 # ボタンの文字は「出力」だけにする。
 if _section == "input":
     st.markdown(_step_label(3, "出力"), unsafe_allow_html=True)
-    if st.button("出力", key="pro_goto_export", width="stretch"):
+    render_keep_images_toggle()
+    _no_records = not st.session_state["records"]
+    if _no_records:
+        st.caption("レシートを登録すると出力できます。")
+    if st.button(
+        "出力", key="pro_goto_export", width="stretch", disabled=_no_records
+    ):
         st.session_state["pro_section"] = "export"
         st.rerun()
 
@@ -4546,13 +4671,13 @@ if _section == "export":
         _view_cols = [
             c
             for c in [
-                "日付", "税込金額", "勘定科目", "取引先・店名", "税率(%)",
-                "消費税額", "支払方法", "摘要・品目", "インボイス番号", "画像ファイル名",
+                "日付", "取引先・店名", "税込金額", "勘定科目", "支払方法",
+                "税率(%)", "消費税額", "インボイス番号", "摘要・品目", "画像ファイル名",
             ]
             if c in df_view.columns
         ] + [c for c in df_view.columns if c not in {
-            "日付", "税込金額", "勘定科目", "取引先・店名", "税率(%)",
-            "消費税額", "支払方法", "摘要・品目", "インボイス番号", "画像ファイル名",
+            "日付", "取引先・店名", "税込金額", "勘定科目", "支払方法",
+            "税率(%)", "消費税額", "インボイス番号", "摘要・品目", "画像ファイル名",
         }]
         df_view = df_view[_view_cols]
         # 復元レコード（消費税額="" 等）と撮影直後レコード（数値）が混ざると
@@ -4586,24 +4711,28 @@ if _section == "export":
                 # 見出し・日付が初期表示で切れないようピクセル幅で固定する。
                 "日付": st.column_config.TextColumn("日付", width=112),
                 "税込金額": st.column_config.NumberColumn(
-                    "税込金額", format="%d", width=112
+                    "税込金額", format="¥%,d", width=112
                 ),
                 "勘定科目": st.column_config.SelectboxColumn(
                     "勘定科目", options=list(ACCOUNT_CATEGORIES), width=140
                 ),
                 "取引先・店名": st.column_config.TextColumn("取引先・店名", width=190),
                 "税率(%)": st.column_config.NumberColumn("税率(%)", width=84),
-                "消費税額": st.column_config.NumberColumn("消費税額", format="%d", width=100),
-                "支払方法": st.column_config.TextColumn("支払方法", width=110),
+                "消費税額": st.column_config.NumberColumn("消費税額", format="¥%,d", width=100),
+                "支払方法": st.column_config.SelectboxColumn(
+                    "支払方法",
+                    options=["", "現金", "クレジットカード", "電子マネー・QR", "振込", "不明"],
+                    width=150,
+                ),
                 "摘要・品目": st.column_config.TextColumn("摘要・品目", width=190),
-                "インボイス番号": st.column_config.TextColumn("インボイス番号", width=150),
+                "インボイス番号": st.column_config.TextColumn("登録番号（インボイス）", width=170),
                 "画像ファイル名": st.column_config.TextColumn("画像ファイル名", width=170),
             },
         )
         _help_expander(
             "表の編集について",
             "表を直接編集すると、内容は UN（クラウド）にも自動で反映されます。"
-            "行の削除だけはクラウドに反映されないため、出力前にご確認ください。",
+            "行を削除するとクラウド側の明細も削除されます。最下行は追加用の空行です。",
         )
         if not edited.equals(df_view):
             previous = st.session_state["records"]
@@ -4652,9 +4781,8 @@ if _section == "export":
                 if parts:
                     st.success("UN（クラウド）へ" + "・".join(parts) + "しました。")
                 if sync_result.get("deleted"):
-                    st.info(
-                        f"{sync_result['deleted']} 行が表から削除されました。"
-                        "クラウド側は安全のため残しています（必要なときは再ログインで復元されます）。"
+                    st.success(
+                        f"{sync_result['deleted']} 行を削除し、クラウドにも反映しました。"
                     )
                 for message in sync_result.get("failed") or []:
                     st.warning(f"クラウドに反映できませんでした: {message}")
@@ -4743,7 +4871,16 @@ if _section == "export":
         if _csv_share_html:
             components.html(_csv_share_html, height=54)
 
-        if st.button("データクリア", width="stretch"):
+        st.caption(
+            "この画面の表示だけをクリアします（クラウドの明細は消えません。"
+            "明細を消すときは上の表で行を削除してください）。"
+        )
+        _clear_confirmed = st.checkbox(
+            "表示をクリアすることを確認しました", key="pro_clear_confirmed"
+        )
+        if st.button(
+            "データクリア", width="stretch", disabled=not _clear_confirmed
+        ):
             st.session_state["records"] = []
             st.session_state["saved_images"] = {}
             st.session_state["processed_hashes"] = set()
@@ -4788,7 +4925,7 @@ if _section == "account":
             status_line = monthly_status_text(used_this_month, FREE_MONTHLY_LIMIT)
         st.markdown(
             f'<div class="account-line">{html.escape(status_line)} ・ '
-            f'<span class="un-email">{safe_email_html(logged_email)}</span> ・ UN自動同期中</div>',
+            f'<span class="un-email">{safe_email_html(logged_email)}</span> ・ クラウド同期中</div>',
             unsafe_allow_html=True,
         )
     elif st.session_state.get("pro_free_email"):
@@ -4871,12 +5008,12 @@ if _section == "account":
             st.markdown("**パスワード変更**")
             fix_auth_autocomplete()
             with st.form("pro_pw_change_form"):
-                _pro_new_pw = st.text_input("新しいパスワード（6文字以上）", type="password", key="pro_new_pw")
+                _pro_new_pw = st.text_input("新しいパスワード（8文字以上）", type="password", key="pro_new_pw")
                 _pro_new_pw2 = st.text_input("新しいパスワード（確認用）", type="password", key="pro_new_pw2")
                 _pro_pw_submit = st.form_submit_button("パスワードを変更する", width="stretch")
             if _pro_pw_submit:
-                if len(str(_pro_new_pw or "")) < 6:
-                    st.warning("パスワードは6文字以上で設定してください。")
+                if len(str(_pro_new_pw or "")) < 8:
+                    st.warning("パスワードは8文字以上で設定してください。")
                 elif _pro_new_pw != _pro_new_pw2:
                     st.warning("確認用パスワードが一致していません。")
                 else:
@@ -4885,6 +5022,70 @@ if _section == "account":
                         st.success("パスワードを変更しました。次回からは新しいパスワードでログインしてください。")
                     except Exception as exc:
                         st.error(f"変更できませんでした：{auth_error_hint(exc)}")
+
+            st.markdown("**メールアドレス変更**")
+            with st.form("pro_email_change_form"):
+                _pro_new_email = st.text_input(
+                    "新しいメールアドレス", placeholder="example@gmail.com",
+                    key="pro_new_email",
+                )
+                _pro_email_submit = st.form_submit_button(
+                    "確認メールを送る", width="stretch"
+                )
+            if _pro_email_submit:
+                if "@" not in str(_pro_new_email or ""):
+                    st.warning("正しいメールアドレスを入力してください。")
+                else:
+                    try:
+                        un_change_email(
+                            st.session_state.get("un_access_token", ""),
+                            _pro_new_email,
+                        )
+                        st.success(
+                            "新しいメールアドレス宛てに確認メールを送りました。"
+                            "リンクを開くと変更が完了します。"
+                        )
+                    except Exception as exc:
+                        st.error(f"変更できませんでした：{auth_error_hint(exc)}")
+
+            st.markdown("**ご案内メール**")
+            _marketing_now = st.toggle(
+                "使い方や新機能のご案内メールを受け取る",
+                value=bool(st.session_state.get("pro_marketing_opt_in", False)),
+                key="pro_marketing_toggle",
+            )
+            if _marketing_now != bool(
+                st.session_state.get("pro_marketing_opt_in", False)
+            ):
+                try:
+                    un_set_marketing_opt_in(
+                        st.session_state.get("un_access_token", ""), _marketing_now
+                    )
+                    st.session_state["pro_marketing_opt_in"] = _marketing_now
+                    st.success(
+                        "ご案内メールを受け取る設定にしました。"
+                        if _marketing_now
+                        else "ご案内メールの配信を停止しました。"
+                    )
+                except Exception as exc:
+                    st.error(f"設定できませんでした：{auth_error_hint(exc)}")
+
+            st.markdown("**退会**")
+            st.caption(
+                "退会をご希望の場合は、下のボタンからメールでお申し込みください。"
+                "アカウントと紐づくデータを削除します。有料プランの方は、"
+                "先に解約をお願いします。"
+            )
+            st.link_button(
+                "退会を申し込む（メール）",
+                "mailto:info@onleeone.com?subject="
+                + urllib.parse.quote("レシー撮る 退会申込")
+                + "&body="
+                + urllib.parse.quote(
+                    f"登録メールアドレス：{logged_email}\n退会を希望します。"
+                ),
+                width="stretch",
+            )
 
             render_legal_toggle("pro_legal_account")
 
@@ -4911,7 +5112,7 @@ if _section == "account":
                 )
                 with st.form("pro_un_signup_form"):
                     s_mail = st.text_input("メールアドレス", placeholder="example@gmail.com", key="pro_su_mail")
-                    s_pw = st.text_input("パスワード（6文字以上）", type="password", key="pro_su_pw")
+                    s_pw = st.text_input("パスワード（8文字以上）", type="password", key="pro_su_pw")
                     s_pw2 = st.text_input("パスワード（確認用）", type="password", key="pro_su_pw2")
                     s_terms_agreed = st.checkbox(
                         TERMS_CONSENT_LABEL, value=False, key="pro_su_terms_agreed"
@@ -4932,8 +5133,8 @@ if _section == "account":
                 if pro_signup_submitted:
                     if "@" not in s_mail or "." not in s_mail:
                         st.warning("正しいメールアドレスを入力してください。")
-                    elif len(s_pw) < 6:
-                        st.warning("パスワードは6文字以上で設定してください。")
+                    elif len(s_pw) < 8:
+                        st.warning("パスワードは8文字以上で設定してください。")
                     elif s_pw != s_pw2:
                         st.warning("確認用パスワードが一致していません。")
                     elif signup_consent_error(s_terms_agreed):

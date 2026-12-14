@@ -3753,7 +3753,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                 "メールアドレス", placeholder="example@gmail.com", key="un_login_email"
             )
             pw_in = st.text_input(
-                "パスワード", type="password", placeholder="6文字以上", key="un_login_pw"
+                "パスワード", type="password", placeholder="パスワード", key="un_login_pw"
             )
             # 送信処理はコールバック側（_handle_un_login_submit）。
             # 本文で受けると再実行の割り込みで1回分消えることがある。
@@ -3779,7 +3779,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
         st.caption("レシー撮ると共通のアカウントです。確認メールのリンクを開くと使い始められます。")
         with st.form("signup_form"):
             new_email = st.text_input("メールアドレス", placeholder="example@gmail.com", key="su_email")
-            new_pw = st.text_input("パスワード（6文字以上）", type="password", key="su_pw")
+            new_pw = st.text_input("パスワード（8文字以上）", type="password", key="su_pw")
             new_pw2 = st.text_input("パスワード（確認用）", type="password", key="su_pw2")
             new_terms_agreed = st.checkbox(
                 TERMS_CONSENT_LABEL, value=False, key="su_terms_agreed"
@@ -3800,8 +3800,8 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
         if signup_submitted:
             if "@" not in new_email or "." not in new_email:
                 st.warning("正しいメールアドレスを入力してください。")
-            elif len(new_pw) < 6:
-                st.warning("パスワードは6文字以上で設定してください。")
+            elif len(new_pw) < 8:
+                st.warning("パスワードは8文字以上で設定してください。")
             elif new_pw != new_pw2:
                 st.warning("確認用パスワードが一致していません。")
             elif signup_consent_error(new_terms_agreed):
@@ -5874,12 +5874,12 @@ if _section == VIEW_SETTINGS:
 
     with st.expander("パスワード変更"):
         with st.form("un_pw_change_form"):
-            _new_pw = st.text_input("新しいパスワード（6文字以上）", type="password", key="un_new_pw")
+            _new_pw = st.text_input("新しいパスワード（8文字以上）", type="password", key="un_new_pw")
             _new_pw2 = st.text_input("新しいパスワード（確認用）", type="password", key="un_new_pw2")
             _pw_submit = st.form_submit_button("パスワードを変更する", width="stretch")
         if _pw_submit:
-            if len(str(_new_pw or "")) < 6:
-                st.warning("パスワードは6文字以上で設定してください。")
+            if len(str(_new_pw or "")) < 8:
+                st.warning("パスワードは8文字以上で設定してください。")
             elif _new_pw != _new_pw2:
                 st.warning("確認用パスワードが一致していません。")
             else:
