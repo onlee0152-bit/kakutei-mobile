@@ -1,4 +1,8 @@
-"""UN設定の間隔統一と上部バー固定（2026-12-14 Kim指示）の回帰テスト。"""
+"""UN設定の間隔統一と上部バー固定（2026-12-14 Kim指示）の回帰テスト。
+
+sticky は Streamlit のラッパー構造で効かずスクロールで消えたため、
+両アプリとも position: fixed + 本文上余白で固定する。
+"""
 import re
 from pathlib import Path
 
@@ -13,27 +17,38 @@ def _rule(src: str, selector: str) -> str:
     return m.group(1)
 
 
-def test_un_topbar_is_sticky_with_opaque_background():
+def test_un_topbar_is_fixed_with_body_top_padding():
     block = _rule(UN, ".st-key-un_topbar")
-    assert "position: sticky" in block
+    assert "position: fixed !important" in block
+    assert "position: sticky" not in block
     assert "top: 0" in block
+    assert "height: 48px" in block
+    assert "max-width: 680px" in block
     assert "background: var(--bg-main) !important" in block
-    # 本文の左右余白ぶん横へ広げ、スクロール中の本文を脇から透けさせない
-    assert "margin: 0 -1.25rem !important" in block
-    assert "margin-inline: -0.75rem !important" in UN  # スマホ幅
+    # 本文がバーに隠れないよう、バーがある画面だけ上余白48px
+    assert ".block-container:has(.st-key-un_topbar)" in UN
+    assert "padding-top: 48px !important" in UN
+    # 親ラッパーは高さ0（display:none は固定した子まで消えるので不可）
+    assert '[data-testid="stLayoutWrapper"]:has(> .st-key-un_topbar)' in UN
 
 
-def test_pro_topbar_is_sticky_with_opaque_background():
+def test_pro_topbar_is_fixed_with_body_top_padding():
     block = _rule(PRO, ".st-key-pro_topbar")
-    assert "position: sticky" in block
+    assert "position: fixed !important" in block
+    assert "position: sticky" not in block
     assert "top: 0" in block
+    assert "height: 54px" in block
+    assert "max-width: 680px" in block
     assert "background: #F7F4EE !important" in block
-    assert "margin: 0 -1.25rem !important" in block
-    # 後段の relative 指定で sticky が上書きされていないこと
+    assert ".block-container:has(.st-key-pro_topbar)" in PRO
+    assert "padding-top: 54px !important" in PRO
+    assert '[data-testid="stLayoutWrapper"]:has(> .st-key-pro_topbar)' in PRO
+    # 後段の relative 指定で固定が上書きされていないこと
     assert ".st-key-pro_topbar {\n        position: relative" not in PRO
 
 
 def test_topbars_stay_above_drawers():
+    # バーがドロワー・幕より手前でないと、開閉・招待タップが効かない
     for src, bar, drawer in (
         (UN, ".st-key-un_topbar", ".st-key-un_menu"),
         (PRO, ".st-key-pro_topbar", ".st-key-pro_menu"),
@@ -44,10 +59,13 @@ def test_topbars_stay_above_drawers():
 
 
 def test_settings_items_share_one_gap():
-    # 設定全体が1コンテナに入り、直下の gap だけで間隔が決まる
+    # 設定全体が1コンテナに入り、直下要素の下マージン12pxだけで間隔が決まる
+    # （gap合算でステージ→パスワード変更だけ2-3pxになっていたため gap は0）
     assert 'with st.container(key="un_settings_stack"):' in UN
-    block = _rule(UN, '.st-key-un_settings_stack > [data-testid="stVerticalBlock"]')
-    assert "gap: 10px !important" in block
+    assert "gap: 0 !important" in UN
+    assert "margin-bottom: 12px !important" in UN
+    # expander のレイアウトラッパーも含め直下全要素が対象
+    assert '.st-key-un_settings_stack > [data-testid="stVerticalBlock"] > *' in UN
     # 個別マージン（ステージ帯・見出し・アカウント行）は打ち消す
     assert ".st-key-un_settings_stack .balance-strip" in UN
     assert ".st-key-un_settings_stack .account-line" in UN
