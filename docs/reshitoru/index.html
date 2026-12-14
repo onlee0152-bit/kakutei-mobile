@@ -5,6 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>レシー撮る</title>
 <meta name="description" content="レシートを撮影するだけで、仕訳データに。会計ソフト用CSV出力まで一気に。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="レシー撮る">
+<meta property="og:title" content="レシー撮る">
+<meta property="og:description" content="レシートを撮影するだけで、仕訳データに。会計ソフト用CSV出力まで一気に。">
+<meta property="og:url" content="https://onlee0152-bit.github.io/kakutei-mobile/reshitoru/">
+<meta property="og:image" content="https://onlee0152-bit.github.io/kakutei-mobile/reshitoru/icons/reshitoru-icon-512.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="レシー撮る">
+<meta name="twitter:description" content="レシートを撮影するだけで、仕訳データに。会計ソフト用CSV出力まで一気に。">
+<meta name="twitter:image" content="https://onlee0152-bit.github.io/kakutei-mobile/reshitoru/icons/reshitoru-icon-512.png">
+<link rel="preconnect" href="https://reshitoru.onrender.com">
+<link rel="dns-prefetch" href="https://reshitoru.onrender.com">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#F6F1E9">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/reshitoru-favicon-32.png">
@@ -34,6 +46,12 @@
     font-size:15px; text-decoration:none; cursor:pointer;
   }
   .btn.primary { background:var(--ink); color:#F6F1E9; font-weight:700; border-color:var(--ink); }
+  .skeleton { width:min(320px,80vw); display:flex; flex-direction:column; gap:10px; }
+  .skeleton .bar { height:14px; border-radius:7px; background:linear-gradient(90deg, rgba(128,128,128,.18) 25%, rgba(128,128,128,.38) 50%, rgba(128,128,128,.18) 75%); background-size:200% 100%; animation:shimmer 1.4s infinite; }
+  .skeleton .bar.short { width:55%; margin:0 auto; }
+  @keyframes shimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
+  .spinner { width:28px; height:28px; border-radius:50%; border:3px solid rgba(128,128,128,.25); border-top-color:var(--gold); animation:spin .9s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
   #fallback { display:none; flex-direction:column; align-items:center; gap:12px; }
   #install-hint { display:none; font-size:12px; line-height:1.8; opacity:.75; max-width:320px; }
 </style>
@@ -49,7 +67,9 @@
   <img class="logo" src="icons/reshitoru-icon-512.png" alt="レシー撮る">
   <div class="name">レシー撮る</div>
   <div class="tagline">レシートを、データに。</div>
-  <div class="status" id="status">読み込み中…</div>
+  <div class="spinner" aria-hidden="true"></div>
+  <div class="status" id="status" role="status">読み込み中…</div>
+  <div class="skeleton" aria-hidden="true"><div class="bar"></div><div class="bar short"></div><div class="bar"></div></div>
   <div id="fallback">
     <a class="btn primary" href="https://reshitoru.onrender.com/" target="_blank" rel="noopener">レシー撮るを全画面で開く</a>
     <div class="tagline" style="font-size:12px;">埋め込み表示がブロックされている場合は、<br>上のボタンから開いてください。</div>
@@ -74,13 +94,21 @@
     }, 600);
   });
 
-  /* Render는 콜드 스타트 시 수십 초 걸릴 수 있어 25초까지 기다린다. */
-  setTimeout(function () {
-    if (!loaded) {
-      status.textContent = "起動に時間がかかっています…";
-      fallback.style.display = "flex";
-    }
-  }, 25000);
+  /* Render Starter（有料）でも初回は起動に数秒かかるため、空白にせず
+     進捗を表示する。12秒を超えたら全画面で開く導線も出す。 */
+  var progressSteps = [
+    [3000, "起動しています…"],
+    [8000, "もう少しで開きます…"],
+    [12000, "起動に時間がかかっています…"]
+  ];
+  progressSteps.forEach(function (step) {
+    setTimeout(function () {
+      if (!loaded) {
+        status.textContent = step[1];
+        if (step[0] >= 12000) { fallback.style.display = "flex"; }
+      }
+    }, step[0]);
+  });
 
   /* 설치 안내: 이미 설치(standalone)가 아닐 때만 표시 */
   var standalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
