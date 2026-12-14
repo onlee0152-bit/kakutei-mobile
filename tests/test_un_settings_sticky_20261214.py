@@ -62,6 +62,10 @@ def test_settings_items_share_one_gap():
     # 個別マージン（ステージ帯・見出し・アカウント行）は打ち消す
     assert ".st-key-un_settings_stack .balance-strip" in UN
     assert ".st-key-un_settings_stack .account-line" in UN
+    # ステージ枠→パスワード変更だけ gap が効かず 0px で接していたため、
+    # 枠自体に margin-bottom:12px を付けて確実に空ける
+    strip_rule = _rule(UN, ".st-key-un_settings_stack .balance-strip")
+    assert "margin: 0 0 12px !important" in strip_rule
 
 
 def test_settings_big_divider_removed():
