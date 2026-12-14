@@ -31,5 +31,9 @@ def test_header_toolbar_zero_height():
     assert "max-height: 0 !important" in SRC
 
 
-def test_topbar_tap_height_kept():
-    assert "min-height: 44px !important" in SRC
+def test_topbar_height_compact():
+    # Kim実機指摘: 上部バー自体が高い。ボタン36px・上下padding 0。
+    assert "height: 36px !important" in SRC
+    assert "min-height: 36px !important" in SRC
+    topbar = SRC.split(".st-key-un_topbar {", 1)[1].split("}", 1)[0]
+    assert "padding: 0 !important" in topbar
