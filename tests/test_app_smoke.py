@@ -486,8 +486,8 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         # 新デザイン：主役の数字は「貯蓄できるお金」（前月の固定費を除いた見込み）
         self.assertIn("貯蓄できるお金", text)
         self.assertIn("前月の固定費を除いた見込み（使わなければ残る額）", text)
-        self.assertIn("今月使っていいお金（目安）", text)
-        self.assertIn("納税リザーブ目安", text)
+        self.assertIn("今月の予算の残り（目安）", text)
+        self.assertIn("税金の取り置き目安", text)
         self.assertIn("安心の余白", text)
         self.assertIn("レシートを撮る", [b.label for b in at.button])
         # 上部バーはメニュー（2本線）と招待だけ。旧・下タブは左ドロワーの行に置き換えた
@@ -1162,8 +1162,10 @@ class UnVariableCostRemovalTest(_AppSmokeBase):
 
     def test_stored_essential_items_are_ignored(self):
         text = _ui_text(self._run(ESSENTIAL_USER_ROW))
-        # DB に残っていても読みません（48,000 は引かない）
-        self.assertIn("¥855,000", text)
+        # DB に残っていても読みません（48,000 は引かない）。
+        # 今日使っていいお金は残高基準（旧 ¥855,000）ではなく月予算基準。
+        self.assertNotIn("¥855,000", text)
+        self.assertIn("今月の予算の残り（目安）", text)
         self.assertIn("毎月の支出 ¥165,000/月", text)
         self.assertNotIn("変動必須費", text)
 

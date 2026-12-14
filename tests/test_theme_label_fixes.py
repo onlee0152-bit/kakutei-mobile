@@ -188,7 +188,7 @@ class UnDailyCardFullWidthTest(unittest.TestCase):
     def test_today_card_uses_single_grid(self):
         src = _source("un_cashflow.py")
         self.assertIn('class="decision-grid single{preview_class}"', src)
-        self.assertIn("TODAY / DAILY", src)
+        self.assertIn("今日の目安", src)
 
     def test_preview_note_card_uses_single_grid(self):
         self.assertIn(
