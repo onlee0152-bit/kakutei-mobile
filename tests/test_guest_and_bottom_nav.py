@@ -29,7 +29,7 @@ def test_guest_demo_both_apps_no_save():
 def test_confirmation_mail_guidance():
     assert "迷惑メールフォルダ" in COMMON
     assert "既に登録済み" in COMMON
-    assert "送信先アドレスの入力違い" in PRO
+    assert "迷惑メールフォルダと送信先アドレスをご確認ください" in PRO
 
 def test_un_hero_html_not_indented_code_block():
     assert '\n<div class="un-hero">' in UN
