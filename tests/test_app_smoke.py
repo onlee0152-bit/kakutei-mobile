@@ -944,9 +944,9 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertEqual(1, len(at.data_editor))
         self.assertEqual([], list(at.file_uploader))
 
-        # 出力セクションの「メイン登録」でメインへ戻れる（表記統一）
+        # 出力セクションの「ホーム」でメインへ戻れる（表記統一）
         self.assertNotIn("撮影に戻る", [b.label for b in at.button])
-        next(b for b in at.button if b.label == "メイン登録").click().run()
+        next(b for b in at.button if b.label == "ホーム").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
@@ -963,7 +963,7 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertNotIn("✕ 閉じる", labels)
         # ドロワーが開いている間は上部バーの招待が消える
         self.assertNotIn("招待", labels)
-        self.assertIn("メイン登録", labels)
+        self.assertIn("ホーム", labels)
         self.assertIn("アカウント・設定", labels)
         # 出力はドロワーの行に入れない（「出力」ボタンはメイン画面の
         # 基本動線の1つだけ）
@@ -990,7 +990,7 @@ class ProMenuNavTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         self.assertFalse(at.session_state["pro_menu_open"])
         labels = [b.label for b in at.button]
-        self.assertNotIn("メイン登録", labels)
+        self.assertNotIn("ホーム", labels)
         self.assertNotIn("アカウント・設定", labels)
         self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
@@ -1007,16 +1007,16 @@ class ProMenuNavTest(_AppSmokeBase):
         )
         self.assertEqual([], list(at.file_uploader))
 
-        # アカウント画面の「メイン登録」でもメインへ戻れる（表記統一）
+        # アカウント画面の「ホーム」でもメインへ戻れる（表記統一）
         self.assertNotIn("メインに戻る", [b.label for b in at.button])
-        next(b for b in at.button if b.label == "メイン登録").click().run()
+        next(b for b in at.button if b.label == "ホーム").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)
 
-        # メニューから「メイン登録」へも戻れる
+        # メニューから「ホーム」へも戻れる
         next(b for b in at.button if b.label == "メニュー").click().run()
-        next(b for b in at.button if b.label == "メイン登録").click().run()
+        next(b for b in at.button if b.label == "ホーム").click().run()
         self.assertEqual([], list(at.exception))
         self.assertEqual("input", at.session_state["pro_section"])
         self.assertTrue(len(at.file_uploader) > 0)

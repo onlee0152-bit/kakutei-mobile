@@ -22,6 +22,7 @@ from PIL import Image, ImageOps
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from un_common import (
+    page_language_script,
     ACCOUNT_CATEGORIES,
     FIXED_FLOW_EXPENSE,
     FIXED_FLOW_INCOME,
@@ -102,6 +103,8 @@ from un_receipt import (
 from un_simulation import monthly_projection, total_contributions
 from un_session import (
     capture_auth_fragment,
+    pop_recovery_done_note,
+    render_recovery_password_form,
     forget_pending_deletes,
     is_expired_refresh_error,
     keep_session_cookie,
@@ -164,6 +167,8 @@ st.set_page_config(
 # un_common.base_css() に一本化した。ここでは色・余白・カードの形だけを足し、
 # 文字サイズは必ず var(--un-fs-*) を参照する。
 st.markdown(base_css(), unsafe_allow_html=True)
+# 日本語ページとして読ませる（lang="ja"・英語の部品名。2026-12-14 検収）
+components.html(page_language_script(), height=0)
 _HERO_DIR = Path(__file__).resolve().parent / "assets" / "hero"
 
 
@@ -192,6 +197,12 @@ def _hero_data_uri(filename: str, max_width: int = 1000, quality: int = 82) -> s
 
 _UN_THEME_CSS = """
     <style>
+    /* 高さ0の埋め込み（JS 補助）は場所を取らない（レシー撮ると同じ扱い）。
+       ページ言語の補助スクリプトを先頭に置いたため、上部に gap だけが
+       残らないようにする。 */
+    [data-testid="stElementContainer"]:has(iframe[height="0"]) {
+        display: none !important;
+    }
     @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap');
 
     :root {
@@ -2278,10 +2289,9 @@ def sb_signin(email: str, password: str) -> dict:
 def sb_send_password_reset(email: str) -> dict:
     """パスワード再設定メールを送る（C3）。
 
-    再設定リンクの戻り先はこのアプリ自身。リンク先で開かれる recovery
-    セッションは URL ハッシュで返るため Streamlit では受け取れず、新しい
-    パスワードの確定はログイン後の「設定 > パスワード変更」で行う
-    （メール確認の verified フローと同じ割り切り）。
+    再設定リンクの戻り先はこのアプリ自身。URL ハッシュで返る recovery
+    セッションは capture_auth_fragment が保存して ?reset=1 付きで読み直し、
+    戻った画面で新しいパスワードを決める（render_recovery_password_form）。
     """
     app_url = (get_secret("UN_APP_URL") or "https://un-cashflow.onrender.com").rstrip("/")
     return sb_auth_request(
@@ -3980,8 +3990,8 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
       with st.expander("パスワードを忘れた方"):
           st.caption(
               "登録したメールアドレス宛てに、再設定のご案内メールをお送りします。"
-              "メール内のリンクを開くと自動でログインします。そのまま「設定」の"
-              "「パスワード変更」から新しいパスワードに変えてください"
+              "メール内のリンクを開くと自動でログインし、"
+              "新しいパスワードを決める画面が開きます"
               "（パスワードを覚えていなくても大丈夫です）。"
           )
           _reset_email = st.text_input(
@@ -4005,6 +4015,18 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
 
 current_email = st.session_state["user_email"]
 is_admin = current_email in get_admin_emails()
+
+# パスワード再設定メールのリンクから戻った人は、まず新しいパスワードを決める
+# （「設定 > パスワード変更」を探させない。2026-12-14 再検収）。
+render_recovery_password_form(
+    sb_change_password,
+    st.session_state.get("access_token", ""),
+    "un",
+    error_hint=auth_error_hint,
+)
+_un_recovery_note = pop_recovery_done_note("un")
+if _un_recovery_note:
+    st.success(_un_recovery_note)
 
 # 友達紹介（?ref= の招待コード／無料体験の残り）は、会員判定より先に確かめる。
 refresh_referral_status()

@@ -239,7 +239,8 @@ def receipt_prompt(store_hints: dict | None = None) -> str:
         "場合のみ整数。不明時は 0）。品目の個数や金額から人数を推測しないでください。"
         "会議費・接待交際費の1人あたり判定にだけ使います。",
         "- tax_rate: 主な消費税率（10 または 8 または 0）",
-        "- tax_amount: 消費税額（整数。記載なければ税込金額から逆算）",
+        "- tax_amount: 消費税額（整数。レシートに書かれた額をそのまま。"
+        "記載がなければ 0）",
         "- invoice_no: インボイス登録番号（Tから始まる13桁。なければ空文字）",
         "- payment_method: 支払方法（現金 / クレジットカード / 電子マネー・QR / 振込 / 不明）",
         "- summary: 主な品目・用途の簡潔な説明",
@@ -575,6 +576,23 @@ def _parse_party_count(value) -> int:
     return count if count > 0 else 0
 
 
+def inclusive_tax_amount(amount, tax_rate) -> int:
+    """税込金額に含まれる消費税額（1円未満切り捨て）。
+
+    レシートに消費税額が書かれていないときだけ使う。四捨五入だと
+    ¥1,560（10%）が ¥142 になり、レシートどおりの ¥141 とずれる
+    （2026-12-14 再検収）。小売の表示は切り捨てが一般的なのでそろえる。
+    """
+    total = parse_yen(amount)
+    try:
+        rate = int(tax_rate or 0)
+    except (TypeError, ValueError):
+        rate = 0
+    if total <= 0 or rate <= 0:
+        return 0
+    return total * rate // (100 + rate)
+
+
 def normalize_receipt(parsed: dict) -> dict:
     """モデルの出力を、画面・DB で使う値に整える（欠損・文字列金額に強い）。
 
@@ -636,7 +654,11 @@ def normalize_receipt(parsed: dict) -> dict:
         "amount": amount,
         "party_count": party_count,
         "tax_rate": tax_rate,
-        "tax_amount": parse_yen(parsed.get("tax_amount")),
+        # レシートの消費税額を優先し、無いときだけ切り捨てで逆算する
+        "tax_amount": (
+            parse_yen(parsed.get("tax_amount"))
+            or inclusive_tax_amount(amount, tax_rate)
+        ),
         "invoice_no": clean_text(parsed.get("invoice_no")),
         "payment_method": clean_text(parsed.get("payment_method")),
         "summary": clean_text(parsed.get("summary")),

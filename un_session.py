@@ -628,7 +628,11 @@ def capture_auth_fragment(cookie_name: str) -> None:
                 "; path=/; max-age=" + (30 * 24 * 60 * 60) +
                 "; SameSite=None; Secure";
             } catch (e) {}
-            var url = win.location.pathname + "?verified=1";
+            // パスワード再設定メールのリンク（type=recovery）なら、
+            // 戻った画面で新しいパスワードを決めてもらう（?reset=1）。
+            // それ以外（登録確認メール）は従来どおり ?verified=1。
+            var isRecovery = params.get("type") === "recovery";
+            var url = win.location.pathname + (isRecovery ? "?reset=1" : "?verified=1");
             win.location.replace(url);
           } catch (e) {}
         })();
@@ -636,3 +640,84 @@ def capture_auth_fragment(cookie_name: str) -> None:
         """.replace("__COOKIE_NAME__", json.dumps(cookie_name)),
         height=0,
     )
+
+
+RESET_QUERY_PARAM = "reset"
+
+
+def recovery_requested() -> bool:
+    """パスワード再設定メールのリンクから戻ってきたか（?reset=1）。"""
+    try:
+        return str(st.query_params.get(RESET_QUERY_PARAM) or "") == "1"
+    except Exception:
+        return False
+
+
+def _clear_reset_query_param() -> None:
+    try:
+        if RESET_QUERY_PARAM in st.query_params:
+            del st.query_params[RESET_QUERY_PARAM]
+    except Exception:
+        pass
+
+
+def render_recovery_password_form(
+    change_password,
+    access_token: str,
+    key_prefix: str,
+    error_hint=str,
+) -> None:
+    """再設定リンクから戻った人に、その場で新しいパスワードを決めてもらう。
+
+    以前は「リンクで自動ログイン → 設定 → パスワード変更」と案内するだけで、
+    パスワードを忘れた人には分かりにくかった（2026-12-14 検収10・UN 再検収）。
+    再設定リンクのトークンは capture_auth_fragment が通常のログインと同じ形で
+    保存して ?reset=1 付きで読み直すので、ここではログイン済みのはず。
+    表示中は st.stop() でメイン画面を出さない（「あとで」で閉じられる）。
+    """
+    if not recovery_requested() or not access_token:
+        return
+    st.markdown("### 新しいパスワードを決めてください")
+    st.caption(
+        "パスワード再設定メールのリンクからログインしました。"
+        "次回から使うパスワードをここで決めます（8文字以上）。"
+    )
+    with st.form(f"{key_prefix}_recovery_pw_form"):
+        new_pw = st.text_input(
+            "新しいパスワード（8文字以上）",
+            type="password",
+            key=f"{key_prefix}_recovery_pw",
+        )
+        new_pw2 = st.text_input(
+            "新しいパスワード（確認用）",
+            type="password",
+            key=f"{key_prefix}_recovery_pw2",
+        )
+        submitted = st.form_submit_button(
+            "このパスワードにする", type="primary", width="stretch"
+        )
+    if submitted:
+        if len(str(new_pw or "")) < 8:
+            st.warning("パスワードは8文字以上で設定してください。")
+        elif new_pw != new_pw2:
+            st.warning("確認用パスワードが一致していません。")
+        else:
+            try:
+                change_password(access_token, new_pw)
+            except Exception as exc:
+                st.error(f"変更できませんでした：{error_hint(exc)}")
+            else:
+                _clear_reset_query_param()
+                st.session_state[f"{key_prefix}_recovery_done"] = True
+                st.rerun()
+    if st.button("あとで設定する", key=f"{key_prefix}_recovery_later", width="stretch"):
+        _clear_reset_query_param()
+        st.rerun()
+    st.stop()
+
+
+def pop_recovery_done_note(key_prefix: str) -> str:
+    """再設定が終わった直後の1回だけ出す案内。"""
+    if st.session_state.pop(f"{key_prefix}_recovery_done", False):
+        return "新しいパスワードを設定しました。次回からは新しいパスワードでログインしてください。"
+    return ""
