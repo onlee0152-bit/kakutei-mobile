@@ -1,5 +1,5 @@
 # レシー撮る（昼）テーマ — 生成り × 金茶
-# 使い方: streamlit run kakutei_pro.py --theme.base deploy/themes/pro.toml
+# deploy/start.sh が THEME_FILE として読み、--theme.* 引数へ展開する
 [theme]
 base = "light"
 primaryColor = "#8C6B3B"

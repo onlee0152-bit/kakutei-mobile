@@ -1,5 +1,5 @@
 # UN（夜）テーマ — 深いネイビー × シャンパンゴールド
-# 使い方: streamlit run un_cashflow.py --theme.base deploy/themes/un.toml
+# deploy/start.sh が THEME_FILE として読み、--theme.* 引数へ展開する
 [theme]
 base = "dark"
 primaryColor = "#C8A96B"
