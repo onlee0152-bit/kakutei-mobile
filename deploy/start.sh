@@ -14,9 +14,23 @@ cd "$(dirname "$0")/.."
 python3 deploy/make_secrets.py
 
 # アプリごとの配色（同じリポジトリでもサービスごとに違うテーマを使える）
+# 注意: --theme.base は "light"/"dark" しか受け付けない。テーマファイルの
+# パスを渡すと無効になり、.streamlit/config.toml の明色テーマに落ちて
+# UN の明細表などが白背景になる（2026-12-14 再検収）。ファイルの中身を
+# --theme.<キー> 引数へ展開して渡す。
 THEME_ARGS=()
-if [ -n "${THEME_FILE:-}" ]; then
-  THEME_ARGS=(--theme.base "${THEME_FILE}")
+if [ -n "${THEME_FILE:-}" ] && [ -f "${THEME_FILE}" ]; then
+  while IFS= read -r line; do
+    THEME_ARGS+=("${line}")
+  done < <(python3 - "${THEME_FILE}" <<'PYEOF'
+import sys, tomllib
+with open(sys.argv[1], "rb") as fh:
+    theme = tomllib.load(fh).get("theme", {})
+for key, value in theme.items():
+    print(f"--theme.{key}")
+    print(str(value))
+PYEOF
+)
 fi
 
 echo "[start] app=${APP_FILE} port=${PORT}"
