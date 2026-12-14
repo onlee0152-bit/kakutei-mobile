@@ -25,6 +25,25 @@
     } catch (e) { /* 保存できない環境では空を返し、Cookie 側に任せる */ }
     return out;
   }
+  // ブラウザの Cookie も同じ応答で返す。CookieManager は「まだ応答していない」と
+  // 「Cookie が 1 つも無い」を見分けられず、Cookie が無い人（初めての人、
+  // ホーム画面シェルで第三者 Cookie が止められる iPhone など）は毎回
+  // MAX_COOKIE_PROBES 回の描き直しを待っていた（2026-12-14: 開くのに約10秒）。
+  function readCookies() {
+    var out = {};
+    try {
+      var raw = document.cookie || "";
+      raw.split(";").forEach(function (part) {
+        var idx = part.indexOf("=");
+        if (idx <= 0) return;
+        var name = part.slice(0, idx).trim();
+        var value = part.slice(idx + 1).trim();
+        try { value = decodeURIComponent(value); } catch (e) { /* そのまま使う */ }
+        if (name && !(name in out)) out[name] = value;
+      });
+    } catch (e) { /* Cookie を読めない環境では空を返す */ }
+    return out;
+  }
   window.addEventListener("message", function (event) {
     var data = event.data || {};
     if (data.type !== "streamlit:render") return;
@@ -41,11 +60,14 @@
           window.localStorage.removeItem(PREFIX + name);
         });
         setValue("ok");
+      } else if (args.action === "snapshot") {
+        setValue({ storage: readAll(), cookies: readCookies() });
       } else {
         setValue(readAll());
       }
     } catch (e) {
-      setValue(args.action === "read" ? {} : "error");
+      setValue(args.action === "snapshot" ? { storage: {}, cookies: {} }
+        : (args.action === "read" ? {} : "error"));
     }
     send("streamlit:setFrameHeight", { height: 0 });
   });

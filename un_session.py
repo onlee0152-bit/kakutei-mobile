@@ -527,11 +527,57 @@ def forget_pending_deletes() -> None:
     st.session_state.pop(DELETE_KEY, None)
 
 
+def _clean_str_dict(value) -> dict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): v for k, v in value.items() if isinstance(v, str)}
+
+
+def probe_browser_snapshot(manager_key: str = "un_browser_snapshot") -> dict | None:
+    """Cookie と localStorage を自前コンポーネント 1 回の応答でまとめて読む。
+
+    戻り値:
+      None  … コンポーネントがまだ応答していない（少し待って描き直す）
+      {...} … 応答済み（Cookie と localStorage をまとめたもの。無ければ {}）
+
+    CookieManager と違い「応答前」と「Cookie が 0 個」を見分けられるので、
+    Cookie が無い人でも応答が来た時点ですぐ進める。
+    """
+    override = st.session_state.get(TEST_COOKIE_KEY)
+    if isinstance(override, dict):
+        return dict(override)
+    value = _storage_call("snapshot", manager_key)
+    if isinstance(value, dict):
+        if "storage" in value or "cookies" in value:
+            return merge_cookie_snapshots(
+                _clean_str_dict(value.get("cookies")),
+                _clean_str_dict(value.get("storage")),
+            )
+        # コンポーネントが使えない環境（_storage_call が {} を返す）
+        return _clean_str_dict(value)
+    counter_key = f"{manager_key}::probes"
+    probes = int(st.session_state.get(counter_key, 0) or 0)
+    st.session_state[counter_key] = probes + 1
+    return None if probes < MAX_COOKIE_PROBES else {}
+
+
 def read_cookies(manager_key: str = "un_cookie_read") -> dict:
     """ブラウザの Cookie 一覧を読む（コンポーネントの応答を待つ）。
 
     ログイン復元と無料お試しの記憶を 1 回の読み取りで済ませるために使う。
+    自前の localStorage コンポーネントが Cookie も一緒に返すので、通常は
+    その応答 1 回で決まる。コンポーネントが置けない環境だけ、従来どおり
+    CookieManager の応答を待つ。
     """
+    if _storage_component() is not None or isinstance(
+        st.session_state.get(TEST_COOKIE_KEY), dict
+    ):
+        snapshot = probe_browser_snapshot()
+        if snapshot is not None:
+            return snapshot
+        time.sleep(PROBE_SLEEP_SECONDS)
+        st.rerun()
+        return {}  # st.rerun() でここには来ない
     cookies = wait_for_session_cookies(manager_key)
     stored = wait_for_storage()
     return merge_cookie_snapshots(cookies, stored)
