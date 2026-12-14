@@ -1254,12 +1254,13 @@ _UN_THEME_CSS = """
 
     /* --- 上部バー（1行：左にメニュー（2本線）・真ん中にブランド・右に招待） ---
        レシー撮ると同じシェル。ボタンは小さなクロムとして統一体系の
-       例外にする（高さ 38px・折り返し禁止で「招待」が切れない）。 */
+       例外にする（高さ 36px・折り返し禁止で「招待」が切れない）。
+       Kim実機指摘（2026-12-14）: バー自体の高さが大きいため上下paddingは0。 */
     .st-key-un_topbar {
         position: relative;
         z-index: 999995;
         margin: 0 !important;
-        padding: 2px 0 0 !important;
+        padding: 0 !important;
         line-height: 1 !important;
     }
     .st-key-un_topbar [data-testid="stElementContainer"],
@@ -1286,8 +1287,9 @@ _UN_THEME_CSS = """
         white-space: nowrap;
     }
     .st-key-un_topbar [data-testid="stButton"] button {
-        min-height: 44px !important;
-        padding: 4px 8px !important;
+        height: 36px !important;
+        min-height: 36px !important;
+        padding: 0 8px !important;
         background: var(--bg-card) !important;
         border: 1px solid rgba(200, 169, 107, 0.38) !important;
         border-radius: 14px !important;
@@ -1297,6 +1299,9 @@ _UN_THEME_CSS = """
     }
     .st-key-un_topbar [data-testid="stButton"] button p {
         white-space: nowrap !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        line-height: 1 !important;
     }
 
     /* --- メニュー: 左からかぶさるドロワー（本文を押し下げない） ---
@@ -1359,7 +1364,8 @@ _UN_THEME_CSS = """
        content:none で完全に消し、回転し得ない背景画像で描く。
        ラベル文字は読み上げ用に残し、画面には出さない。 */
     .st-key-un_topbar .st-key-un_menu_toggle button {
-        min-height: 44px !important;
+        height: 36px !important;
+        min-height: 36px !important;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='14' viewBox='0 0 24 14'%3E%3Crect y='2' width='24' height='2' rx='1' fill='%23F3EAD8'/%3E%3Crect y='10' width='24' height='2' rx='1' fill='%23F3EAD8'/%3E%3C/svg%3E") !important;
         background-repeat: no-repeat !important;
         background-position: center !important;
@@ -2417,6 +2423,7 @@ def clear_login_state(clear_cookie: bool = True):
     # 紹介の案内は、ログアウトしたら消す（別の人が同じ画面を使うため）
     st.session_state.pop("un_referral_claim_note", None)
     st.session_state.pop("un_referral_status", None)
+    invalidate_user_data_cache()
     # 着地先も初期状態に戻す。残しておくと、同じセッションで再ログイン
     # したときにログアウト前のセクション（アカウント・設定等）に着地する。
     st.session_state["un_view"] = "メイン"
@@ -2470,6 +2477,20 @@ def _sb_send(method: str, url: str, headers: dict, data):
         raise RuntimeError(f"Supabaseに接続できません: {e.reason}")
 
 
+# --- ユーザーデータのセッションキャッシュ（速度改善 2026-12-14） -------------
+# Streamlit はボタン毎に全体が再実行されるため、毎回 DB へ取りに行くと
+# タブ移動でも数秒かかる。取得結果をセッションに保持し、書き込み
+# （撮影・記録・削除・設定変更）で無効化する。別アプリ（レシー撮る）側の
+# 変更も最大 USER_DATA_CACHE_TTL 秒で反映されるよう TTL を付ける。
+USER_DATA_CACHE_KEY = "_un_user_data_cache"
+USER_DATA_CACHE_TTL = 60.0
+_USER_DATA_WRITE_PATHS = ("un_users", "un_transactions", "un_wallet_logs", "rpc/un_award")
+
+
+def invalidate_user_data_cache() -> None:
+    st.session_state.pop(USER_DATA_CACHE_KEY, None)
+
+
 def sb_request(
     method: str,
     path: str,
@@ -2521,6 +2542,10 @@ def sb_request(
             # 一時的な通信失敗ではログイン状態を消さない（次の描画で戻れる）
             raise RuntimeError("ログイン状態を確認できませんでした（通信エラー）。少し待ってからもう一度お試しください。")
         raise RuntimeError(f"Supabase通信エラー ({status}): {body}")
+    if method.upper() != "GET" and path.lstrip("/").startswith(_USER_DATA_WRITE_PATHS):
+        # 書き込みが成功したらキャッシュを捨て、次の描画で最新を読み直す
+        # （削除同期・重複防止の前提を崩さないための要）。
+        invalidate_user_data_cache()
     return json.loads(body) if body else []
 
 
@@ -2544,8 +2569,21 @@ def sb_get_all(path: str, params: dict = None, page_size: int = 1000, max_pages:
     return rows
 
 
-def load_user_data(email: str):
+def load_user_data(email: str, force: bool = False):
+    """本人行と取引全件を返す（セッションキャッシュ付き）。
+
+    ウォレットログは画面で使っていないため取得しない（往復を1回減らす）。
+    戻り値の3つ目は互換のため空リスト。
+    """
     email_clean = email.strip().lower()
+    if not force:
+        cached = st.session_state.get(USER_DATA_CACHE_KEY)
+        if (
+            isinstance(cached, dict)
+            and cached.get("email") == email_clean
+            and time.monotonic() - float(cached.get("loaded_at", 0)) < USER_DATA_CACHE_TTL
+        ):
+            return cached["user_row"], cached["tx_rows"], []
     users = sb_request("GET", "un_users", {"user_email": f"eq.{email_clean}", "select": "*"})
     if not users:
         sb_request(
@@ -2573,12 +2611,13 @@ def load_user_data(email: str):
         "un_transactions",
         {"user_email": f"eq.{email_clean}", "order": "tx_date.desc,id.desc", "select": "*"},
     )
-    logs = sb_request(
-        "GET",
-        "un_wallet_logs",
-        {"user_email": f"eq.{email_clean}", "order": "created_at.desc", "limit": "50", "select": "*"},
-    )
-    return user_row, txs, logs
+    st.session_state[USER_DATA_CACHE_KEY] = {
+        "email": email_clean,
+        "loaded_at": time.monotonic(),
+        "user_row": user_row,
+        "tx_rows": txs,
+    }
+    return user_row, txs, []
 
 
 def update_user_profile(
