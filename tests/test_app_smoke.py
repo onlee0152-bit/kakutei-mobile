@@ -1345,7 +1345,12 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         self.assertIn("レシートを撮るだけ、確定申告。", text)
         self.assertIn("カメラを向けるだけ", text)
         self.assertIn("確認メールのリンクを開くと使い始められます", text)
-        self.assertIn("ご登録のメールアドレスに、使い方や新機能のご案内をお送りすることがあります", text)
+        _cb = {c.key: c for c in at.checkbox}
+        self.assertIn("利用規約とプライバシーポリシーに同意します（必須）", _cb["pro_free_terms_agreed"].label)
+        self.assertFalse(_cb["pro_free_terms_agreed"].value)
+        self.assertIn("使い方や新機能のご案内メールを受け取る（任意）", _cb["pro_free_marketing_opt_in"].label)
+        self.assertFalse(_cb["pro_free_marketing_opt_in"].value)
+        self.assertIn("ご案内メールは、チェックした方にのみお送りします", text)
         self.assertIn("確認メールを送る", [b.label for b in at.button])
         self.assertIn("ログインへ戻る", [b.label for b in at.button])
         # まだ撮影画面（タブ）は出さない
@@ -1385,10 +1390,12 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         _open_pro_signup(at)
         at.text_input(key="pro_free_mail").set_value("NewFree@Example.com")
         at.text_input(key="pro_free_pw").set_value("secret123")
+        at.checkbox(key="pro_free_terms_agreed").set_value(True)
+        at.checkbox(key="pro_free_marketing_opt_in").set_value(True)
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
 
         self.assertEqual([], list(at.exception))
-        # メールは DB（un_leads）に残る
+        # 案内メールに同意した方だけ DB（un_leads）に残る
         self.assertEqual(
             [{"p_email": "newfree@example.com", "p_source": "pro_free"}],
             _STATE["leads"],
@@ -1426,6 +1433,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         _open_pro_signup(at)
         at.text_input(key="pro_free_mail").set_value("again@example.com")
         at.text_input(key="pro_free_pw").set_value("secret123")
+        at.checkbox(key="pro_free_terms_agreed").set_value(True)
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
         self.assertEqual([], list(at.exception))
         self.assertIn("確認メールを送信しました", _ui_text(at))
@@ -1449,6 +1457,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         _open_pro_signup(at)
         at.text_input(key="pro_free_mail").set_value(MEMBER_EMAIL)
         at.text_input(key="pro_free_pw").set_value("secret123")
+        at.checkbox(key="pro_free_terms_agreed").set_value(True)
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
 
         self.assertEqual([], list(at.exception))
@@ -1464,6 +1473,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         _open_pro_signup(at)
         at.text_input(key="pro_free_mail").set_value("someone@example.com")
         at.text_input(key="pro_free_pw").set_value("123")
+        at.checkbox(key="pro_free_terms_agreed").set_value(True)
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
 
         self.assertEqual([], list(at.exception))
@@ -1548,6 +1558,7 @@ class ProSignupPlanChoiceTest(_AppSmokeBase):
         at.run()
         at.text_input(key="pro_free_mail").set_value("standard-hope@example.com")
         at.text_input(key="pro_free_pw").set_value("secret123")
+        at.checkbox(key="pro_free_terms_agreed").set_value(True)
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
 
         self.assertEqual([], list(at.exception))
@@ -2376,6 +2387,7 @@ class EmailConfirmationGateTest(_AppSmokeBase):
         _open_pro_signup(at)
         at.text_input(key="pro_free_mail").set_value("existing@example.com")
         at.text_input(key="pro_free_pw").set_value("secret123")
+        at.checkbox(key="pro_free_terms_agreed").set_value(True)
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
         text = self.assert_pending_screen(at)
         self.assertIn("確認メールを送信しました", text)
@@ -2420,6 +2432,7 @@ class EmailConfirmationGateTest(_AppSmokeBase):
         at.text_input(key="su_email").set_value("new-un@example.com")
         at.text_input(key="su_pw").set_value("secret123")
         at.text_input(key="su_pw2").set_value("secret123")
+        at.checkbox(key="su_terms_agreed").set_value(True)
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
         text = self.assert_pending_screen(at)
         self.assertIn("確認メールを送信しました", text)
@@ -2435,6 +2448,7 @@ class EmailConfirmationGateTest(_AppSmokeBase):
         at.text_input(key="su_email").set_value("again-un@example.com")
         at.text_input(key="su_pw").set_value("secret123")
         at.text_input(key="su_pw2").set_value("secret123")
+        at.checkbox(key="su_terms_agreed").set_value(True)
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
         text = self.assert_pending_screen(at)
         self.assertIn("確認メールを送信しました", text)
@@ -2448,6 +2462,7 @@ class EmailConfirmationGateTest(_AppSmokeBase):
         at.text_input(key="su_email").set_value("existing@example.com")
         at.text_input(key="su_pw").set_value("secret123")
         at.text_input(key="su_pw2").set_value("secret123")
+        at.checkbox(key="su_terms_agreed").set_value(True)
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
         text = self.assert_pending_screen(at)
         self.assertIn("既に登録済みの場合はメールは届きません", text)
@@ -2505,6 +2520,7 @@ class EmailConfirmationGateTest(_AppSmokeBase):
         at.text_input(key="su_email").set_value("invited@example.com")
         at.text_input(key="su_pw").set_value("secret123")
         at.text_input(key="su_pw2").set_value("secret123")
+        at.checkbox(key="su_terms_agreed").set_value(True)
         next(b for b in at.button if b.label == "確認メールを送る").click().run()
         self.assert_pending_screen(at)
         self.assertEqual([], _STATE["claims"])
