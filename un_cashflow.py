@@ -1297,9 +1297,14 @@ _UN_THEME_CSS = """
     .st-key-un_settings_stack.stVerticalBlock > *:last-child {
         margin-bottom: 0 !important;
     }
-    .st-key-un_settings_stack .section-title,
-    .st-key-un_settings_stack .balance-strip {
+    .st-key-un_settings_stack .section-title {
         margin: 0 !important;
+    }
+    /* ステージ枠→パスワード変更だけ gap が効かず接していた（Kim実機
+       2026-12-14）。枠自体に margin-bottom:12px を付け、確実に空ける。
+       他の項目間はコンテナの gap:12px のまま。 */
+    .st-key-un_settings_stack .balance-strip {
+        margin: 0 0 12px !important;
     }
     .st-key-un_settings_stack .account-line {
         padding: 0 !important;
