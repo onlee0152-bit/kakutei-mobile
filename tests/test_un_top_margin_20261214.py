@@ -6,7 +6,9 @@ SRC = (Path(__file__).parent.parent / "un_cashflow.py").read_text(encoding="utf-
 
 def test_main_block_container_top_padding_crushed():
     assert '[data-testid="stMainBlockContainer"]' in SRC
-    assert "padding-top: 0.35rem !important" in SRC
+    assert "padding-top: 0 !important" in SRC
+    assert "padding-top: 0.35rem" not in SRC
+    assert "@media (max-width: 640px)" in SRC
 
 
 def test_zero_height_iframe_hidden():
@@ -20,5 +22,14 @@ def test_topbar_no_margin():
 
 
 def test_entry_brand_tight():
-    assert "margin: 2px 0 2px" in SRC
+    assert "line-height: 1.05" in SRC
     assert "margin: 18px 0 2px" not in SRC
+
+
+def test_header_toolbar_zero_height():
+    assert '[data-testid="stHeader"]' in SRC
+    assert "max-height: 0 !important" in SRC
+
+
+def test_topbar_tap_height_kept():
+    assert "min-height: 44px !important" in SRC
