@@ -138,7 +138,10 @@ class DesktopLayoutFixesTest(unittest.TestCase):
 
     def test_records_restore_retries_after_failure(self):
         src = read("kakutei_pro.py")
-        self.assertIn("attempted_at = float(st.session_state.get(flag_key) or 0)", src)
+        # 失敗・0件でも同じ描画の中で読み直し、結果を状態カードに出す
+        # （2026-12-14 再検収: 再読み込みで 0 件のまま固まった）。
+        self.assertIn('state_key = f"records_load_state::{email}"', src)
+        self.assertIn("for attempt in range(3):", src)
         self.assertNotIn("st.session_state[flag_key] = True", src)
 
     def test_un_radio_labels_readable_on_dark(self):

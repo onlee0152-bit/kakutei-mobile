@@ -1265,6 +1265,50 @@ button[aria-label="Hide password"] * {
 """
 
 
+def page_language_script() -> str:
+    """画面を日本語ページとして読ませるための小さなスクリプト（components.html 用）。
+
+    Streamlit が返す HTML は <html lang="en"> 固定で、読み上げソフトが
+    日本語を英語として読み、「Skip to main content」やアイコン名
+    （upload / visibility / keyboard_arrow_right）もそのまま読まれていた
+    （2026-12-14 検収 16・36、UN 検収「ページ言語」）。表示後の DOM に
+    lang="ja" を付け、アイコンの文字は読み上げ対象から外し、
+    英語のままの部品に日本語の名前を付ける。
+
+    注意: これはブラウザで開いた後の画面にだけ効く。サーバーが最初に返す
+    HTML（リンクの共有プレビューや検索エンジンが読む部分）は変わらない。
+    """
+    return """
+<script>
+(function () {
+  try {
+    var doc = window.parent.document;
+    var fix = function () {
+      if (doc.documentElement.lang !== "ja") doc.documentElement.lang = "ja";
+      doc.querySelectorAll('[data-testid="stIconMaterial"]').forEach(function (el) {
+        if (el.getAttribute("aria-hidden") !== "true") el.setAttribute("aria-hidden", "true");
+      });
+      doc.querySelectorAll('a[href="#main"], a.skip-link, a[class*="SkipLink"]').forEach(function (el) {
+        if (/skip to main content/i.test(el.textContent || "")) el.textContent = "本文へスキップ";
+      });
+      doc.querySelectorAll('[data-testid="stFileUploaderDropzone"] button').forEach(function (el) {
+        if (!el.getAttribute("aria-label")) el.setAttribute("aria-label", "ファイルを選択");
+      });
+    };
+    fix();
+    if (doc.documentElement.dataset.unLangObserver === "1") return;
+    doc.documentElement.dataset.unLangObserver = "1";
+    var timer = null;
+    new window.parent.MutationObserver(function () {
+      if (timer) return;
+      timer = window.parent.setTimeout(function () { timer = null; fix(); }, 200);
+    }).observe(doc.body, {childList: true, subtree: true});
+  } catch (e) {}
+})();
+</script>
+"""
+
+
 def base_css() -> str:
     """両アプリ共通の文字サイズ基準（<style> ブロック全体）を返す。
 
@@ -1591,9 +1635,9 @@ def build_recover_endpoint(redirect_to: str) -> str:
     """Supabase Auth のパスワード再設定メール送信用エンドポイントを組み立てる。
 
     再設定リンクの戻り先（redirect_to）をアプリの URL に向ける。
-    戻り先で新しいパスワードを確定する操作は、ログイン後の設定画面の
-    パスワード変更で行う（GoTrue の recovery セッションは URL ハッシュで
-    返るため、Streamlit 側では受け取れない。verified フローと同じ割り切り）。
+    戻り先では capture_auth_fragment が URL ハッシュのトークンを保存して
+    ?reset=1 付きで読み直し、新しいパスワードを決める画面を出す
+    （un_session.render_recovery_password_form）。
     """
     import urllib.parse
 
