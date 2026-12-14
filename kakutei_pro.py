@@ -3379,7 +3379,7 @@ def render_free_entry() -> None:
         st.markdown(
             f'<div class="free-foot">FREE：月{FREE_MONTHLY_LIMIT}件まで'
             f'　／　<strong>Standard：月{PAID_MONTHLY_LIMIT:,}件まで</strong>'
-            "（月額 500円／年額 5,000円・税込）。</div>",
+            "（月額 500円／年額 5,500円・税込）。</div>",
             unsafe_allow_html=True,
         )
         _help_expander(

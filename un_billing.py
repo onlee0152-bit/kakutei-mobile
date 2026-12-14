@@ -110,7 +110,7 @@ PLANS: Mapping[tuple[str, str], BillingPlan] = {
         minimum_months=RESHITORU_STANDARD_MINIMUM_MONTHS,
     ),
     (APP_RESHITORU, "year"): BillingPlan(
-        APP_RESHITORU, "レシー撮る", "year", 5_000,
+        APP_RESHITORU, "レシー撮る", "year", 5_500,
         monthly_receipt_limit=RESHITORU_PAID_MONTHLY_LIMIT,
     ),
     (APP_UN, "month"): BillingPlan(
@@ -138,6 +138,15 @@ def get_plan(app: str, interval: str) -> BillingPlan:
 def plans_for_app(app: str) -> tuple[BillingPlan, BillingPlan]:
     """画面表示順（年額、月額）で返す。"""
     return get_plan(app, "year"), get_plan(app, "month")
+
+
+def yearly_discount_months(app: str) -> int:
+    """年額が月額12か月分より何か月分安いか（レシー撮る1、UN2）。"""
+    monthly = get_plan(app, "month").amount_jpy
+    yearly = get_plan(app, "year").amount_jpy
+    if monthly <= 0:
+        return 0
+    return max(0, (monthly * 12 - yearly) // monthly)
 
 
 def _get(obj, key, default=None):
@@ -1152,7 +1161,11 @@ def render_checkout_offer(
     labels = {
         plan.interval: (
             f"{plan.price_label}"
-            + ("（2ヶ月分お得）" if plan.interval == "year" else "")
+            + (
+                f"（{yearly_discount_months(app)}ヶ月分お得）"
+                if plan.interval == "year" and yearly_discount_months(app)
+                else ""
+            )
         )
         for plan in plans
     }
