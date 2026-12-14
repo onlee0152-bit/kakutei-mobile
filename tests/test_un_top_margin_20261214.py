@@ -17,8 +17,12 @@ def test_zero_height_iframe_hidden():
 
 
 def test_topbar_no_margin():
+    # 2026-12-14: 上部バー固定（sticky）に伴い、左右は本文余白ぶん
+    # 広げる形に変更。上下マージンは0のまま。
     assert ".st-key-un_topbar {" in SRC
-    assert "margin: 0 !important" in SRC
+    topbar = SRC.split(".st-key-un_topbar {", 1)[1].split("}", 1)[0]
+    assert "margin: 0 -1.25rem !important" in topbar
+    assert "position: sticky" in topbar
 
 
 def test_entry_brand_tight():
@@ -36,4 +40,5 @@ def test_topbar_height_compact():
     assert "height: 36px !important" in SRC
     assert "min-height: 36px !important" in SRC
     topbar = SRC.split(".st-key-un_topbar {", 1)[1].split("}", 1)[0]
-    assert "padding: 0 !important" in topbar
+    # sticky化で上下6pxの帯になったが、ボタン自体は36pxのまま
+    assert "padding: 6px 1.25rem !important" in topbar
