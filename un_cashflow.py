@@ -301,6 +301,7 @@ _UN_THEME_CSS = """
             gap: 0.45rem !important;
         }
     }
+    [data-testid="stElementContainer"]:has(style),
     [data-testid="stElementContainer"]:has(> iframe[height="0"]),
     [data-testid="stElementContainer"]:has(iframe[style*="height: 0px"]),
     [data-testid="stCustomComponentV1"]:has(> iframe[height="0"]) {
@@ -1258,14 +1259,23 @@ _UN_THEME_CSS = """
        Kim実機指摘（2026-12-14）: バー自体の高さが大きいため上下paddingは0。 */
     .st-key-un_topbar {
         /* スクロールしても2線メニュー・UN・招待を上部に固定する
-           （2026-12-14 Kim指示）。sticky なので本文のレイアウトは
-           押し下げず、初期位置のまま上端に張り付く。背景は不透明にし、
-           本文の左右余白（1.25rem／スマホ0.75rem）ぶん横へ広げて、
-           スクロール中の本文が脇から透けないようにする。 */
-        position: sticky;
+           （2026-12-14 Kim指示）。sticky は Streamlit のラッパー構造
+           （親の高さがバー分しかない）で効かず、スクロールで消えたため、
+           ドロワー・下部メニューと同じ position: fixed で確実に固定する。
+           本文は下の padding-top でバー分（48px）だけ下げて隠れないようにし、
+           バーは本文と同じ最大幅680pxで中央に置く。背景は不透明にして、
+           スクロール中の本文が透けないようにする。z-index はドロワー
+           （999990）・幕（999980）より手前で、開閉・招待タップが効く。 */
+        position: fixed !important;
         top: 0;
+        left: 0;
+        right: 0;
+        width: 100%;
+        max-width: 680px;
+        height: 48px;
+        box-sizing: border-box;
         z-index: 999995;
-        margin: 0 -1.25rem !important;
+        margin: 0 auto !important;
         padding: 6px 1.25rem !important;
         line-height: 1 !important;
         background: var(--bg-main) !important;
@@ -1274,20 +1284,61 @@ _UN_THEME_CSS = """
     }
     @media (max-width: 640px) {
         .st-key-un_topbar {
-            margin-inline: -0.75rem !important;
             padding-inline: 0.75rem !important;
         }
+    }
+    /* 固定バーに本文の先頭が隠れないよう、バーがある画面だけ
+       本文の上余白をバー高さ分（48px）確保する。ログイン画面など
+       バーがない画面では従来どおり上余白なし。 */
+    [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"]:has(.st-key-un_topbar),
+    [data-testid="stMainBlockContainer"]:has(.st-key-un_topbar),
+    .block-container:has(.st-key-un_topbar) {
+        padding-top: 48px !important;
+    }
+    /* バーの親ラッパーは高さ0に潰す（display:none にすると固定した
+       子まで消えるため使わない）。余分な縦gapで本文が下がらないように。 */
+    [data-testid="stLayoutWrapper"]:has(> .st-key-un_topbar),
+    [data-testid="stElementContainer"]:has(> .st-key-un_topbar) {
+        height: 0 !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+    /* バー内側は高さいっぱいで上下中央にそろえる */
+    .st-key-un_topbar > [data-testid="stVerticalBlock"],
+    .st-key-un_topbar > .stVerticalBlock,
+    .st-key-un_topbar[data-testid="stVerticalBlock"],
+    .st-key-un_topbar.stVerticalBlock {
+        height: 100% !important;
+        justify-content: center !important;
+        gap: 0 !important;
     }
     /* --- アカウント・設定：項目の縦間隔を一定にそろえる ---
        現在のステージ／パスワード変更／利用規約／ご契約／ログアウトの
        間隔が、個別マージンや区切り線でばらついていた（Kim指摘）。
        設定全体を1つのコンテナに入れ、直下の gap だけで間隔を決める。 */
-    .st-key-un_settings_stack > [data-testid="stVerticalBlock"] {
-        gap: 10px !important;
+    /* gap だけだと、expander 等のレイアウトラッパー側マージンと
+       合算されて間隔がばらついた（ステージ→パスワード変更だけ
+       2-3px、他は17px）。gap を0にし、直下の全要素（要素コンテナ・
+       レイアウトラッパー問わず）の下マージン12pxだけでそろえる。 */
+    .st-key-un_settings_stack > [data-testid="stVerticalBlock"],
+    .st-key-un_settings_stack > .stVerticalBlock,
+    .st-key-un_settings_stack[data-testid="stVerticalBlock"],
+    .st-key-un_settings_stack.stVerticalBlock {
+        gap: 0 !important;
     }
-    .st-key-un_settings_stack > [data-testid="stVerticalBlock"]
-        > [data-testid="stElementContainer"] {
-        margin: 0 !important;
+    .st-key-un_settings_stack > [data-testid="stVerticalBlock"] > *,
+    .st-key-un_settings_stack > .stVerticalBlock > *,
+    .st-key-un_settings_stack[data-testid="stVerticalBlock"] > *,
+    .st-key-un_settings_stack.stVerticalBlock > * {
+        margin-top: 0 !important;
+        margin-bottom: 12px !important;
+    }
+    .st-key-un_settings_stack > [data-testid="stVerticalBlock"] > *:last-child,
+    .st-key-un_settings_stack > .stVerticalBlock > *:last-child,
+    .st-key-un_settings_stack[data-testid="stVerticalBlock"] > *:last-child,
+    .st-key-un_settings_stack.stVerticalBlock > *:last-child {
+        margin-bottom: 0 !important;
     }
     .st-key-un_settings_stack .section-title,
     .st-key-un_settings_stack .balance-strip {
