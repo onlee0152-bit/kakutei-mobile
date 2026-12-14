@@ -26,6 +26,7 @@ from un_billing import (
     status_is_member,
     subscription_snapshot,
     upcoming_notice_targets,
+    yearly_discount_months,
 )
 
 UTC = timezone.utc
@@ -151,9 +152,12 @@ class PlanAndCheckoutTest(unittest.TestCase):
 
     def test_plan_prices_are_tax_inclusive_amounts(self):
         self.assertEqual(get_plan(APP_RESHITORU, "month").amount_jpy, 500)
-        self.assertEqual(get_plan(APP_RESHITORU, "year").amount_jpy, 5000)
+        self.assertEqual(get_plan(APP_RESHITORU, "year").amount_jpy, 5500)
         self.assertEqual(get_plan(APP_UN, "month").amount_jpy, 880)
         self.assertEqual(get_plan(APP_UN, "year").amount_jpy, 8800)
+        # 年額の割引表示: レシー撮る5,500円は1ヶ月分、UN8,800円は2ヶ月分。
+        self.assertEqual(yearly_discount_months(APP_RESHITORU), 1)
+        self.assertEqual(yearly_discount_months(APP_UN), 2)
 
     def test_reshitoru_checkout_params_use_inline_price_without_trial(self):
         plan = get_plan(APP_RESHITORU, "year")
@@ -171,7 +175,7 @@ class PlanAndCheckoutTest(unittest.TestCase):
         self.assertEqual(params["subscription_data"]["metadata"]["user_email"], "user@example.com")
         price_data = params["line_items"][0]["price_data"]
         self.assertEqual(price_data["currency"], "jpy")
-        self.assertEqual(price_data["unit_amount"], 5000)
+        self.assertEqual(price_data["unit_amount"], 5500)
         self.assertEqual(price_data["tax_behavior"], "inclusive")
         self.assertEqual(price_data["recurring"], {"interval": "year"})
         self.assertIn("checkout=success", params["success_url"])
