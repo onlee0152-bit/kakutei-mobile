@@ -151,12 +151,12 @@ class PlanAndCheckoutTest(unittest.TestCase):
         FakeStripe.api_key = ""
 
     def test_plan_prices_are_tax_inclusive_amounts(self):
-        self.assertEqual(get_plan(APP_RESHITORU, "month").amount_jpy, 500)
+        self.assertEqual(get_plan(APP_RESHITORU, "month").amount_jpy, 550)
         self.assertEqual(get_plan(APP_RESHITORU, "year").amount_jpy, 5500)
         self.assertEqual(get_plan(APP_UN, "month").amount_jpy, 880)
         self.assertEqual(get_plan(APP_UN, "year").amount_jpy, 8800)
-        # 年額の割引表示: レシー撮る5,500円は1ヶ月分、UN8,800円は2ヶ月分。
-        self.assertEqual(yearly_discount_months(APP_RESHITORU), 1)
+        # 年額の割引表示: レシー撮る5,500円は2ヶ月分、UN8,800円は2ヶ月分。
+        self.assertEqual(yearly_discount_months(APP_RESHITORU), 2)
         self.assertEqual(yearly_discount_months(APP_UN), 2)
 
     def test_reshitoru_checkout_params_use_inline_price_without_trial(self):
@@ -239,14 +239,14 @@ class PlanAndCheckoutTest(unittest.TestCase):
     def test_reshitoru_confirmation_lines_state_immediate_charge_and_limit(self):
         start = datetime(2026, 12, 11, tzinfo=UTC)
         text = "\n".join(confirmation_lines(get_plan(APP_RESHITORU, "month"), start_at=start))
-        self.assertIn("月額 500円（税込）", text)
-        self.assertIn("レシー撮る Standard 月額 500円（税込）", text)
-        self.assertIn("FREEは月300件まで", text)
+        self.assertIn("月額 550円（税込）", text)
+        self.assertIn("レシー撮る Standard 月額 550円（税込）", text)
+        self.assertIn("FREEは月150件まで", text)
         self.assertIn("Standardでは月1,000件まで", text)
         self.assertIn("最低3か月分の課金", text)
         self.assertIn("3か月目の期間末日", text)
         self.assertIn("無料体験はありません", text)
-        self.assertIn("初回料金 500円（税込）は、お申し込み時", text)
+        self.assertIn("初回料金 550円（税込）は、お申し込み時", text)
         self.assertIn("に課金されます", text)
         self.assertIn("解約はいつでも申請できます", text)
         self.assertIn("更新課金日の7日前", text)
@@ -527,7 +527,7 @@ class NoticeScheduleTest(unittest.TestCase):
         notices = notice_schedule(snapshot)
         self.assertEqual([n.kind for n in notices], ["charge_reminder"])
         self.assertEqual(notices[0].scheduled_at, charge_at - timedelta(days=7))
-        self.assertEqual(notices[0].amount_jpy, 500)
+        self.assertEqual(notices[0].amount_jpy, 550)
 
     def test_due_and_upcoming_targets(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)

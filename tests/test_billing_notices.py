@@ -109,7 +109,7 @@ class RenderEmailTest(unittest.TestCase):
         notice = notice_schedule(subscription_snapshot(sub))[0]
         subject, body = render_notice_email(notice)
         self.assertIn("レシー撮る", subject)
-        self.assertIn("500円（税込）", body)
+        self.assertIn("550円（税込）", body)
         self.assertIn("最低3か月分", body)
         self.assertIn("2027年03月20日", body)  # 3か月目の期間末
         self.assertIn("https://reshitoru.onrender.com/", body)

@@ -128,24 +128,24 @@ class DailyLimitTest(unittest.TestCase):
 
 
 class MonthlyLimitTest(unittest.TestCase):
-    """Pro の無料お試しは「月（日本時間）300件」まで。月が変われば 0 に戻る。"""
+    """Pro の無料お試しは「月（日本時間）150件」まで。月が変われば 0 に戻る。"""
 
-    def test_limit_is_300_and_daily_stays_10_for_un(self):
-        self.assertEqual(FREE_MONTHLY_LIMIT, 300)
+    def test_limit_is_150_and_daily_stays_10_for_un(self):
+        self.assertEqual(FREE_MONTHLY_LIMIT, 150)
         self.assertEqual(PAID_MONTHLY_LIMIT, 1000)
         # UN 側の日割りは据え置き（同じモジュールを共有するため壊さない）
         self.assertEqual(FREE_DAILY_LIMIT, 10)
 
     def test_remaining_counts_down_and_stops_at_zero(self):
-        self.assertEqual(monthly_remaining(0), 300)
-        self.assertEqual(monthly_remaining(120), 180)
-        self.assertEqual(monthly_remaining(299), 1)
-        self.assertEqual(monthly_remaining(300), 0)
+        self.assertEqual(monthly_remaining(0), 150)
+        self.assertEqual(monthly_remaining(120), 30)
+        self.assertEqual(monthly_remaining(149), 1)
+        self.assertEqual(monthly_remaining(150), 0)
         self.assertEqual(monthly_remaining(450), 0)
-        self.assertEqual(monthly_remaining("bad"), 300)
-        self.assertFalse(is_monthly_limit_reached(299))
-        self.assertTrue(is_monthly_limit_reached(300))
-        self.assertTrue(is_monthly_limit_reached(301))
+        self.assertEqual(monthly_remaining("bad"), 150)
+        self.assertFalse(is_monthly_limit_reached(149))
+        self.assertTrue(is_monthly_limit_reached(150))
+        self.assertTrue(is_monthly_limit_reached(151))
 
     def test_bump_resets_when_the_jst_month_changes(self):
         usage = normalize_monthly_usage(None, NOW)
@@ -187,13 +187,13 @@ class MonthlyLimitTest(unittest.TestCase):
         self.assertEqual(count_registered_this_month(rows, NOW), 3)
 
     def test_status_texts(self):
-        self.assertEqual(monthly_status_text(120), "FREE 今月残り 180/300 件")
+        self.assertEqual(monthly_status_text(120), "FREE 今月残り 30/150 件")
         self.assertEqual(
             monthly_status_text(0, suffix=" ・ UN自動同期中"),
-            "FREE 今月残り 300/300 件 ・ UN自動同期中",
+            "FREE 今月残り 150/150 件 ・ UN自動同期中",
         )
-        self.assertEqual(monthly_free_badge_text(), "FREE ・ 月300件まで")
-        self.assertIn("月300件", monthly_limit_reached_text())
+        self.assertEqual(monthly_free_badge_text(), "FREE ・ 月150件まで")
+        self.assertIn("月150件", monthly_limit_reached_text())
         self.assertIn("Standard", monthly_limit_reached_text())
         self.assertIn("毎月1日（日本時間）", monthly_limit_reached_text())
         paid_text = monthly_limit_reached_text(1000, paid=True)
@@ -360,11 +360,11 @@ class RewardModeTest(unittest.TestCase):
         self.assertEqual(decide_reward_mode(APP_UN, "canceled"), REWARD_TRIAL)
 
     def test_credit_is_capped_at_three_months_outstanding(self):
-        # レシー撮る Standard 月500円・UN 月880円。未使用クレジットは最大3ヶ月分
-        self.assertEqual(credit_amount_yen(APP_RESHITORU, 0), 500)
-        self.assertEqual(credit_amount_yen(APP_RESHITORU, 1000), 500)
-        self.assertEqual(credit_amount_yen(APP_RESHITORU, 1300), 200)
-        self.assertEqual(credit_amount_yen(APP_RESHITORU, 1500), 0)
+        # レシー撮る Standard 月550円・UN 月880円。未使用クレジットは最大3ヶ月分
+        self.assertEqual(credit_amount_yen(APP_RESHITORU, 0), 550)
+        self.assertEqual(credit_amount_yen(APP_RESHITORU, 1000), 550)
+        self.assertEqual(credit_amount_yen(APP_RESHITORU, 1300), 350)
+        self.assertEqual(credit_amount_yen(APP_RESHITORU, 1650), 0)
         self.assertEqual(credit_amount_yen(APP_RESHITORU, 9999), 0)
         self.assertEqual(credit_amount_yen(APP_UN, 0), 880)
         self.assertEqual(credit_amount_yen(APP_UN, 2640), 0)
@@ -437,7 +437,7 @@ class ApplyStripeRewardTest(unittest.TestCase):
         stripe = _FakeStripe()
         reward = {
             "kind": REWARD_CREDIT,
-            "amount_jpy": 500,
+            "amount_jpy": 550,
             "side": "inviter",
             "invitee_email": "b@example.com",
             "app": APP_RESHITORU,
@@ -445,7 +445,7 @@ class ApplyStripeRewardTest(unittest.TestCase):
         self.assertTrue(apply_stripe_reward(stripe, "sk_test", reward, _Snapshot()))
         customer_id, params = stripe.credits[0]
         self.assertEqual(customer_id, "cus_1")
-        self.assertEqual(params["amount"], -500)
+        self.assertEqual(params["amount"], -550)
         self.assertEqual(params["currency"], "jpy")
         self.assertTrue(params["idempotency_key"].startswith("referral-reshitoru-inviter-"))
 

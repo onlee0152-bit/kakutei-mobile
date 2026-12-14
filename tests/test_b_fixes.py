@@ -105,13 +105,13 @@ class LegalMarkdownTest(unittest.TestCase):
         # UN 가입 시 결제수단 등록·처음 2개월 무료·자동과금·해지는 과금일 15일 전까지,
         # 사전 알림, 주소 -401.
         text = legal_markdown()
-        self.assertIn("FREEで月300件", text)
-        self.assertIn("Standardは月額 500円", text)
+        self.assertIn("FREEで月150件", text)
+        self.assertIn("Standardは月額 550円", text)
         self.assertIn("月1,000件", text)
         self.assertIn("最低3か月分の課金", text)
         self.assertIn("3か月目の期間末日", text)
         self.assertNotIn("1日10件", text)
-        self.assertIn("月額 500円", text)
+        self.assertIn("月額 550円", text)
         self.assertIn("年額 5,500円", text)
         self.assertIn("無料体験はなく", text)
         self.assertIn("初回料金が申込時に課金", text)
