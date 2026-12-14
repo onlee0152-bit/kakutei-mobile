@@ -1257,11 +1257,44 @@ _UN_THEME_CSS = """
        例外にする（高さ 36px・折り返し禁止で「招待」が切れない）。
        Kim実機指摘（2026-12-14）: バー自体の高さが大きいため上下paddingは0。 */
     .st-key-un_topbar {
-        position: relative;
+        /* スクロールしても2線メニュー・UN・招待を上部に固定する
+           （2026-12-14 Kim指示）。sticky なので本文のレイアウトは
+           押し下げず、初期位置のまま上端に張り付く。背景は不透明にし、
+           本文の左右余白（1.25rem／スマホ0.75rem）ぶん横へ広げて、
+           スクロール中の本文が脇から透けないようにする。 */
+        position: sticky;
+        top: 0;
         z-index: 999995;
-        margin: 0 !important;
-        padding: 0 !important;
+        margin: 0 -1.25rem !important;
+        padding: 6px 1.25rem !important;
         line-height: 1 !important;
+        background: var(--bg-main) !important;
+        box-shadow: 0 1px 0 rgba(200, 169, 107, 0.18),
+                    0 8px 18px rgba(0, 0, 0, 0.18);
+    }
+    @media (max-width: 640px) {
+        .st-key-un_topbar {
+            margin-inline: -0.75rem !important;
+            padding-inline: 0.75rem !important;
+        }
+    }
+    /* --- アカウント・設定：項目の縦間隔を一定にそろえる ---
+       現在のステージ／パスワード変更／利用規約／ご契約／ログアウトの
+       間隔が、個別マージンや区切り線でばらついていた（Kim指摘）。
+       設定全体を1つのコンテナに入れ、直下の gap だけで間隔を決める。 */
+    .st-key-un_settings_stack > [data-testid="stVerticalBlock"] {
+        gap: 10px !important;
+    }
+    .st-key-un_settings_stack > [data-testid="stVerticalBlock"]
+        > [data-testid="stElementContainer"] {
+        margin: 0 !important;
+    }
+    .st-key-un_settings_stack .section-title,
+    .st-key-un_settings_stack .balance-strip {
+        margin: 0 !important;
+    }
+    .st-key-un_settings_stack .account-line {
+        padding: 0 !important;
     }
     .st-key-un_topbar [data-testid="stElementContainer"],
     .st-key-un_topbar [data-testid="stMarkdownContainer"] {
@@ -6211,148 +6244,148 @@ if _section == VIEW_REFERRAL:
 # アカウント・設定（アカウント・契約・運営モニター）
 # ==========================================
 if _section == VIEW_SETTINGS:
-    st.markdown('<div class="section-title">アカウント・設定</div>', unsafe_allow_html=True)
-    st.markdown(
-        f'<div class="account-line"><span class="un-email">{safe_email_html(current_email)}</span> ・ {html.escape(member_label)}</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        f'<div class="balance-strip">現在のステージ：<strong>{html.escape(stage_label)}</strong></div>',
-        unsafe_allow_html=True,
-    )
-
-    with st.expander("パスワード変更"):
-        _new_pw = st.text_input("新しいパスワード（8文字以上）", type="password", key="un_new_pw")
-        _new_pw2 = st.text_input("新しいパスワード（確認用）", type="password", key="un_new_pw2")
-        _pw_ready = len(str(_new_pw or "")) >= 8 and _new_pw == _new_pw2
-        if _new_pw and len(str(_new_pw)) < 8:
-            st.caption("パスワードは8文字以上で設定してください。")
-        elif _new_pw2 and _new_pw != _new_pw2:
-            st.caption("確認用パスワードが一致していません。")
-        _pw_submit = st.button(
-            "パスワードを変更する", width="stretch",
-            disabled=not _pw_ready, key="un_pw_change_submit",
+    with st.container(key="un_settings_stack"):
+        st.markdown('<div class="section-title">アカウント・設定</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="account-line"><span class="un-email">{safe_email_html(current_email)}</span> ・ {html.escape(member_label)}</div>',
+            unsafe_allow_html=True,
         )
-        if _pw_submit:
-            if len(str(_new_pw or "")) < 8:
-                st.warning("パスワードは8文字以上で設定してください。")
-            elif _new_pw != _new_pw2:
-                st.warning("確認用パスワードが一致していません。")
-            else:
-                try:
-                    sb_change_password(st.session_state.get("access_token", ""), _new_pw)
-                    st.success("パスワードを変更しました。次回からは新しいパスワードでログインしてください。")
-                except Exception as exc:
-                    st.error(f"変更できませんでした：{auth_error_hint(exc)}")
+        st.markdown(
+            f'<div class="balance-strip">現在のステージ：<strong>{html.escape(stage_label)}</strong></div>',
+            unsafe_allow_html=True,
+        )
 
-    with st.expander("利用規約・プライバシー・解約条件"):
-        st.markdown(legal_markdown())
-
-    if is_member:
-        st.markdown('<div class="footer-divider"></div>', unsafe_allow_html=True)
-        with st.expander("ご契約・お支払い情報の確認"):
-            if should_show_stripe_portal(membership_kind):
-                render_cancellation_controls(
-                    st,
-                    stripe_module=stripe,
-                    api_key=get_secret("STRIPE_SECRET_KEY"),
-                    subscription=current_un_billing_snapshot(current_email),
-                    key_prefix="un_billing_account",
-                    on_cancelled=lambda _decision: (
-                        st.session_state.pop("un_billing_snapshot_cache", None),
-                        check_un_membership.clear(),
-                    ),
-                )
-                st.caption("お支払い方法の変更はこちらからお手続きいただけます。")
-                portal_url = get_secret("STRIPE_PORTAL_URL")
-                if portal_url:
-                    st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
+        with st.expander("パスワード変更"):
+            _new_pw = st.text_input("新しいパスワード（8文字以上）", type="password", key="un_new_pw")
+            _new_pw2 = st.text_input("新しいパスワード（確認用）", type="password", key="un_new_pw2")
+            _pw_ready = len(str(_new_pw or "")) >= 8 and _new_pw == _new_pw2
+            if _new_pw and len(str(_new_pw)) < 8:
+                st.caption("パスワードは8文字以上で設定してください。")
+            elif _new_pw2 and _new_pw != _new_pw2:
+                st.caption("確認用パスワードが一致していません。")
+            _pw_submit = st.button(
+                "パスワードを変更する", width="stretch",
+                disabled=not _pw_ready, key="un_pw_change_submit",
+            )
+            if _pw_submit:
+                if len(str(_new_pw or "")) < 8:
+                    st.warning("パスワードは8文字以上で設定してください。")
+                elif _new_pw != _new_pw2:
+                    st.warning("確認用パスワードが一致していません。")
                 else:
-                    st.caption("契約管理ページのリンクは現在準備中です。")
-            else:
-                # モニター特別枠など、Stripe で決済していない枠では請求管理リンクを出さない
-                st.caption(
-                    membership_portal_note(membership_kind)
-                    or "現在の枠では Stripe 決済は不要です。"
-                )
+                    try:
+                        sb_change_password(st.session_state.get("access_token", ""), _new_pw)
+                        st.success("パスワードを変更しました。次回からは新しいパスワードでログインしてください。")
+                    except Exception as exc:
+                        st.error(f"変更できませんでした：{auth_error_hint(exc)}")
 
-    # --- UN 運営モニター（管理者専用・匿名統計） -------------------------
-    # 一般の設定画面に管理者パスワード欄の入口を常設しない（U7）。
-    # 管理者メールに加えて、Secrets の ADMIN_MONITOR_ENABLED を明示的に
-    # 有効化したときだけ出す（既定は無効）。
-    _monitor_enabled = get_secret("ADMIN_MONITOR_ENABLED").lower() in ("1", "true", "yes", "on")
-    if is_admin and _monitor_enabled:
-        st.markdown('<div class="section-title">UN 運営・匿名データモニター</div>', unsafe_allow_html=True)
-        admin_pw = get_secret("ADMIN_PASSWORD")
-        if not admin_pw:
-            # fail-closed: Secrets 未設定なら管理画面を開かない（コードに既定値を持たない）
-            st.error("ADMIN_PASSWORD が Secrets に設定されていないため、管理画面は無効化されています。")
-        else:
-            entered_pw = st.text_input("管理者パスワード", type="password")
-            summary = None
-            if entered_pw and hmac.compare_digest(
-                entered_pw.encode("utf-8"), admin_pw.encode("utf-8")
-            ):
-                try:
-                    # RLS 有効でも動くよう、集計は security definer 関数側で行う
-                    summary = sb_request("POST", "rpc/un_admin_summary", payload={})
-                except Exception as exc:
-                    message = str(exc)
-                    if "not allowed" in message:
-                        st.error(
-                            "管理者として登録されていません。Supabase の un_admins テーブルに、"
-                            "ログイン中のメールアドレスを追加してください（sql/supabase_rls_and_rpc.sql）。"
-                        )
-                    elif any(token in message for token in ("404", "PGRST202", "un_admin_summary")):
-                        st.error(
-                            "集計関数 un_admin_summary() が Supabase にまだ作成されていません。"
-                            "リポジトリの sql/supabase_rls_and_rpc.sql を Supabase の SQL Editor で実行してください。"
-                        )
+        with st.expander("利用規約・プライバシー・解約条件"):
+            st.markdown(legal_markdown())
+
+        if is_member:
+            with st.expander("ご契約・お支払い情報の確認"):
+                if should_show_stripe_portal(membership_kind):
+                    render_cancellation_controls(
+                        st,
+                        stripe_module=stripe,
+                        api_key=get_secret("STRIPE_SECRET_KEY"),
+                        subscription=current_un_billing_snapshot(current_email),
+                        key_prefix="un_billing_account",
+                        on_cancelled=lambda _decision: (
+                            st.session_state.pop("un_billing_snapshot_cache", None),
+                            check_un_membership.clear(),
+                        ),
+                    )
+                    st.caption("お支払い方法の変更はこちらからお手続きいただけます。")
+                    portal_url = get_secret("STRIPE_PORTAL_URL")
+                    if portal_url:
+                        st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
                     else:
-                        st.error(f"集計の取得に失敗しました: {message}")
-            elif entered_pw:
-                st.error("パスワードが違います。")
+                        st.caption("契約管理ページのリンクは現在準備中です。")
+                else:
+                    # モニター特別枠など、Stripe で決済していない枠では請求管理リンクを出さない
+                    st.caption(
+                        membership_portal_note(membership_kind)
+                        or "現在の枠では Stripe 決済は不要です。"
+                    )
 
-            if isinstance(summary, dict):
-                total_users = int(summary.get("users", 0) or 0)
-                total_txs = int(summary.get("txs", 0) or 0)
-                total_un_issued = int(summary.get("total_un", 0) or 0)
-                st.markdown(
-                    f"""
-                    <div class="kpi-grid">
-                      <div class="kpi-card">
-                        <div class="kpi-label">総ユーザー数</div>
-                        <div class="kpi-val">{total_users:,} 名</div>
-                      </div>
-                      <div class="kpi-card">
-                        <div class="kpi-label">総データ蓄積数</div>
-                        <div class="kpi-val">{total_txs:,} 件</div>
-                      </div>
-                      <div class="kpi-card">
-                        <div class="kpi-label">総UN発行量</div>
-                        <div class="kpi-val accent">{total_un_issued:,} UN</div>
-                      </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+        # --- UN 運営モニター（管理者専用・匿名統計） -------------------------
+        # 一般の設定画面に管理者パスワード欄の入口を常設しない（U7）。
+        # 管理者メールに加えて、Secrets の ADMIN_MONITOR_ENABLED を明示的に
+        # 有効化したときだけ出す（既定は無効）。
+        _monitor_enabled = get_secret("ADMIN_MONITOR_ENABLED").lower() in ("1", "true", "yes", "on")
+        if is_admin and _monitor_enabled:
+            st.markdown('<div class="section-title">UN 運営・匿名データモニター</div>', unsafe_allow_html=True)
+            admin_pw = get_secret("ADMIN_PASSWORD")
+            if not admin_pw:
+                # fail-closed: Secrets 未設定なら管理画面を開かない（コードに既定値を持たない）
+                st.error("ADMIN_PASSWORD が Secrets に設定されていないため、管理画面は無効化されています。")
+            else:
+                entered_pw = st.text_input("管理者パスワード", type="password")
+                summary = None
+                if entered_pw and hmac.compare_digest(
+                    entered_pw.encode("utf-8"), admin_pw.encode("utf-8")
+                ):
+                    try:
+                        # RLS 有効でも動くよう、集計は security definer 関数側で行う
+                        summary = sb_request("POST", "rpc/un_admin_summary", payload={})
+                    except Exception as exc:
+                        message = str(exc)
+                        if "not allowed" in message:
+                            st.error(
+                                "管理者として登録されていません。Supabase の un_admins テーブルに、"
+                                "ログイン中のメールアドレスを追加してください（sql/supabase_rls_and_rpc.sql）。"
+                            )
+                        elif any(token in message for token in ("404", "PGRST202", "un_admin_summary")):
+                            st.error(
+                                "集計関数 un_admin_summary() が Supabase にまだ作成されていません。"
+                                "リポジトリの sql/supabase_rls_and_rpc.sql を Supabase の SQL Editor で実行してください。"
+                            )
+                        else:
+                            st.error(f"集計の取得に失敗しました: {message}")
+                elif entered_pw:
+                    st.error("パスワードが違います。")
 
-                categories = summary.get("categories") or []
-                if categories:
-                    st.markdown('<div class="section-title">匿名トレンド：カテゴリ別 支出総額</div>', unsafe_allow_html=True)
-                    cat_sum = pd.DataFrame(categories)
-                    if "amount" in cat_sum.columns:
-                        cat_sum["amount"] = pd.to_numeric(cat_sum["amount"], errors="coerce").fillna(0).astype(int)
-                    st.bar_chart(cat_sum.set_index("category")["amount"], color="#C8A96B")
-                    st.dataframe(cat_sum, width="stretch", hide_index=True)
+                if isinstance(summary, dict):
+                    total_users = int(summary.get("users", 0) or 0)
+                    total_txs = int(summary.get("txs", 0) or 0)
+                    total_un_issued = int(summary.get("total_un", 0) or 0)
+                    st.markdown(
+                        f"""
+                        <div class="kpi-grid">
+                          <div class="kpi-card">
+                            <div class="kpi-label">総ユーザー数</div>
+                            <div class="kpi-val">{total_users:,} 名</div>
+                          </div>
+                          <div class="kpi-card">
+                            <div class="kpi-label">総データ蓄積数</div>
+                            <div class="kpi-val">{total_txs:,} 件</div>
+                          </div>
+                          <div class="kpi-card">
+                            <div class="kpi-label">総UN発行量</div>
+                            <div class="kpi-val accent">{total_un_issued:,} UN</div>
+                          </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
 
-    # ログアウトは設定の一番下（誤タップ防止）
-    if st.button("ログアウト", width="stretch", key="un_logout"):
-        clear_login_state()
-        st.rerun()
-    st.caption("共用端末では、使い終わりにログアウトしてください。")
-    _help_expander(
-        "ログイン状態について",
-        "レシート撮影はメニューの「撮影」から、この画面のまま行えます（別アプリへの移動・再ログインは不要）。"
-        "このブラウザは30日間ログインしたまま開けます。共用の端末では、使い終わりにログアウトしてください。",
-    )
+                    categories = summary.get("categories") or []
+                    if categories:
+                        st.markdown('<div class="section-title">匿名トレンド：カテゴリ別 支出総額</div>', unsafe_allow_html=True)
+                        cat_sum = pd.DataFrame(categories)
+                        if "amount" in cat_sum.columns:
+                            cat_sum["amount"] = pd.to_numeric(cat_sum["amount"], errors="coerce").fillna(0).astype(int)
+                        st.bar_chart(cat_sum.set_index("category")["amount"], color="#C8A96B")
+                        st.dataframe(cat_sum, width="stretch", hide_index=True)
+
+        # ログアウトは設定の一番下（誤タップ防止）
+        if st.button("ログアウト", width="stretch", key="un_logout"):
+            clear_login_state()
+            st.rerun()
+        st.caption("共用端末では、使い終わりにログアウトしてください。")
+        _help_expander(
+            "ログイン状態について",
+            "レシート撮影はメニューの「撮影」から、この画面のまま行えます（別アプリへの移動・再ログインは不要）。"
+            "このブラウザは30日間ログインしたまま開けます。共用の端末では、使い終わりにログアウトしてください。",
+        )

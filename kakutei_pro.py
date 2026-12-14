@@ -863,8 +863,17 @@ _PRO_THEME_CSS = """
        背景側は半透明の幕で覆って触れないようにし、開いている間は
        背後のスクロールを止める（:has が使えるブラウザのみ）。 */
     .st-key-pro_topbar {
-        position: relative;
+        /* UNと同じく、スクロールしても2線メニュー・ロゴ・招待を
+           上部に固定する（2026-12-14 Kim指示）。背景は不透明にし、
+           本文の左右余白（1.25rem）ぶん横へ広げて脇から透けさせない。 */
+        position: sticky;
+        top: 0;
         z-index: 999995;
+        margin: 0 -1.25rem !important;
+        padding: 4px 1.25rem !important;
+        background: #F7F4EE !important;
+        box-shadow: 0 1px 0 rgba(176, 141, 87, 0.22),
+                    0 8px 18px rgba(36, 31, 26, 0.08);
     }
     body:has(.st-key-pro_menu)::after {
         content: "";
