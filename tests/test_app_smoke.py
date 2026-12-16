@@ -460,14 +460,20 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         )
 
     def test_entry_is_title_login_and_signup_button_only(self):
-        # 最初の画面はタイトル＋ログイン＋新規会員登録ボタンだけ。
-        # 写真ヒーローと説明は登録画面の中へ移した（2026-12-11 Kim 指示）
+        # はじめての人には短い説明と料金、体験ボタンを先に出す（2026-12-17）。
+        # 写真ヒーローは登録画面の中だけ（2026-12-11 Kim 指示）
         at = self.run_app("un_cashflow.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("金持ちのキャッシュフロー", text)
+        self.assertIn("今月貯蓄できるお金", text)
+        self.assertIn("月額880円／年額8,800円（税込）・最初の2ヶ月無料", text)
         self.assertNotIn("お金の流れと余白を、心地よく整える場所。", text)
-        self.assertIn("新規会員登録", [b.label for b in at.button])
+        labels = [b.label for b in at.button]
+        self.assertIn("新規会員登録", labels)
+        self.assertLess(
+            labels.index("登録なしでまず体験する"), labels.index("ラウンジへ入る")
+        )
         self.assertIn("パスワードを忘れた方", [e.label for e in at.expander])
         _open_un_signup(at)
         self.assertEqual([], list(at.exception))
