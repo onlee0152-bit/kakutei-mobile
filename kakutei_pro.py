@@ -659,6 +659,22 @@ _PRO_THEME_CSS = """
         font-size: 0.92rem;
         margin: 2px 0 12px;
     }
+    /* はじめての人向けの入口説明（2026-12-17） */
+    .pro-first-intro { margin: 4px 0 14px; }
+    .pro-first-intro .pro-entry-lead {
+        color: #221E19;
+        font-size: 1.05rem;
+        font-weight: 700;
+        margin: 2px 0 6px;
+    }
+    .pro-first-sub {
+        text-align: center;
+        color: #5A5248;
+        font-size: var(--un-fs-caption);
+        line-height: 1.7;
+        margin: 0 4px 12px;
+    }
+    .pro-first-intro .free-foot { text-align: center; margin-top: 0; }
     .pro-entry-heading {
         font-size: 1.15rem;
         font-weight: 800;
@@ -3438,6 +3454,54 @@ def _render_pro_signup_intro(entry_title: str) -> None:
 
 
 
+def _pro_entry_is_returning(saved_free_email: str) -> bool:
+    """この端末で使ったことがある人か（ログインを先に出すかの判定）。
+
+    Cookie にメールアドレスが残っている、またはログイン Cookie があったのに
+    戻れなかった（期限切れ・通信エラー）人は登録済みとみなす。
+    """
+    if saved_free_email:
+        return True
+    return st.session_state.get("_pro_boot_restore_status") in ("expired", "error")
+
+
+def _render_pro_first_visit_intro() -> None:
+    """はじめて来た人向けの入口の説明（何をするアプリか・3ステップ・料金）。
+
+    テスター指摘（2026-12-17）：アプリの説明がないままログインから始まると
+    登録が増えない。2026-12-11 の「入口はログイン主役」を改め、はじめての
+    人には説明と「登録なしでまず体験する」を先に見せる（ONLEE 指示）。
+    料金の文言は登録画面の free-foot と同じ。
+    注意: HTML は行頭インデントなしで書く（Markdown のコードブロック化防止）。
+    """
+    st.markdown(
+        f"""<div class="pro-first-intro">
+<div class="pro-entry-lead">レシートを撮るだけで経費データに。</div>
+<div class="pro-first-sub">日付・店名・金額を自動で読み取り、会計ソフト（freee・マネーフォワード・弥生）用のCSVで保存できます。</div>
+<div class="step-grid">
+<div class="step-card">
+<div class="step-num">1</div>
+<div class="step-title">撮影</div>
+<div class="step-sub">カメラを向けるだけ</div>
+</div>
+<div class="step-card">
+<div class="step-num">2</div>
+<div class="step-title">読み取り</div>
+<div class="step-sub">日付・店名・金額を自動で</div>
+</div>
+<div class="step-card">
+<div class="step-num">3</div>
+<div class="step-title">出力</div>
+<div class="step-sub">CSV・画像ZIP</div>
+</div>
+</div>
+<div class="free-foot">FREE：月{FREE_MONTHLY_LIMIT}件まで　／　<strong>Standard：月{PAID_MONTHLY_LIMIT:,}件まで</strong>（月額 550円／年額 5,500円・税込）。</div>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+
 def _render_pro_guest_demo() -> None:
     """登録なし体験：サンプルレシートで流れを1つずつ見せる（保存・課金なし）。
 
@@ -3478,9 +3542,10 @@ def _render_pro_guest_demo() -> None:
 def render_free_entry() -> None:
     """無料入口。メール確認が完了してから「月150件」の無料枠を始める。
 
-    最初の画面はロゴ＋ログイン＋「FREE 月150件まで 新規会員登録」ボタン
-    だけ。ヒーロー写真・3ステップ・説明文は登録画面の中へ移した
-    （2026-12-11 Kim 指示）。
+    はじめての人：ロゴ → 説明（3ステップ・料金）→「登録なしでまず体験する」
+    →「FREE 月150件まで 新規会員登録」→ ログイン（2026-12-17 ONLEE 指示）。
+    この端末で使ったことがある人：従来どおりログインを先に出す。
+    写真ヒーローと詳しい注記は登録画面の中（2026-12-11 Kim 指示のまま）。
     """
     fix_auth_autocomplete()
     # 入口は縦型メインロゴを大きく置く（スペース上きつければ横型へ）。
@@ -3611,32 +3676,48 @@ def render_free_entry() -> None:
                     else:
                         st.error("パスコードが一致しません。")
     else:
-        render_member_login_form("pro_gate_login_form", prefill_email=saved_free_email)
-        st.markdown(
-            '<div class="pro-entry-divider"><span>はじめての方</span></div>',
-            unsafe_allow_html=True,
-        )
-        if st.button(
-            f"FREE 月{FREE_MONTHLY_LIMIT}件まで 新規会員登録",
-            key="pro_entry_open_signup",
-            width="stretch",
-        ):
-            st.session_state.pop("pro_gate_login_form_reset_toggle", None)
-            st.session_state["_pro_entry_view"] = "signup"
-            st.rerun()
-        if st.button(
-            "登録なしでまず体験する",
-            key="pro_entry_open_guest",
-            width="stretch",
-        ):
-            st.session_state.pop("pro_gate_login_form_reset_toggle", None)
-            st.session_state["_pro_entry_view"] = "guest"
-            st.session_state["_pro_guest_step"] = 0
-            st.session_state["_pro_guest_clicks"] = 0
-            st.rerun()
+        # はじめての人には説明と体験を先に、この端末で使ったことがある人には
+        # ログインを先に出す（2026-12-17 ONLEE 指示。テスター指摘への対応）。
+        returning = _pro_entry_is_returning(saved_free_email)
 
-    # 最初の画面はここまで（ロゴ＋ログイン＋FREEボタン）。規約だけは
-    # ログイン前でも開けるよう最小限残す。
+        def _newcomer_buttons(primary_guest: bool) -> None:
+            if st.button(
+                "登録なしでまず体験する",
+                key="pro_entry_open_guest",
+                type="primary" if primary_guest else "secondary",
+                width="stretch",
+            ):
+                st.session_state.pop("pro_gate_login_form_reset_toggle", None)
+                st.session_state["_pro_entry_view"] = "guest"
+                st.session_state["_pro_guest_step"] = 0
+                st.session_state["_pro_guest_clicks"] = 0
+                st.rerun()
+            if st.button(
+                f"FREE 月{FREE_MONTHLY_LIMIT}件まで 新規会員登録",
+                key="pro_entry_open_signup",
+                width="stretch",
+            ):
+                st.session_state.pop("pro_gate_login_form_reset_toggle", None)
+                st.session_state["_pro_entry_view"] = "signup"
+                st.rerun()
+
+        if returning:
+            render_member_login_form("pro_gate_login_form", prefill_email=saved_free_email)
+            st.markdown(
+                '<div class="pro-entry-divider"><span>はじめての方</span></div>',
+                unsafe_allow_html=True,
+            )
+            _newcomer_buttons(primary_guest=False)
+        else:
+            _render_pro_first_visit_intro()
+            _newcomer_buttons(primary_guest=True)
+            st.markdown(
+                '<div class="pro-entry-divider"><span>登録済みの方</span></div>',
+                unsafe_allow_html=True,
+            )
+            render_member_login_form("pro_gate_login_form", prefill_email=saved_free_email)
+
+    # 最初の画面はここまで。規約だけはログイン前でも開けるよう最小限残す。
     render_legal_toggle("pro_legal_entry")
 
 

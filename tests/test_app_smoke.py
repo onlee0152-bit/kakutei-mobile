@@ -1280,15 +1280,19 @@ class KakuteiProLoginTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        # 最初の画面はロゴ＋ログイン＋FREEボタンだけ。ヒーロー・説明は
-        # 新規会員登録画面の中へ移した（2026-12-11 Kim 指示）
+        # はじめての人には説明（3ステップ・料金）と体験を先に出す
+        # （2026-12-17 ONLEE 指示）。写真ヒーローは登録画面の中のまま。
+        self.assertIn("レシートを撮るだけで経費データに。", text)
+        self.assertIn("カメラを向けるだけ", text)
+        self.assertIn("月額 550円／年額 5,500円・税込", text)
         self.assertNotIn("FREE ・ 月150件まで", text)
         self.assertNotIn("確定申告の準備がぐっとラクになります", text)
-        self.assertNotIn("カメラを向けるだけ", text)
         self.assertNotIn("撮るだけ確定申告 Pro", text)
         self.assertNotIn("KAKUTEI PRO", text)
-        # 入口はログイン主役。新規登録はボタンから開く
-        self.assertIn("メンバーログイン", [b.label for b in at.button])
+        labels = [b.label for b in at.button]
+        self.assertIn("登録なしでまず体験する", labels)
+        # ログインも同じ画面の下にある
+        self.assertIn("メンバーログイン", labels)
         self.assertIn("FREE 月150件まで 新規会員登録", [b.label for b in at.button])
         self.assertNotIn("確認メールを送る", [b.label for b in at.button])
         # ヒーローの生 HTML タグが画面に出ていないこと
