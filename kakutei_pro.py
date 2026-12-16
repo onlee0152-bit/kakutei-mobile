@@ -2006,17 +2006,18 @@ def render_email_confirmation_pending() -> None:
             f'<div class="account-line">送信先：{safe_email_html(email)}</div>',
             unsafe_allow_html=True,
         )
-    st.caption(
-        "届かないときは、迷惑メールフォルダと送信先アドレスをご確認ください。"
-        "リンクを開いたあとは、この画面でログインしてください。"
-    )
-    st.caption(
-        "レシートを撮るだけで経費データに。撮影 → 読み取り → 出力（CSV）まで、"
-        f"FREEは月{FREE_MONTHLY_LIMIT}件まで無料・カード登録不要です。"
-    )
+    # 青い案内（EMAIL_CONFIRMATION_SENT_MESSAGE）が迷惑メール・登録済み・
+    # ログインの案内を含むため、送信直後はその下で同じことを繰り返さない
+    # （検収34: 青い箱と灰色の文が重複）。警告を出した場合だけ補足する。
+    if notice != "signup":
+        st.caption(
+            "届かないときは、迷惑メールフォルダと送信先アドレスをご確認ください。"
+            "リンクを開いたあとは、この画面でログインしてください。"
+        )
+    # アプリ紹介は1行だけ（上の見出し下の文と FREE 件数が重なるため）。
     st.markdown(
         '<div class="pro-entry-lead">レシートを撮るだけで経費データに。'
-        "月150件まで無料です。</div>",
+        "撮影 → 読み取り → 出力（CSV）まで、カード登録不要です。</div>",
         unsafe_allow_html=True,
     )
     if pending_referral_code():
