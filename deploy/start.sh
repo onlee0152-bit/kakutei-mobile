@@ -13,6 +13,10 @@ cd "$(dirname "$0")/.."
 
 python3 deploy/make_secrets.py
 
+# URL を直接共有したときのリンクプレビュー用に、Streamlit が最初に返す
+# HTML の lang・タイトル・OGP をアプリごとに書き換える（失敗しても起動は続ける）
+python3 deploy/patch_index_html.py "${APP_FILE}" || true
+
 # アプリごとの配色（同じリポジトリでもサービスごとに違うテーマを使える）
 # 注意: --theme.base は "light"/"dark" しか受け付けない。テーマファイルの
 # パスを渡すと無効になり、.streamlit/config.toml の明色テーマに落ちて
