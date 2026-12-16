@@ -1252,6 +1252,39 @@ _UN_THEME_CSS = """
     }
     /* 登録画面の下部に置く説明ブロックとの間隔 */
     .un-signup-intro { margin-top: 26px; }
+    /* はじめての人向けの入口説明（何のアプリか・料金）。2026-12-17 */
+    .un-first-intro { margin: -8px 0 16px; }
+    .un-first-lead {
+        text-align: center;
+        font-size: 1rem;
+        font-weight: 700;
+        line-height: 1.6;
+        color: var(--text-main, #F3EAD8);
+        margin: 0 0 12px;
+    }
+    .un-first-point {
+        background: var(--bg-card);
+        border: 1px solid rgba(200, 169, 107, 0.28);
+        border-radius: 12px;
+        padding: 10px 14px;
+        margin: 0 0 8px;
+        font-size: 0.92rem;
+        line-height: 1.55;
+        color: var(--text-main, #F3EAD8);
+    }
+    .un-first-point strong {
+        display: block;
+        color: var(--gold-bright);
+        font-size: 0.95rem;
+        margin-bottom: 2px;
+    }
+    .un-first-price {
+        text-align: center;
+        font-size: 0.88rem;
+        line-height: 1.6;
+        color: var(--text-muted);
+        margin: 12px 0 0;
+    }
 
     /* --- 上部バー（1行：左にメニュー（2本線）・真ん中にブランド・右に招待） ---
        レシー撮ると同じシェル。ボタンは小さなクロムとして統一体系の
@@ -3813,6 +3846,64 @@ def _render_scroll_top() -> None:
     )
 
 
+def _un_entry_is_returning() -> bool:
+    """この端末で UN を使ったことがありそうか（あればログインを先に出す）。
+
+    初回設定の完了 Cookie がある・ログイン Cookie が期限切れ／確認失敗・
+    確認メールのリンクから戻ってきた・ログインに失敗した直後、のどれか。
+    """
+    if st.session_state.get("_un_onboarding_done"):
+        return True
+    if st.session_state.get("_un_login_note"):
+        return True
+    if st.query_params.get("verified") == "1":
+        return True
+    return bool(
+        st.session_state.get("_un_login_warning")
+        or st.session_state.get("_un_login_error")
+    )
+
+
+def _render_un_first_visit_intro() -> None:
+    """はじめての人に、ログインより先に「何のアプリか」と料金を見せる。
+
+    テスター指摘（2026-12-16）「アプリのことを何も知らないのに、まず
+    アカウントを作れと言われてもユーザーは増えない」への対応。料金は
+    メンバーシップ案内（render_upgrade_gate）と同じ文言。
+    HTML は行頭インデントなし（Markdown のコードブロック化を防ぐ）。
+    """
+    st.markdown(
+        """<div class="un-first-intro">
+<div class="un-first-lead">給料日に、税金と生活費を分けて「今月貯蓄できるお金」を先に決めるアプリです。</div>
+<div class="un-first-point"><strong>記録する</strong>レシートを撮るか、入金を1件入れるだけ。</div>
+<div class="un-first-point"><strong>確認する</strong>今日使っていいお金と、安心の余白（何ヶ月暮らせるか）を1画面で確認できます。</div>
+<div class="un-first-point"><strong>整える</strong>税金の取り置きを毎月分けておくので、税金の支払いで慌てません。</div>
+<div class="un-first-price">登録だけなら「無料プレビュー」で使えます。<br>メンバーシップ：月額880円／年額8,800円（税込）・最初の2ヶ月無料</div>
+</div>""",
+        unsafe_allow_html=True,
+    )
+
+
+def _un_newcomer_buttons(primary_guest: bool) -> None:
+    """「登録なしでまず体験する」と「新規会員登録」（体験が先）。"""
+    if st.button(
+        "登録なしでまず体験する",
+        key="un_entry_open_guest",
+        type="primary" if primary_guest else "secondary",
+        width="stretch",
+    ):
+        st.session_state["_un_entry_view"] = "guest"
+        st.session_state["_un_guest_step"] = 0
+        st.session_state["_un_guest_clicks"] = 0
+        _request_scroll_top()
+        st.rerun()
+    if st.button(
+        "新規会員登録", key="un_entry_open_signup", width="stretch"
+    ):
+        st.session_state["_un_entry_view"] = "signup"
+        st.rerun()
+
+
 def _render_un_guest_demo() -> None:
     """登録なし体験：サンプル数字で1画面ずつ見せる（保存・課金なし）。
 
@@ -3958,9 +4049,11 @@ elif st.session_state.get("un_pending_email_confirmation"):
     st.stop()
 
 if not st.session_state["user_email"] or not st.session_state["access_token"]:
-    # 最初の画面はタイトル＋ログイン＋新規会員登録ボタンだけに絞る
-    # （レシー撮ると同じ原則、2026-12-11 Kim 指示）。写真ヒーローと
-    # 説明は新規会員登録画面の中へ移した。
+    # はじめての人には、タイトルの下に短い説明と料金→「登録なしでまず
+    # 体験する」→新規会員登録→ログインの順に出す（テスター指摘、
+    # 2026-12-17。レシー撮ると同じ）。この端末で使ったことがある人には
+    # 従来どおりタイトル＋ログインを先に出す。写真ヒーローは新規会員
+    # 登録画面の中だけ（2026-12-11 Kim 指示）。
     _render_scroll_top()
     _un_entry_view = st.session_state.get("_un_entry_view", "login")
     if _un_entry_view not in ("signup", "guest"):
@@ -3974,10 +4067,19 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
     _login_note = st.session_state.get("_un_login_note", "")
     if _login_note:
         st.info(_login_note)
-    # 入口はログイン主役。新規登録はボタンから開く別画面にする。
+    # 新規登録・体験はボタンから開く別画面にする。
+    _un_returning = False
     if _un_entry_view == "guest":
         _render_un_guest_demo()
     elif _un_entry_view != "signup":
+        _un_returning = _un_entry_is_returning()
+        if not _un_returning:
+            _render_un_first_visit_intro()
+            _un_newcomer_buttons(primary_guest=True)
+            st.markdown(
+                '<div class="un-entry-divider"><span>登録済みの方</span></div>',
+                unsafe_allow_html=True,
+            )
         with st.form("login_form"):
             # key は fix_auth_autocomplete() が DOM でログイン欄を見分けるために付ける
             email_in = st.text_input(
@@ -4104,24 +4206,12 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
             "このブラウザは30日間ログインしたまま開けます（別の端末では再ログインが必要です）。"
             "共用の端末では、使い終わりに「ログアウト」を押してください。",
         )
-    elif _un_entry_view != "guest":
+    elif _un_entry_view != "guest" and _un_returning:
         st.markdown(
             '<div class="un-entry-divider"><span>はじめての方</span></div>',
             unsafe_allow_html=True,
         )
-        if st.button(
-            "新規会員登録", key="un_entry_open_signup", width="stretch"
-        ):
-            st.session_state["_un_entry_view"] = "signup"
-            st.rerun()
-        if st.button(
-            "登録なしでまず体験する", key="un_entry_open_guest", width="stretch"
-        ):
-            st.session_state["_un_entry_view"] = "guest"
-            st.session_state["_un_guest_step"] = 0
-            st.session_state["_un_guest_clicks"] = 0
-            _request_scroll_top()
-            st.rerun()
+        _un_newcomer_buttons(primary_guest=False)
     if _un_entry_view not in ("signup", "guest"):
       with st.expander("パスワードを忘れた方"):
           st.caption(
