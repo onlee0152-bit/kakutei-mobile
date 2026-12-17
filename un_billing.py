@@ -1,8 +1,8 @@
 """アプリ別に異なる有料プラン（レシー撮る / UN）。
 
 - レシー撮る: FREE（月150件）常設＋Standard転換で月1,000件。無料体験は無く、
-  Standard申込時に即時課金。月額Standardは最低3か月分の課金で、解約申請は
-  いつでもできるが、開始後3か月以内の申請は3か月目の期間末に効力が生じる。
+  Standard申込時に即時課金。月額・年額とも最低期間は無く（2026-12-17 ONLEE 決定で
+  月額の最低3か月をなくした）、解約申請はいつでもでき、支払い済み期間の末日に効力が生じる。
 - UN: 申込時に決済手段を登録し、最初の2ヶ月無料のあと自動課金。
   初回課金日の15日前までの解約で課金なし。
 
@@ -10,8 +10,8 @@
 
 - プラン定義（税込価格）と Checkout Session の組み立て
 - Stripe サブスクリプション状態から会員かどうかを決める規則
-- アプリ別の解約規則（UN: 課金日15日前まで／レシー撮るStandard月額:
-  最低3か月分・いつでも申請可、年額: いつでも・期間末効力）
+- アプリ別の解約規則（UN: 課金日15日前まで／レシー撮るStandard:
+  月額・年額とも いつでも申請可・期間末効力）
 - 課金前通知（UN: D-15/D-7、レシー撮る: D-7）の予定計算
 - Streamlit 画面へ出す最終確認・解約 UI（``st`` は呼び出し側から渡す）
 
@@ -42,7 +42,9 @@ APP_UN = "un"
 TRIAL_DAYS = 60  # UN のみ
 RESHITORU_FREE_MONTHLY_LIMIT = 150
 RESHITORU_PAID_MONTHLY_LIMIT = 1_000
-RESHITORU_STANDARD_MINIMUM_MONTHS = 3
+# 月額の最低期間。2026-12-17 ONLEE 決定でなくした（それまでは3か月）。
+# 0 のあいだは最低期間の文言・解約日の繰り延べは出ない。
+RESHITORU_STANDARD_MINIMUM_MONTHS = 0
 CANCELLATION_DEADLINE_DAYS = 15  # UN のみ
 CHARGE_REMINDER_DAYS = 7
 
@@ -69,7 +71,7 @@ class BillingPlan:
     amount_jpy: int
     trial_days: int = 0
     monthly_receipt_limit: Optional[int] = None  # None は件数上限なし（UN）
-    minimum_months: int = 0  # レシー撮るStandard月額のみ3か月
+    minimum_months: int = 0  # 最低期間（か月）。今はどのプランも 0
 
     @property
     def has_trial(self) -> bool:
@@ -337,7 +339,7 @@ class BillingSubscription:
 
     @property
     def minimum_term_end(self) -> Optional[datetime]:
-        """レシー撮るStandard月額の最低3か月分が終わる期間末日。"""
+        """レシー撮るStandard月額の最低期間が終わる期間末日（最低期間 0 なら None）。"""
         plan = self.plan
         if (
             self.app != APP_RESHITORU
@@ -643,7 +645,7 @@ def build_checkout_params(
             else (
                 "standard_monthly_minimum_3_months_cancel_anytime"
                 if plan.minimum_months
-                else "standard_yearly_cancel_at_period_end"
+                else f"standard_{plan.interval}ly_cancel_at_period_end"
             )
         ),
     }
@@ -892,10 +894,9 @@ def cancellation_decision(
 ) -> CancellationDecision:
     """解約申請時刻から、Stripe へ設定すべき解約方法を決める。
 
-    - レシー撮るStandard月額: 解約申請はいつでも可能。効力日は
-      ``max(現在の期間末, 契約開始後3か月目の期間末)``。最低期間内なら
-      その日を ``cancel_at`` にし、それまでの更新課金は実行する
-    - レシー撮るStandard年額: いつでも ``cancel_at_period_end``
+    - レシー撮るStandard（月額・年額）: いつでも ``cancel_at_period_end``
+      （最低期間を設けたときだけ、効力日を最低期間の期間末まで繰り延べる。
+      2026-12-17 以降は最低期間 0）
     - UN・課金日の15日前（期限ちょうどを含む）まで: ``cancel_at_period_end``
       （無料期間中なら trial_end、課金後なら current_period_end で終了し、
       次回課金は発生しない）
@@ -1226,7 +1227,7 @@ def render_checkout_offer(
         (
             (
                 "上記の料金・月1,000件までの上限・自動更新・最低3か月分の課金を含む解約条件を確認しました"
-                if plan.interval == "month"
+                if plan.minimum_months
                 else "上記の料金・月1,000件までの上限・自動更新・解約条件（期間末まで利用可）を確認しました"
             )
             if is_reshitoru
@@ -1306,12 +1307,10 @@ def render_cancellation_controls(
         )
     if charge_at is not None:
         if subscription.app == APP_RESHITORU:
-            if subscription.interval == "month":
-                minimum_end = subscription.minimum_term_end
+            minimum_end = subscription.minimum_term_end
+            if subscription.interval == "month" and minimum_end is not None:
                 minimum_note = (
                     f" ／ 最低3か月分の課金期間は {format_jst_date(minimum_end)} までです。"
-                    if minimum_end is not None
-                    else " ／ Standard月額プランは最低3か月分の課金となります。"
                 )
                 st.caption(
                     f"次回更新課金予定日：{format_jst_date(charge_at)}"
