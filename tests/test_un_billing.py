@@ -252,7 +252,7 @@ class PlanAndCheckoutTest(unittest.TestCase):
         text = "\n".join(confirmation_lines(get_plan(APP_RESHITORU, "month"), start_at=start))
         self.assertIn("月額 550円（税込）", text)
         self.assertIn("レシー撮る Standard 月額 550円（税込）", text)
-        self.assertIn("FREEは月150件まで", text)
+        self.assertIn("FREEは月30件まで", text)
         self.assertIn("Standardでは月1,000件まで", text)
         # 2026-12-17 ONLEE 決定：月額の最低3か月をなくした
         self.assertNotIn("最低3か月", text)
