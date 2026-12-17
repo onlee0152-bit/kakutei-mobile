@@ -107,7 +107,9 @@ def test_photo_and_csv_save_comes_first_as_the_dark_button():
     assert i_set < i_csv_only < i_detail < i_journal
     assert "写真だけ保存" not in demo
     assert "画像を保存" not in demo
-    assert "primary=True" in demo[i_set - 400 : i_set + 200]
+    assert "primary=True" in demo[i_set - 400 : i_set + 300]
+    # iPhone で写真が落ちないよう、まとめ保存は1つの ZIP を先に共有する
+    assert "zip_first=True" in demo[i_set - 600 : i_set + 300]
     # 会計ソフトの選択は保存ボタンより上（まとめ保存にも選んだ形式が入る）
     assert demo.index('key="pro_guest_journal_format"') < i_set
 
@@ -132,28 +134,61 @@ def test_result_table_has_no_dataframe_toolbar():
     assert "¥540" in out
 
 
+def _light_fn():
+    import io
+
+    from PIL import Image, ImageOps
+
+    ns = {"io": io, "Image": Image, "ImageOps": ImageOps}
+    exec(
+        "GUEST_IMAGE_MAX_PX = 1200\nGUEST_IMAGE_QUALITY = 72\n"
+        + _fn("_guest_light_image", "_guest_result_table_html"),
+        ns,
+    )
+    return ns["_guest_light_image"]
+
+
+def _encode(img, fmt, **kw):
+    import io
+
+    buf = io.BytesIO()
+    img.save(buf, format=fmt, **kw)
+    return buf.getvalue()
+
+
 def test_shot_and_picked_photos_are_made_light_before_saving():
     # 2026-12-17 ONLEE：撮影した写真も既に撮った写真も軽くして保存したい。
-    # どちらも同じ _guest_read_own_receipt を通り、_guest_light_image で
-    # 長い辺 1200px の JPEG になる。
+    # 軽くするのはこのアプリの基本。どちらも _guest_read_own_receipt を通る。
     import io
 
     from PIL import Image
 
     own = _fn("_guest_read_own_receipt", "_render_pro_guest_demo")
-    assert "payload = _guest_light_image(raw)" in own
-    light_src = _fn("_guest_light_image", "_guest_result_table_html")
-    opt_src = PRO[PRO.index("def optimize_image") : PRO.index("def apply_camera_capture_preference")]
-    ns = {"io": io, "Image": Image}
-    from PIL import ImageOps
-
-    ns["ImageOps"] = ImageOps
-    exec(opt_src, ns)
-    exec("GUEST_IMAGE_MAX_PX = 1200\nGUEST_IMAGE_QUALITY = 72\n" + light_src, ns)
-    buf = io.BytesIO()
-    Image.effect_noise((3024, 4032), 60).convert("RGB").save(buf, format="PNG")
-    raw = buf.getvalue()
-    light = ns["_guest_light_image"](raw)
+    assert "payload, mime = _guest_light_image(raw)" in own
+    photo = Image.effect_noise((3024, 4032), 40).convert("RGB")
+    raw = _encode(photo, "JPEG", quality=95)
+    light, mime = _light_fn()(raw)
     img = Image.open(io.BytesIO(light))
-    assert img.format == "JPEG" and max(img.size) == 1200
+    assert mime == "image/jpeg" and img.format == "JPEG" and max(img.size) == 1200
     assert len(light) < len(raw) // 5
+
+
+def test_png_stays_png_but_smaller():
+    # ONLEE：軽くして JPEG か PNG で。スクリーンショット等の PNG は PNG のまま。
+    import io
+
+    from PIL import Image, ImageDraw
+
+    shot = Image.new("RGB", (1170, 2532), "white")
+    draw = ImageDraw.Draw(shot)
+    for y in range(0, 2532, 40):
+        draw.text((40, y), "LAWSON 1,280 yen", fill="black")
+    raw = _encode(shot, "PNG")
+    light, mime = _light_fn()(raw)
+    img = Image.open(io.BytesIO(light))
+    assert mime == "image/png" and img.format == "PNG" and max(img.size) == 1200
+    assert len(light) < len(raw)
+
+
+def test_unreadable_image_is_returned_as_is():
+    assert _light_fn()(b"not an image") == (b"not an image", None)
