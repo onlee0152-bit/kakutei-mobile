@@ -129,6 +129,7 @@ main{max-width:1180px;margin:auto;padding:24px 16px 64px}
 .eacts{display:grid;gap:10px}
 @media(min-width:600px){.eacts{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}}
 
+.back{justify-self:center;min-width:12em}
 .small{max-width:440px}
 .small p{margin:0;color:var(--sub)}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:40;background:var(--black);color:#fff;padding:12px 20px;border-radius:14px;font-size:14px;max-width:calc(100vw - 32px);animation:fade .25s ease}
@@ -223,6 +224,7 @@ footer a{color:var(--sub)}
       <button class="btn pri big" id="dl"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>ダウンロード</button>
       <button class="btn big" id="copy">CSVをコピー</button>
     </div>
+    <button class="btn back" data-close>戻る</button>
   </div>
 </div>
 

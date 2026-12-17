@@ -1,4 +1,5 @@
 import base64
+import csv
 import hashlib
 import html
 import io
@@ -480,11 +481,6 @@ _PRO_THEME_CSS = """
     [class*="st-key-pro_save_group"] > [data-testid="stVerticalBlock"] {
         gap: 0.3rem !important;
     }
-    /* 体験の出力：保存ボタン〜会計ソフトの選択までの4つの間を詰める
-       （ONLEE 2026-12-17 の指定。並び・文言・ボタンは変えない）。 */
-    [class*="st-key-pro_guest_output_tight"] > [data-testid="stVerticalBlock"] {
-        gap: 0.3rem !important;
-    }
     .pro-status .un-member-badge {
         flex: 0 0 auto;
         padding: 2px 8px;
@@ -692,37 +688,6 @@ _PRO_THEME_CSS = """
         margin: 0 4px 12px;
     }
     .pro-first-intro .free-foot { text-align: center; margin-top: 0; }
-    /* 登録なし体験のサンプルレシート（2026-12-17） */
-    .pro-guest-receipt {
-        background: #FFFFFF;
-        border: 1px dashed #B9AE9C;
-        border-radius: 6px;
-        padding: 14px 18px;
-        margin: 4px auto 12px;
-        max-width: 300px;
-        color: #221E19;
-        font-size: 0.92rem;
-        line-height: 1.7;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-    }
-    .pro-guest-receipt-store { text-align: center; font-weight: 800; font-size: 1rem; }
-    .pro-guest-receipt-date { text-align: center; color: #5A5248; margin-bottom: 6px; }
-    .pro-guest-receipt-row { display: flex; justify-content: space-between; gap: 12px; }
-    .pro-guest-receipt-total {
-        border-top: 1px solid #D8CFC0;
-        margin-top: 4px;
-        padding-top: 4px;
-        font-weight: 800;
-    }
-    .pro-guest-result {
-        width: 100%; border-collapse: collapse; margin: 0.4rem 0 0.8rem;
-        font-size: 0.98rem;
-    }
-    .pro-guest-result th, .pro-guest-result td {
-        text-align: left; padding: 0.45rem 0.6rem;
-        border-bottom: 1px solid #e3ddd2; vertical-align: top;
-    }
-    .pro-guest-result th { width: 38%; color: #6b655b; font-weight: 600; white-space: nowrap; }
     .pro-entry-heading {
         font-size: 1.15rem;
         font-weight: 800;
@@ -3688,28 +3653,6 @@ GUEST_SAMPLE_RECEIPT = {
 # 自分のレシートを実際に読み取れる回数（このブラウザのセッションごと）。
 # 登録なしで AI 読み取りを使い放題にしないための上限。
 GUEST_OWN_READ_LIMIT = 3
-GUEST_RESULT_FIELDS = (
-    "日付",
-    "取引先・店名",
-    "勘定科目",
-    "税込金額",
-    "消費税額",
-    "支払方法",
-    "摘要・品目",
-)
-
-
-def _guest_sample_receipt_html() -> str:
-    """サンプルレシートの絵（行頭インデントなし＝コードブロック化を防ぐ）。"""
-    return """<div class="pro-guest-receipt">
-<div class="pro-guest-receipt-store">サンプル文具店</div>
-<div class="pro-guest-receipt-date">2026年12月9日</div>
-<div class="pro-guest-receipt-row"><span>ボールペン</span><span>¥480</span></div>
-<div class="pro-guest-receipt-row"><span>ノート</span><span>¥800</span></div>
-<div class="pro-guest-receipt-row pro-guest-receipt-total"><span>合計</span><span>¥1,280</span></div>
-<div class="pro-guest-receipt-row"><span>（内消費税等 10%）</span><span>¥116</span></div>
-<div class="pro-guest-receipt-row"><span>お支払い</span><span>現金</span></div>
-</div>"""
 
 
 GUEST_IMAGE_MAX_PX = 1200
@@ -3755,25 +3698,6 @@ def _guest_light_image(raw: bytes):
         return buf.getvalue(), "image/jpeg"
     except Exception:
         return raw, None
-
-
-def _guest_result_table_html(record: dict) -> str:
-    """読み取り結果の表（ツールバーの出ない、ただの HTML 表）。
-
-    st.dataframe だと右上にツールバー（表示・ダウンロード・検索・全画面）が
-    出て、そのダウンロードで表だけの CSV が落ちる。体験では自前の保存
-    ボタンだけにする（2026-12-17 ONLEE 指摘：役割が分からないので無くす）。
-    """
-    rows = []
-    for col in GUEST_RESULT_FIELDS:
-        if col in ("税込金額", "消費税額"):
-            value = f"¥{parse_yen(record.get(col)):,}"
-        else:
-            value = str(record.get(col) or "")
-        rows.append(
-            f"<tr><th>{html.escape(col)}</th><td>{html.escape(value)}</td></tr>"
-        )
-    return '<table class="pro-guest-result">' + "".join(rows) + "</table>"
 
 
 def _guest_read_own_receipt(uploaded_file) -> None:
@@ -3830,188 +3754,241 @@ def _guest_read_own_receipt(uploaded_file) -> None:
     }
 
 
+# 登録なし体験の画面（components/pro_trial）。2026-12-18 ONLEE 指示：
+# 新しい体験画面で、撮影もサンプルも同じ画面の中で読み取りまで進める。
+_PRO_TRIAL_COMPONENT = None
+_PRO_TRIAL_COMPONENT_TRIED = False
+# 画面から届く画像の上限（8MB を超える写真は画面側で縮めてから送る）。
+GUEST_UPLOAD_MAX_BYTES = 12 * 1024 * 1024
+GUEST_TRIAL_PAYMENTS = ("現金", "クレジットカード", "電子マネー・QR", "振込", "不明")
+GUEST_TRIAL_EDIT_FIELDS = (
+    "日付",
+    "取引先・店名",
+    "勘定科目",
+    "税込金額",
+    "税率(%)",
+    "消費税額",
+    "インボイス番号",
+    "支払方法",
+    "摘要・品目",
+)
+
+
+def _pro_trial_component():
+    """登録なし体験の画面部品。読めなければ None。"""
+    global _PRO_TRIAL_COMPONENT, _PRO_TRIAL_COMPONENT_TRIED
+    if _PRO_TRIAL_COMPONENT_TRIED:
+        return _PRO_TRIAL_COMPONENT
+    _PRO_TRIAL_COMPONENT_TRIED = True
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "components", "pro_trial")
+    if not os.path.isfile(os.path.join(path, "index.html")):
+        return None
+    try:
+        _PRO_TRIAL_COMPONENT = components.declare_component("pro_trial", path=path)
+    except Exception:
+        _PRO_TRIAL_COMPONENT = None
+    return _PRO_TRIAL_COMPONENT
+
+
+class _GuestUpload:
+    """画面から届いた画像を、st.file_uploader の戻り値と同じ形にする。"""
+
+    def __init__(self, data: bytes, name: str, mime: str):
+        self._data = data
+        self.name = name
+        self.type = mime
+
+    def getvalue(self) -> bytes:
+        return self._data
+
+
+def _guest_trial_rows() -> list:
+    rows = st.session_state.get("_pro_trial_rows")
+    if not isinstance(rows, list):
+        rows = []
+        st.session_state["_pro_trial_rows"] = rows
+    return rows
+
+
+def _guest_trial_add(record: dict, image, source: str) -> None:
+    rows = _guest_trial_rows()
+    rows.append({"record": record, "image": image, "source": source})
+    st.session_state["_pro_trial_rev"] = int(st.session_state.get("_pro_trial_rev", 0)) + 1
+
+
+def _guest_trial_edit(idx, record) -> None:
+    """画面で直した値を行に入れる（決めた欄だけ・金額は整数）。"""
+    rows = _guest_trial_rows()
+    if not isinstance(record, dict) or not isinstance(idx, int) or not 0 <= idx < len(rows):
+        return
+    target = rows[idx]["record"]
+    for col in GUEST_TRIAL_EDIT_FIELDS:
+        if col not in record:
+            continue
+        value = record.get(col)
+        if col in ("税込金額", "消費税額"):
+            target[col] = parse_yen(value)
+        elif col == "税率(%)":
+            try:
+                target[col] = int(float(value))
+            except (TypeError, ValueError):
+                pass
+        else:
+            target[col] = str(value or "")[:200]
+
+
+def _guest_trial_handle(event) -> None:
+    """画面からの操作を 1 回だけ処理する（同じ id は二度処理しない）。"""
+    if not isinstance(event, dict):
+        return
+    event_id = str(event.get("id") or "")
+    if not event_id or event_id == st.session_state.get("_pro_trial_done"):
+        return
+    st.session_state["_pro_trial_done"] = event_id
+    ack = {"id": event_id, "error": ""}
+    kind = event.get("kind")
+    if kind == "sample":
+        _guest_trial_add(receipt_to_record(GUEST_SAMPLE_RECEIPT), None, "sample")
+        st.session_state["_pro_guest_clicks"] = (
+            int(st.session_state.get("_pro_guest_clicks", 0)) + 1
+        )
+    elif kind == "read":
+        if int(st.session_state.get("_pro_guest_reads", 0)) >= GUEST_OWN_READ_LIMIT:
+            ack["error"] = "limit"
+        else:
+            try:
+                raw = base64.b64decode(str(event.get("b64") or ""), validate=False)
+            except Exception:
+                raw = b""
+            if len(raw) > GUEST_UPLOAD_MAX_BYTES:
+                ack["error"] = "画像が大きすぎます。もう一度撮るか、小さい画像を選んでください。"
+            else:
+                st.session_state.pop("_pro_guest_error", None)
+                st.session_state.pop("_pro_guest_record", None)
+                # 読み取りは従来の体験と同じ関数（回数を先に数える・保存しない）。
+                _guest_read_own_receipt(
+                    _GuestUpload(raw, str(event.get("name") or ""), str(event.get("type") or ""))
+                )
+                error = st.session_state.pop("_pro_guest_error", "")
+                record = st.session_state.pop("_pro_guest_record", None)
+                image = st.session_state.pop("_pro_guest_image", None)
+                if error or not record:
+                    ack["error"] = error or "読み取れませんでした。サンプルでお試しください。"
+                else:
+                    _guest_trial_add(record, image, "own")
+    elif kind == "edit":
+        _guest_trial_edit(event.get("idx"), event.get("record"))
+    elif kind in ("signup", "login"):
+        st.session_state["_pro_entry_view"] = kind
+    st.session_state["_pro_trial_ack"] = ack
+    st.rerun()
+
+
+def _guest_image_name(record: dict, num: int, ext: str) -> str:
+    day = (record.get("日付") or datetime.now().strftime("%Y-%m-%d")).replace("-", "")
+    return f"{day}_{num:03d}.{ext}"
+
+
+def _guest_trial_file(data: bytes, name: str, mime: str, encoding: str = "utf-8-sig") -> dict:
+    """書き出し 1 つ分（保存用の中身と、画面の表で見せる行）。"""
+    item = {"name": name, "mime": mime, "b64": base64.b64encode(data).decode("ascii")}
+    if mime == "text/csv":
+        try:
+            text = data.decode(encoding)
+        except UnicodeDecodeError:
+            text = data.decode("cp932", errors="replace")
+        item["text"] = text
+        item["rows"] = [list(r) for r in csv.reader(io.StringIO(text.lstrip("\ufeff")))][:60]
+    return item
+
+
+def _guest_trial_exports(rows: list) -> dict:
+    """本番の出力と同じ部品で、体験の書き出しを作る。
+
+    明細CSV（build_detail_csv）・会計ソフト用CSV（build_journal_csv）。
+    撮った写真があるときは、本番の ZIP と同じ中身（明細CSV＋勘定科目別集計CSV
+    ＋receipts/ の画像）も作る。画面の「画像もZIPに同梱する」がオンならこちらを保存する。
+    """
+    if not rows:
+        return {}
+    stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    records = []
+    images = []
+    for num, row in enumerate(rows, start=1):
+        record = dict(row["record"])
+        image = row.get("image") or {}
+        if image.get("bytes"):
+            image_name = _guest_image_name(record, num, image.get("ext") or "jpg")
+            record["画像ファイル名"] = image_name
+            images.append((image_name, image["bytes"]))
+        records.append(record)
+    detail_name = f"kakutei_meisai_taiken_{stamp}.csv"
+    detail_bytes = build_detail_csv(records)
+    exports = {"std": _guest_trial_file(detail_bytes, detail_name, "text/csv")}
+    for key, (_label, suffix, _builder) in JOURNAL_CSV_FORMATS.items():
+        exports[key] = _guest_trial_file(
+            build_journal_csv(records, key),
+            f"shiwake_{suffix}_taiken_{stamp}.csv",
+            "text/csv",
+        )
+    if images:
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_STORED) as zf:
+            zf.writestr(detail_name, detail_bytes)
+            zf.writestr(f"kakutei_shuukei_taiken_{stamp}.csv", build_summary_csv(records))
+            for image_name, data in images:
+                zf.writestr(f"receipts/{image_name}", data)
+        exports["zip"] = _guest_trial_file(
+            zbuf.getvalue(), f"kakutei_set_taiken_{stamp}.zip", "application/zip"
+        )
+    return exports
+
+
+def _guest_trial_rows_for_screen(rows: list) -> list:
+    out = []
+    for row in rows:
+        image = row.get("image") or {}
+        src = ""
+        if image.get("mime") in ("image/jpeg", "image/png") and image.get("bytes"):
+            src = f"data:{image['mime']};base64," + base64.b64encode(image["bytes"]).decode("ascii")
+        out.append({"record": row["record"], "image": src, "source": row.get("source", "")})
+    return out
+
+
 def _render_pro_guest_demo() -> None:
-    """登録なし体験：実際に 撮影 → 読み取り → 出力（CSV）まで試す。
+    """登録なし体験：撮影 → 読み取り → 出力（CSV・ZIP）を一つの画面で試す。
 
     テスター指摘（2026-12-12）：体験してから登録したい。
     ONLEE 指摘（2026-12-17）：体験が説明だけで、実際に撮れない。
-    → サンプルレシートなら AI を使わず本番と同じ変換・CSV を通し、
-      自分のレシートは本番と同じ AI で GUEST_OWN_READ_LIMIT 回まで読み取る。
+    ONLEE 指示（2026-12-18）：新しい体験画面に置き換え、撮影もサンプルも
+    同じ画面の中で読み取りまで進める（別ページへ移らない）。
+    → 画面は components/pro_trial。読み取りはこのアプリ（サーバー）で行い、
+      サンプルは AI を使わず本番と同じ変換・CSV を通し、自分のレシートは
+      本番と同じ AI で GUEST_OWN_READ_LIMIT 回まで読み取る（回数はこのセッションで数える）。
     どちらも記録・クラウド・月の件数には入れず、保存はされません。
     """
-    st.markdown('<div class="pro-entry-heading">登録なし体験</div>', unsafe_allow_html=True)
-    st.caption("ここで試したレシートと読み取り結果は、どこにも保存はされません。")
-    record = st.session_state.get("_pro_guest_record")
-    reads = int(st.session_state.get("_pro_guest_reads", 0))
-    left = max(0, GUEST_OWN_READ_LIMIT - reads)
-
-    if not record:
-        st.markdown(_step_label(1, "撮影"), unsafe_allow_html=True)
-        st.markdown(_guest_sample_receipt_html(), unsafe_allow_html=True)
-        if st.button(
-            "このサンプルを読み取る",
-            key="pro_guest_read_sample",
-            type="primary",
-            width="stretch",
-        ):
-            st.session_state["_pro_guest_record"] = receipt_to_record(
-                GUEST_SAMPLE_RECEIPT
-            )
-            st.session_state["_pro_guest_source"] = "sample"
-            st.session_state.pop("_pro_guest_image", None)
-            st.session_state["_pro_guest_clicks"] = (
-                int(st.session_state.get("_pro_guest_clicks", 0)) + 1
-            )
+    component = _pro_trial_component()
+    rows = _guest_trial_rows()
+    if component is None:
+        st.warning("体験の画面を開けませんでした。少し待ってから開き直してください。")
+        if st.button("ログインへ戻る", key="pro_guest_to_login", width="stretch"):
+            st.session_state["_pro_entry_view"] = "login"
             st.rerun()
-        st.markdown(
-            '<div class="pro-entry-divider"><span>自分のレシートで試す</span></div>',
-            unsafe_allow_html=True,
-        )
-        guest_error = st.session_state.pop("_pro_guest_error", "")
-        if guest_error:
-            st.warning(guest_error)
-        if left > 0:
-            st.caption(
-                f"手元のレシートを撮ると、実際に読み取ります（あと{left}回まで・保存はされません）。"
-            )
-            # 本番の「1 撮影」と同じ部品・同じ見た目にする（2026-12-17 ONLEE 指摘：
-            # 体験なら「撮影」ボタンで背面カメラがすぐ開くほうがらしい）。
-            # key の頭（cam_up_ / up_）で apply_camera_capture_preference が
-            # 撮影欄に capture="environment" を付け、CSS が「撮影」（濃い塗り）と
-            # 「画像・PDFを選択」（白）のボタンにする。
-            apply_camera_capture_preference()
-            guest_cam = st.file_uploader(
-                "撮影",
-                type=["jpg", "jpeg", "png", "webp", "heic"],
-                accept_multiple_files=False,
-                key=f"cam_up_guest_{reads}",
-                label_visibility="collapsed",
-            )
-            guest_pick = st.file_uploader(
-                "画像・PDFを選択",
-                type=["jpg", "jpeg", "png", "webp", "heic", "pdf"],
-                accept_multiple_files=False,
-                key=f"up_guest_{reads}",
-                label_visibility="collapsed",
-            )
-            guest_file = guest_cam if guest_cam is not None else guest_pick
-            if guest_file is not None:
-                with st.spinner("読み取り中…"):
-                    _guest_read_own_receipt(guest_file)
-                st.rerun()
-        else:
-            st.caption(
-                "登録なしで読み取れる回数を使い切りました。続きは無料の会員登録（FREE 月"
-                f"{FREE_MONTHLY_LIMIT}件まで）でどうぞ。"
-            )
-    else:
-        st.markdown(_step_label(2, "読み取り"), unsafe_allow_html=True)
-        st.caption(
-            "サンプルレシートの読み取り結果です。"
-            if st.session_state.get("_pro_guest_source") == "sample"
-            else "あなたのレシートの読み取り結果です（保存はされません）。"
-        )
-        guest_image = st.session_state.get("_pro_guest_image") or {}
-        if guest_image.get("mime") in ("image/jpeg", "image/png"):
-            st.image(guest_image["bytes"], width=220)
-        st.markdown(_guest_result_table_html(record), unsafe_allow_html=True)
-        if record.get("要確認"):
-            st.caption("勘定科目は自信が低いため、登録後の画面では「要確認」の印が付きます。")
-
-        st.markdown(_step_label(3, "出力"), unsafe_allow_html=True)
-        # 出力は本番の出力画面と同じ並び・同じ文言にする（2026-12-17 ONLEE：
-        # 本番は「画像もZIPに同梱する」のオン／オフで、オンなら写真入りの
-        # ZIP、オフなら CSV だけ。体験だけの独自ボタンは作らない）。
-        # 違いは、体験では写真を撮った後でも同梱を切り替えられる点だけ。
-        stamp = datetime.now().strftime("%Y%m%d_%H%M")
-        guest_keep_images = st.toggle(
-            "画像もZIPに同梱する",
-            value=True,
-            key="pro_guest_keep_images",
-            help="撮影・選択した画像を ZIP にまとめて保存します。画像はこの画面にだけ保持されます。",
-        )
-        detail_name = f"kakutei_meisai_taiken_{stamp}.csv"
-        detail_bytes = build_detail_csv([record])
-        zip_shown = False
-        share_html = ""
-        if guest_keep_images and guest_image.get("bytes"):
-            image_name = (
-                f"{(record.get('日付') or datetime.now().strftime('%Y-%m-%d')).replace('-', '')}"
-                f"_001.{guest_image['ext']}"
-            )
-            zbuf = io.BytesIO()
-            with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_STORED) as zf:
-                # 本番の ZIP と同じ中身（明細CSV＋勘定科目別集計CSV＋画像）。
-                zf.writestr(detail_name, detail_bytes)
-                zf.writestr(f"kakutei_shuukei_taiken_{stamp}.csv", build_summary_csv([record]))
-                zf.writestr(f"receipts/{image_name}", guest_image["bytes"])
-            share_html = build_share_button(
-                zbuf.getvalue(),
-                f"kakutei_set_taiken_{stamp}.zip",
-                "application/zip",
-                label="明細（ZIP）を共有・保存",
-            )
-            zip_shown = bool(share_html)
-        if not share_html:
-            share_html = build_share_button(
-                detail_bytes,
-                detail_name,
-                "text/csv",
-                label="明細CSVを共有・保存",
-            )
-        # 保存ボタン〜会計ソフトの選択までの間だけを詰める（ONLEE 2026-12-17）。
-        with st.container(key="pro_guest_output_tight"):
-            if share_html:
-                components.html(share_html, height=54)
-                _help_expander("保存方法について", ios_download_note(zip_file=zip_shown))
-
-            st.markdown("**会計ソフト用CSV（仕訳）**")
-            _help_expander(
-                "会計ソフト用CSVについて",
-                "お使いの会計ソフトを選ぶと、そのソフトの仕訳インポート形式で"
-                "「会計ソフト用CSVを共有・保存」から保存できます。相手勘定科目は支払方法から自動で入れています"
-                "（現金→現金／クレジットカード→未払金／振込→普通預金など）。",
-            )
-            journal_format = st.radio(
-                "会計ソフト",
-                options=list(JOURNAL_CSV_FORMATS.keys()),
-                format_func=lambda key: JOURNAL_CSV_FORMATS[key][0],
-                horizontal=True,
-                key="pro_guest_journal_format",
-            )
-        journal_suffix = JOURNAL_CSV_FORMATS[journal_format][1]
-        journal_bytes = build_journal_csv([record], journal_format)
-        journal_html = build_share_button(
-            journal_bytes,
-            f"shiwake_{journal_suffix}_taiken_{stamp}.csv",
-            "text/csv",
-            label="会計ソフト用CSVを共有・保存",
-        )
-        if journal_html:
-            components.html(journal_html, height=54)
-        if st.button("別のレシートで試す", key="pro_guest_again", width="stretch"):
-            st.session_state.pop("_pro_guest_record", None)
-            st.session_state.pop("_pro_guest_source", None)
-            st.session_state.pop("_pro_guest_image", None)
-            st.session_state["_pro_guest_clicks"] = (
-                int(st.session_state.get("_pro_guest_clicks", 0)) + 1
-            )
-            st.rerun()
-        st.info(
-            f"自分のレシートを毎月まとめて記録するなら、無料の会員登録（FREE 月{FREE_MONTHLY_LIMIT}件まで）でどうぞ。"
-        )
-
-    if st.button(
-        f"FREE 月{FREE_MONTHLY_LIMIT}件まで 新規会員登録",
-        key="pro_guest_to_signup",
-        type="primary" if record else "secondary",
-        width="stretch",
-    ):
-        st.session_state["_pro_entry_view"] = "signup"
-        st.rerun()
-    if st.button("ログインへ戻る", key="pro_guest_to_login", width="stretch"):
-        st.session_state["_pro_entry_view"] = "login"
-        st.rerun()
+        return
+    event = component(
+        rows=_guest_trial_rows_for_screen(rows),
+        rev=int(st.session_state.get("_pro_trial_rev", 0)),
+        reads=int(st.session_state.get("_pro_guest_reads", 0)),
+        limit=GUEST_OWN_READ_LIMIT,
+        free_limit=FREE_MONTHLY_LIMIT,
+        categories=list(ACCOUNT_CATEGORIES),
+        payments=list(GUEST_TRIAL_PAYMENTS),
+        exports=_guest_trial_exports(rows),
+        ack=st.session_state.get("_pro_trial_ack") or {},
+        key="pro_trial",
+        default=None,
+    )
+    _guest_trial_handle(event)
 
 
 def render_free_entry() -> None:
@@ -4032,7 +4009,10 @@ def render_free_entry() -> None:
         else '<div class="pro-photo-brand">確定申告 × UN</div>'
         '<div class="pro-photo-title">レシー撮る</div>'
     )
-    if _entry_logo:
+    # 登録なし体験は画面の上に自前のロゴ・ログインがあるので、大きいロゴは出さない。
+    if st.session_state.get("_pro_entry_view") == "guest":
+        pass
+    elif _entry_logo:
         st.markdown(_entry_logo, unsafe_allow_html=True)
     else:
         st.markdown(
@@ -4168,6 +4148,10 @@ def render_free_entry() -> None:
                 st.session_state.pop("_pro_guest_record", None)
                 st.session_state.pop("_pro_guest_source", None)
                 st.session_state.pop("_pro_guest_image", None)
+                st.session_state.pop("_pro_trial_rows", None)
+                st.session_state["_pro_trial_rev"] = (
+                    int(st.session_state.get("_pro_trial_rev", 0)) + 1
+                )
                 st.rerun()
             if st.button(
                 f"FREE 月{FREE_MONTHLY_LIMIT}件まで 新規会員登録",

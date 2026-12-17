@@ -1,16 +1,26 @@
-"""レシー撮るの登録なし体験：実際に 撮影→読み取り→出力 まで試せる（2026-12-17）。
+"""レシー撮るの登録なし体験：撮影→読み取り→出力 を一つの画面で試せる。
 
-ONLEE 指摘「登録なしで体験に入ったのに、撮るがなく説明だけ」への対応。
+2026-12-17 ONLEE 指摘「登録なしで体験に入ったのに、撮るがなく説明だけ」への対応。
+2026-12-18 ONLEE 指示：新しい体験画面（components/pro_trial）に置き換え、
+撮影もサンプルも同じ画面の中で読み取りまで進める。
 """
 
 import ast
+import base64
+import csv
+import io
 import re
+import zipfile
+from datetime import datetime
 from pathlib import Path
 
+from un_common import build_detail_csv, build_summary_csv, parse_yen
 from un_receipt import JOURNAL_CSV_FORMATS, build_journal_csv, receipt_to_record
 
 ROOT = Path(__file__).resolve().parent.parent
 PRO = (ROOT / "kakutei_pro.py").read_text(encoding="utf-8")
+TRIAL = (ROOT / "components" / "pro_trial" / "index.html").read_text(encoding="utf-8")
+SAMPLE_SVG = (ROOT / "components" / "pro_trial" / "img" / "receipt.svg").read_text(encoding="utf-8")
 
 
 def _fn(name: str, next_name: str) -> str:
@@ -20,6 +30,15 @@ def _fn(name: str, next_name: str) -> str:
 def _sample() -> dict:
     m = re.search(r"GUEST_SAMPLE_RECEIPT = (\{.*?\n\})", PRO, re.S)
     return ast.literal_eval(m.group(1))
+
+
+def _demo() -> str:
+    return _fn("_render_pro_guest_demo", "render_free_entry")
+
+
+def _trial_py() -> str:
+    """体験の Python 側（画面部品の読み込み〜描画）。"""
+    return PRO[PRO.index("def _pro_trial_component") : PRO.index("def render_free_entry")]
 
 
 def test_sample_goes_through_real_record_and_csv_builders():
@@ -32,139 +51,128 @@ def test_sample_goes_through_real_record_and_csv_builders():
 
 
 def test_sample_picture_matches_sample_data():
-    pic = _fn("_guest_sample_receipt_html", "_guest_read_own_receipt")
-    for text in ("サンプル文具店", "¥1,280", "¥116", "現金"):
-        assert text in pic
-    assert '\n    <div' not in pic  # Markdown のコードブロック化を防ぐ
+    for text in ("サンプル文具店", "¥1,280", "¥116", "現金", "2026/12/09", "¥480", "¥800"):
+        assert text in SAMPLE_SVG
+    # 実在しそうな店名・登録番号は使わない
+    assert "カトウ" not in SAMPLE_SVG and "T1234" not in SAMPLE_SVG
 
 
-def test_demo_has_capture_read_and_export_steps():
-    demo = _fn("_render_pro_guest_demo", "render_free_entry")
-    for num, word in ((1, "撮影"), (2, "読み取り"), (3, "出力")):
-        assert f'_step_label({num}, "{word}")' in demo
-    assert '"このサンプルを読み取る"' in demo
-    assert "st.file_uploader(" in demo
-    assert "build_detail_csv([record])" in demo
-    assert "build_journal_csv([record], journal_format)" in demo
+def test_guest_view_uses_the_new_trial_screen():
+    demo = _demo()
+    assert "_pro_trial_component()" in demo
+    assert 'key="pro_trial"' in demo
+    assert "_guest_trial_handle(event)" in demo
+    assert 'declare_component("pro_trial", path=path)' in PRO
+    # 大きいロゴは体験画面では出さない（画面に自前のロゴがある）
+    entry = PRO[PRO.index("def render_free_entry") :]
+    assert 'st.session_state.get("_pro_entry_view") == "guest"' in entry[: entry.index("_entry_logo, unsafe_allow_html")]
+
+
+def test_capture_sample_and_read_happen_on_the_same_screen():
+    # 撮影はその場で背面カメラ、サンプルも同じ画面で読み取る（別ページへ移らない）。
+    assert 'id="camIn" accept="image/*" capture="environment"' in TRIAL
+    assert 'id="pickIn"' in TRIAL and "画像・PDFを選ぶ" in TRIAL
+    assert "waitFor('sample'" in TRIAL
+    assert "waitFor('read', {name: sendName, type: sendType, b64: b64}" in TRIAL
+    for gone in ("onrender.com", "アプリで撮る", "window.claude", "../../"):
+        assert gone not in TRIAL
+    handle = _fn("_guest_trial_handle", "_guest_image_name")
+    assert 'kind == "sample"' in handle and 'kind == "read"' in handle
+    assert "receipt_to_record(GUEST_SAMPLE_RECEIPT)" in handle
+    assert "_guest_read_own_receipt(" in handle
+
+
+def test_each_screen_event_is_handled_once():
+    handle = _fn("_guest_trial_handle", "_guest_image_name")
+    assert 'event_id == st.session_state.get("_pro_trial_done")' in handle
+    assert handle.index('st.session_state["_pro_trial_done"] = event_id') < handle.index('kind = event.get("kind")')
 
 
 def test_guest_never_touches_records_cloud_or_monthly_count():
-    own = _fn("_guest_read_own_receipt", "_render_pro_guest_demo")
-    demo = _fn("_render_pro_guest_demo", "render_free_entry")
-    for forbidden in ('st.session_state["records"]', "remember_monthly_use", "sync_records_to_un", "_register_prepared"):
-        assert forbidden not in own and forbidden not in demo
+    own = _fn("_guest_read_own_receipt", "_pro_trial_component")
+    trial = _trial_py()
+    for forbidden in ('st.session_state["records"]', "remember_monthly_use", "sync_records_to_un", "_register_prepared",
+                      "saved_images", "upload_receipt_image"):
+        assert forbidden not in own and forbidden not in trial
 
 
-def test_own_receipt_reads_are_capped():
-    demo = _fn("_render_pro_guest_demo", "render_free_entry")
+def test_own_receipt_reads_are_capped_on_the_server():
     assert "GUEST_OWN_READ_LIMIT = 3" in PRO
-    assert "if left > 0:" in demo
-    own = _fn("_guest_read_own_receipt", "_render_pro_guest_demo")
+    own = _fn("_guest_read_own_receipt", "_pro_trial_component")
     # 失敗しても1回に数える（何度も AI を呼べないように）
     assert own.index('"_pro_guest_reads"') < own.index("analyze_receipt_bytes(")
+    handle = _fn("_guest_trial_handle", "_guest_image_name")
+    assert handle.index(">= GUEST_OWN_READ_LIMIT") < handle.index("_guest_read_own_receipt(")
+    # AI のキーは画面に渡さない
+    assert 'get_secret("GEMINI_API_KEY")' in own
+    assert "GEMINI" not in _demo() and "GEMINI" not in TRIAL
 
 
-def test_own_receipt_uses_the_same_camera_button_as_the_app():
-    # 体験でも本番と同じ「撮影」ボタン（背面カメラが直接開く）と、
-    # 控えめな「画像・PDFを選択」を出す（2026-12-17 ONLEE 指摘）。
-    demo = _fn("_render_pro_guest_demo", "render_free_entry")
-    assert "apply_camera_capture_preference()" in demo
-    assert 'key=f"cam_up_guest_{reads}"' in demo
-    assert 'key=f"up_guest_{reads}"' in demo
-    assert demo.index('"cam_up_guest_') < demo.index('"up_guest_')
-    capture = _fn("apply_camera_capture_preference", "_step_label")
-    assert 'key.indexOf("cam_up_") === 0' in capture
-    assert 'inp.setAttribute("capture", "environment")' in capture
-    # 1回の読み取りでどちらの欄も新しくする（同じ写真を二重に読まない）
-    assert demo.count("{reads}") == 2
+def _exports_fn():
+    ns = {
+        "base64": base64, "csv": csv, "io": io, "zipfile": zipfile, "datetime": datetime,
+        "build_detail_csv": build_detail_csv, "build_summary_csv": build_summary_csv,
+        "build_journal_csv": build_journal_csv, "JOURNAL_CSV_FORMATS": JOURNAL_CSV_FORMATS,
+    }
+    exec(_fn("_guest_image_name", "_guest_trial_rows_for_screen"), ns)
+    return ns["_guest_trial_exports"]
 
 
-def test_own_shot_can_be_saved_with_csv_but_never_on_the_server():
-    # 撮ったレシート画像は CSV と一緒に ZIP で手元へ保存できる（2026-12-17
-    # ONLEE 指摘）。置き場所はこの画面のセッション（メモリ）だけ。
-    own = _fn("_guest_read_own_receipt", "_render_pro_guest_demo")
-    demo = _fn("_render_pro_guest_demo", "render_free_entry")
-    assert 'st.session_state["_pro_guest_image"] = {' in own
-    assert 'zf.writestr(f"receipts/{image_name}", guest_image["bytes"])' in demo
-    assert '"application/zip"' in demo
-    for forbidden in ("saved_images", "sync_records_to_un", "upload_receipt_image"):
-        assert forbidden not in own and forbidden not in demo
-    # サンプルや「別のレシートで試す」では前の画像を残さない
-    assert demo.count('st.session_state.pop("_pro_guest_image", None)') == 2
+def test_exports_are_built_with_the_real_app_builders():
+    rec = receipt_to_record(_sample())
+    out = _exports_fn()([{"record": rec, "image": None, "source": "sample"}])
+    assert set(out) == {"std", "freee", "mf", "yayoi"}  # 写真が無ければ ZIP は作らない
+    assert base64.b64decode(out["std"]["b64"]) == build_detail_csv([dict(rec)])
+    for key in JOURNAL_CSV_FORMATS:
+        assert base64.b64decode(out[key]["b64"]) == build_journal_csv([dict(rec)], key)
+        assert out[key]["rows"][0]  # 画面の表に見出し行がある
+    assert out["std"]["name"].startswith("kakutei_meisai_taiken_")
 
 
-def test_output_mirrors_the_real_app_export():
-    # 2026-12-17 ONLEE：本番は「画像もZIPに同梱する」のオン／オフで、オンなら
-    # 写真入り ZIP、オフなら CSV だけ。体験も同じ並び・同じ文言にし、
-    # 体験だけの独自ボタンは置かない。
-    demo = _fn("_render_pro_guest_demo", "render_free_entry")
-    order = [
-        '"画像もZIPに同梱する"',
-        'label="明細（ZIP）を共有・保存"',
-        'label="明細CSVを共有・保存"',
-        '_help_expander("保存方法について"',
-        '"**会計ソフト用CSV（仕訳）**"',
-        '"会計ソフト用CSVについて"',
-        'key="pro_guest_journal_format"',
-        'label="会計ソフト用CSVを共有・保存"',
-    ]
-    idx = [demo.index(t) for t in order]
-    assert idx == sorted(idx)
-    for invented in ("写真とCSVをまとめて保存", "写真だけ保存", "CSVだけ保存", "build_multi_share_button"):
-        assert invented not in demo
-    # 本番と同じ ZIP の中身（明細CSV＋集計CSV＋画像）
-    assert 'build_summary_csv([record])' in demo
-    # 本番の出力画面の文言と一致していること
-    for text in (
-        "明細（ZIP）を共有・保存",
-        "**会計ソフト用CSV（仕訳）**",
-        "相手勘定科目は支払方法から自動で入れています",
-    ):
-        assert PRO.count(text) >= 2
+def test_own_photo_goes_into_the_zip_with_both_csvs():
+    rec = receipt_to_record(_sample())
+    image = {"bytes": b"\xff\xd8jpeg", "ext": "jpg", "mime": "image/jpeg"}
+    out = _exports_fn()([{"record": rec, "image": image, "source": "own"}])
+    data = base64.b64decode(out["zip"]["b64"])
+    names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+    assert "receipts/20261209_001.jpg" in names
+    assert any(n.startswith("kakutei_meisai_taiken_") for n in names)
+    assert any(n.startswith("kakutei_shuukei_taiken_") for n in names)
+    assert out["zip"]["mime"] == "application/zip"
+    # 明細CSVの画像ファイル名列にも入る（本番と同じ）
+    assert "20261209_001.jpg" in base64.b64decode(out["std"]["b64"]).decode("utf-8-sig")
+    # 画面の行（rec）は書き換えない
+    assert rec["画像ファイル名"] == ""
 
 
-def test_only_the_four_marked_gaps_are_tightened():
-    """ONLEE 2026-12-17：保存ボタン→保存方法について→会計ソフト用CSV（仕訳）
-    →会計ソフト用CSVについて→会計ソフト の4か所だけ詰める。"""
-    demo = _fn("_render_pro_guest_demo", "render_free_entry")
-    start = demo.index('with st.container(key="pro_guest_output_tight"):')
-    tight_end = demo.index("journal_suffix = JOURNAL_CSV_FORMATS", start)
-    tight = demo[start:tight_end]
-    for part in (
-        "components.html(share_html, height=54)",
-        '"保存方法について"',
-        '"**会計ソフト用CSV（仕訳）**"',
-        '"会計ソフト用CSVについて"',
-        'key="pro_guest_journal_format"',
-    ):
-        assert part in tight, part
-    # 同梱スイッチと会計ソフト用CSVのボタンは外（間隔は変えない）
-    assert 'key="pro_guest_keep_images"' not in tight
-    assert 'label="会計ソフト用CSVを共有・保存"' not in tight
-    assert '[class*="st-key-pro_guest_output_tight"] > [data-testid="stVerticalBlock"]' in PRO
-    # 本番の出力画面には使わない
-    real = PRO[PRO.index('key="journal_csv_format"') - 3000 : PRO.index('key="journal_csv_format"')]
-    assert "pro_guest_output_tight" not in real
+def test_export_sheet_mirrors_the_app_and_has_a_way_back():
+    # 本番と同じ「画像もZIPに同梱する」。オンなら写真入り ZIP、オフなら CSV だけ。
+    assert "画像もZIPに同梱する" in TRIAL
+    assert "ex.zip && $('zipOn').checked" in TRIAL
+    # 2026-12-18 ONLEE：エクスポートから戻るボタンが見えない
+    exp = TRIAL[TRIAL.index('id="oExp"') : TRIAL.index('id="oLimit"')]
+    assert '<button class="btn back" data-close>戻る</button>' in exp
+    # iPhone はダウンロードで戻れなくなるので共有シートだけ（build_share_button と同じ）
+    assert "navigator.share({files: [file]})" in TRIAL
+    assert "if (IOS) return;" in TRIAL
 
 
-def test_result_table_has_no_dataframe_toolbar():
-    # st.dataframe の右上ツールバー（表だけの CSV が落ちる）を出さない。
-    demo = _fn("_render_pro_guest_demo", "render_free_entry")
-    assert "st.dataframe(" not in demo
-    assert "_guest_result_table_html(record)" in demo
-    # 店名などはエスケープして表にする（HTML として解釈させない）。
-    import html as _html
+def test_edits_are_kept_to_known_fields_and_numbers():
+    fields = ast.literal_eval(re.search(r"GUEST_TRIAL_EDIT_FIELDS = (\(.*?\n\))", PRO, re.S).group(1))
+    ns = {"st": type("S", (), {"session_state": {}})(), "parse_yen": parse_yen, "GUEST_TRIAL_EDIT_FIELDS": fields}
+    exec(_fn("_guest_trial_rows", "_guest_trial_handle"), ns)
+    ns["st"].session_state["_pro_trial_rows"] = [{"record": receipt_to_record(_sample()), "image": None, "source": "sample"}]
+    ns["_guest_trial_edit"](0, {"税込金額": "1,500", "取引先・店名": "直した店", "要確認": True, "画像ファイル名": "x"})
+    rec = ns["st"].session_state["_pro_trial_rows"][0]["record"]
+    assert rec["税込金額"] == 1500 and rec["取引先・店名"] == "直した店"
+    assert rec["要確認"] is False and rec["画像ファイル名"] == ""
+    ns["_guest_trial_edit"](5, {"税込金額": 1})  # 範囲外は無視
 
-    from un_common import parse_yen
 
-    fields = ast.literal_eval(
-        re.search(r"GUEST_RESULT_FIELDS = (\(.*?\))", PRO, re.S).group(1)
-    )
-    ns = {"html": _html, "GUEST_RESULT_FIELDS": fields, "parse_yen": parse_yen}
-    exec(_fn("_guest_result_table_html", "_guest_read_own_receipt"), ns)
-    out = ns["_guest_result_table_html"]({"取引先・店名": "テスト<b>店</b>", "税込金額": 540})
-    assert "テスト&lt;b&gt;店&lt;/b&gt;" in out and "<b>" not in out
-    assert "¥540" in out
+def test_login_and_signup_go_back_to_the_app_screens():
+    handle = _fn("_guest_trial_handle", "_guest_image_name")
+    assert 'kind in ("signup", "login")' in handle
+    assert "emit('login'" in TRIAL and "emit('signup'" in TRIAL
 
 
 def _light_fn():
@@ -175,7 +183,7 @@ def _light_fn():
     ns = {"io": io, "Image": Image, "ImageOps": ImageOps}
     exec(
         "GUEST_IMAGE_MAX_PX = 1200\nGUEST_IMAGE_QUALITY = 72\n"
-        + _fn("_guest_light_image", "_guest_result_table_html"),
+        + _fn("_guest_light_image", "_guest_read_own_receipt"),
         ns,
     )
     return ns["_guest_light_image"]
@@ -196,7 +204,7 @@ def test_shot_and_picked_photos_are_made_light_before_saving():
 
     from PIL import Image
 
-    own = _fn("_guest_read_own_receipt", "_render_pro_guest_demo")
+    own = _fn("_guest_read_own_receipt", "_pro_trial_component")
     assert "payload, mime = _guest_light_image(raw)" in own
     photo = Image.effect_noise((3024, 4032), 40).convert("RGB")
     raw = _encode(photo, "JPEG", quality=95)

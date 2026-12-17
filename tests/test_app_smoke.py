@@ -1296,20 +1296,18 @@ class UnTabStateTest(_AppSmokeBase):
 
 
 class KakuteiProLoginTest(_AppSmokeBase):
-    def test_guest_trial_reads_sample_and_offers_csv(self):
-        # 登録なし体験で実際に 撮影→読み取り→出力 まで試せる（2026-12-17）。
-        # サンプルは AI を使わず、記録・クラウドには入れない。
+    def test_guest_trial_opens_the_trial_screen(self):
+        # 登録なし体験は components/pro_trial の画面で、撮影・サンプル・出力まで
+        # 同じ画面の中で試す（2026-12-18）。読み取りと書き出しの中身は
+        # tests/test_pro_guest_trial_20261217.py で確かめる。
         at = self.run_app("kakutei_pro.py", {})
         next(b for b in at.button if b.label == "登録なしでまず体験する").click().run()
         self.assertEqual([], list(at.exception))
-        self.assertIn("サンプル文具店", _ui_text(at))
-        next(b for b in at.button if b.label == "このサンプルを読み取る").click().run()
-        self.assertEqual([], list(at.exception))
-        record = at.session_state["_pro_guest_record"]
-        self.assertEqual("サンプル文具店", record["取引先・店名"])
-        self.assertEqual(1280, record["税込金額"])
-        self.assertIn("別のレシートで試す", [b.label for b in at.button])
-        self.assertIn("会計ソフト", [r.label for r in at.radio])
+        self.assertEqual("guest", at.session_state["_pro_entry_view"])
+        self.assertEqual([], at.session_state["_pro_trial_rows"])
+        # 旧体験のボタンは出ない
+        labels = [b.label for b in at.button]
+        self.assertNotIn("このサンプルを読み取る", labels)
 
     def test_free_trial_copy_and_no_internal_diagnostics(self):
         at = self.run_app("kakutei_pro.py", {})
