@@ -104,20 +104,26 @@ class LegalMarkdownTest(unittest.TestCase):
         # Standard 월1,000건 500/5,500엔·체험 없음·즉시 과금·월액 최소 3개월 과금,
         # UN 가입 시 결제수단 등록·처음 2개월 무료·자동과금·해지는 과금일 15일 전까지,
         # 사전 알림, 주소 -401.
+        # 2026-12-17 ONLEE 결정: FREE 월30건, 월액 최소 기간 없음,
+        # UN 처음 1개월(30일) 무료·해지는 과금일 전날까지.
         text = legal_markdown()
-        self.assertIn("FREEで月150件", text)
+        self.assertIn("FREEで月30件", text)
+        self.assertNotIn("月150件", text)
         self.assertIn("Standardは月額 550円", text)
         self.assertIn("月1,000件", text)
-        self.assertIn("最低3か月分の課金", text)
-        self.assertIn("3か月目の期間末日", text)
+        self.assertNotIn("最低3か月", text)
+        self.assertNotIn("3か月目", text)
         self.assertNotIn("1日10件", text)
         self.assertIn("月額 550円", text)
         self.assertIn("年額 5,500円", text)
         self.assertIn("無料体験はなく", text)
         self.assertIn("初回料金が申込時に課金", text)
-        self.assertIn("最初の2ヶ月間は無料", text)
-        self.assertIn("課金日の15日前まで", text)
+        self.assertIn("最初の1ヶ月間（30日間）は無料", text)
+        self.assertNotIn("2ヶ月", text)
+        self.assertIn("課金日の前日まで", text)
+        self.assertNotIn("15日前", text)
         self.assertIn("課金日の7日前", text)
+        self.assertIn("課金日の7日前および3日前", text)  # UN の D-7・D-3
         self.assertIn("東京都中央区新富1-4-5-401", text)
         self.assertIn("03-5542-0152", text)
 

@@ -78,25 +78,22 @@ class RecordingNotifier:
 
 
 class RenderEmailTest(unittest.TestCase):
-    def test_un_deadline_notice_states_charge_amount_deadline_and_cancel(self):
+    def test_un_d7_and_d3_notices_state_charge_amount_day_before_deadline_and_cancel(self):
+        # 2026-12-17：UN の解約期限は課金日の前日。D-15 の「解約期限のお知らせ」は
+        # やめ、D-7 と D-3 の課金予定のお知らせ（同じ文面）に期限を書く。
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
-        notice = notice_schedule(subscription_snapshot(make_sub(charge_at=charge_at)))[0]
-        subject, body = render_notice_email(notice)
-        self.assertIn("解約期限", subject)
-        self.assertIn("2027年01月26日", subject)  # D-15 (JST)
-        self.assertIn("880円（税込）", body)
-        self.assertIn("2027年02月10日", body)  # 課金予定日
-        self.assertIn("解約期限: 2027年01月26日", body)
-        self.assertIn("アカウント・設定", body)
-        self.assertIn("https://un-cashflow.onrender.com", body)
-        self.assertIn("初回課金", body)
-
-    def test_un_reminder_after_deadline_warns_charge_will_occur(self):
-        charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
-        notice = notice_schedule(subscription_snapshot(make_sub(charge_at=charge_at)))[1]
-        subject, body = render_notice_email(notice)
-        self.assertIn("課金予定", subject)
-        self.assertIn("解約期限は 2027年01月26日", body)
+        notices = notice_schedule(subscription_snapshot(make_sub(charge_at=charge_at)))
+        self.assertEqual(len(notices), 2)
+        for notice in notices:
+            subject, body = render_notice_email(notice)
+            self.assertIn("課金予定", subject)
+            self.assertIn("2027年02月10日", subject)
+            self.assertIn("880円（税込）", body)
+            self.assertIn("解約期限は 2027年02月09日", body)  # 課金日の前日（JST）
+            self.assertNotIn("2027年01月26日", body)
+            self.assertIn("アカウント・設定", body)
+            self.assertIn("https://un-cashflow.onrender.com", body)
+            self.assertIn("初回課金", body)
 
     def test_reshitoru_reminder_has_no_minimum_term(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
@@ -120,12 +117,12 @@ class RenderEmailTest(unittest.TestCase):
 class RunNoticeJobTest(unittest.TestCase):
     def test_sends_due_once_and_skips_duplicate_on_rerun(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
-        now = charge_at - timedelta(days=14)  # D-15 を過ぎ、D-7 はまだ
+        now = charge_at - timedelta(days=6)  # D-7 を過ぎた
         store = InMemoryNoticeStore()
         notifier = RecordingNotifier()
         summary = run_notice_job([make_sub(charge_at=charge_at)], notifier, store, now=now)
         self.assertEqual(summary["sent"], 1)
-        self.assertEqual(notifier.sent[0].kind, "cancellation_deadline")
+        self.assertEqual(notifier.sent[0].kind, "charge_reminder")
 
         again = run_notice_job([make_sub(charge_at=charge_at)], notifier, store, now=now)
         self.assertEqual(again["sent"], 0)
@@ -134,15 +131,15 @@ class RunNoticeJobTest(unittest.TestCase):
 
     def test_failed_send_is_retried_next_run(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
-        now = charge_at - timedelta(days=6)  # D-15 と D-7 の両方が due
+        now = charge_at - timedelta(days=6)  # D-7 が due
         store = InMemoryNoticeStore()
         failing = RecordingNotifier(fail=True)
         summary = run_notice_job([make_sub(charge_at=charge_at)], failing, store, now=now)
-        self.assertEqual(summary["failed"], 2)
+        self.assertEqual(summary["failed"], 1)
 
         ok = RecordingNotifier()
         retry = run_notice_job([make_sub(charge_at=charge_at)], ok, store, now=now)
-        self.assertEqual(retry["sent"], 2)
+        self.assertEqual(retry["sent"], 1)
 
     def test_dry_run_sends_and_claims_nothing(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
@@ -155,18 +152,18 @@ class RunNoticeJobTest(unittest.TestCase):
             now=charge_at - timedelta(days=6),
             dry_run=True,
         )
-        self.assertEqual(summary["targets"], 2)
+        self.assertEqual(summary["targets"], 1)
         self.assertEqual(summary["sent"], 0)
         self.assertEqual(notifier.sent, [])
         self.assertEqual(store.rows, {})
 
-    def test_nothing_due_before_d15(self):
+    def test_nothing_due_before_d7(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
         summary = run_notice_job(
             [make_sub(charge_at=charge_at)],
             RecordingNotifier(),
             InMemoryNoticeStore(),
-            now=charge_at - timedelta(days=16),
+            now=charge_at - timedelta(days=8),
         )
         self.assertEqual(summary["targets"], 0)
 

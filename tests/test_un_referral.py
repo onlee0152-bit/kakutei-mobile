@@ -128,24 +128,24 @@ class DailyLimitTest(unittest.TestCase):
 
 
 class MonthlyLimitTest(unittest.TestCase):
-    """Pro の無料お試しは「月（日本時間）150件」まで。月が変われば 0 に戻る。"""
+    """Pro の無料お試しは「月（日本時間）30件」まで（2026-12-17 に 150件から変更）。月が変われば 0 に戻る。"""
 
-    def test_limit_is_150_and_daily_stays_10_for_un(self):
-        self.assertEqual(FREE_MONTHLY_LIMIT, 150)
+    def test_limit_is_30_and_daily_stays_10_for_un(self):
+        self.assertEqual(FREE_MONTHLY_LIMIT, 30)
         self.assertEqual(PAID_MONTHLY_LIMIT, 1000)
         # UN 側の日割りは据え置き（同じモジュールを共有するため壊さない）
         self.assertEqual(FREE_DAILY_LIMIT, 10)
 
     def test_remaining_counts_down_and_stops_at_zero(self):
-        self.assertEqual(monthly_remaining(0), 150)
-        self.assertEqual(monthly_remaining(120), 30)
-        self.assertEqual(monthly_remaining(149), 1)
-        self.assertEqual(monthly_remaining(150), 0)
+        self.assertEqual(monthly_remaining(0), 30)
+        self.assertEqual(monthly_remaining(20), 10)
+        self.assertEqual(monthly_remaining(29), 1)
+        self.assertEqual(monthly_remaining(30), 0)
         self.assertEqual(monthly_remaining(450), 0)
-        self.assertEqual(monthly_remaining("bad"), 150)
-        self.assertFalse(is_monthly_limit_reached(149))
-        self.assertTrue(is_monthly_limit_reached(150))
-        self.assertTrue(is_monthly_limit_reached(151))
+        self.assertEqual(monthly_remaining("bad"), 30)
+        self.assertFalse(is_monthly_limit_reached(29))
+        self.assertTrue(is_monthly_limit_reached(30))
+        self.assertTrue(is_monthly_limit_reached(31))
 
     def test_bump_resets_when_the_jst_month_changes(self):
         usage = normalize_monthly_usage(None, NOW)
@@ -187,13 +187,13 @@ class MonthlyLimitTest(unittest.TestCase):
         self.assertEqual(count_registered_this_month(rows, NOW), 3)
 
     def test_status_texts(self):
-        self.assertEqual(monthly_status_text(120), "FREE 今月の使用 120/150 件（残り 30 件）")
+        self.assertEqual(monthly_status_text(20), "FREE 今月の使用 20/30 件（残り 10 件）")
         self.assertEqual(
             monthly_status_text(0, suffix=" ・ UN自動同期中"),
-            "FREE 今月の使用 0/150 件（残り 150 件） ・ UN自動同期中",
+            "FREE 今月の使用 0/30 件（残り 30 件） ・ UN自動同期中",
         )
-        self.assertEqual(monthly_free_badge_text(), "FREE ・ 月150件まで")
-        self.assertIn("月150件", monthly_limit_reached_text())
+        self.assertEqual(monthly_free_badge_text(), "FREE ・ 月30件まで")
+        self.assertIn("月30件", monthly_limit_reached_text())
         self.assertIn("Standard", monthly_limit_reached_text())
         self.assertIn("毎月1日（日本時間）", monthly_limit_reached_text())
         paid_text = monthly_limit_reached_text(1000, paid=True)
@@ -374,7 +374,7 @@ class RewardModeTest(unittest.TestCase):
         self.assertIn("最初のレシートを登録", card_body(APP_RESHITORU))
         self.assertNotIn("UN を1ヶ月", card_body(APP_RESHITORU))
         self.assertIn("お支払い方法の登録", card_body(APP_UN))
-        self.assertIn("2ヶ月→3ヶ月", card_body(APP_UN))
+        self.assertIn("1ヶ月→2ヶ月", card_body(APP_UN))
 
 
 class _FakeStripe:

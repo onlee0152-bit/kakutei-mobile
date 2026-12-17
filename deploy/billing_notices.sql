@@ -19,7 +19,7 @@
 create table if not exists public.un_billing_notices (
   notice_id       text primary key,
   app             text not null,
-  kind            text not null,  -- cancellation_deadline / charge_reminder
+  kind            text not null,  -- cancellation_deadline / charge_reminder / charge_reminder_final（UN D-3）
   email           text not null,
   subscription_id text not null default '',
   scheduled_at    timestamptz not null,

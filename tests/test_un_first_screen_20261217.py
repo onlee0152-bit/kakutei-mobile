@@ -25,7 +25,7 @@ def test_intro_has_what_and_pricing_from_upgrade_gate():
     assert "「今月貯蓄できるお金」を先に決めるアプリです。" in src
     for word in ("記録する", "確認する", "整える"):
         assert f"<strong>{word}</strong>" in src
-    price = "月額880円／年額8,800円（税込）・最初の2ヶ月無料"
+    price = "月額880円／年額8,800円（税込）・最初の1ヶ月無料"
     assert price in src
     # メンバーシップ案内と同じ文言
     gate = UN[UN.index("def render_upgrade_gate") :]
