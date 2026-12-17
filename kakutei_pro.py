@@ -211,7 +211,7 @@ def _pro_logo_html(kind: str, css_class: str, fallback_html: str) -> str:
 
 _PRO_THEME_CSS = """
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;700&family=Noto+Sans+JP:wght@300;400;500;700&display=swap');
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
         background-color: #F7F4EE !important;
         color: #221E19;
@@ -1325,6 +1325,118 @@ _PRO_THEME_CSS = """
     }
     [data-testid="stAlert"] > div {
         padding: 0 !important;
+    }
+
+    /* ==========================================
+       トーン合わせ（2026-12-18 ONLEE 了承）
+       新しい体験画面（components/pro_trial）と同じ色・文字・ボタンの形に
+       そろえる。配置と機能は変えない。上の指定を色・太さ・形だけ上書きする。
+       主色：#8B6B3D（以前の濃い墨色・ゴールドの主ボタンを置き換え）。
+       ========================================== */
+    :root {
+        --pro-pri: #8B6B3D;
+        --pro-pri-hover: #7A5D34;
+        --pro-ink: #1F1B16;
+        --pro-sub: #6B6258;
+        --pro-line: #E4DCCF;
+        --pro-navy: #0B2E5C;
+        --pro-teal: #0E7A72;
+        --pro-tint: #F3EDE2;
+    }
+    html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
+        color: var(--pro-ink);
+    }
+    [data-testid="stAppViewContainer"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stAppViewContainer"] [data-testid="stMarkdownContainer"] li {
+        font-weight: 300;
+        letter-spacing: 0.06em;
+    }
+    [data-testid="stAppViewContainer"] h1,
+    [data-testid="stAppViewContainer"] h2,
+    [data-testid="stAppViewContainer"] h3,
+    .pro-entry-heading {
+        font-weight: 400 !important;
+        letter-spacing: 0.1em;
+        color: var(--pro-ink);
+    }
+    [data-testid="stAppViewContainer"] :focus-visible {
+        outline: 3px solid var(--pro-teal) !important;
+        outline-offset: 2px !important;
+    }
+    /* ボタン：丸い形・細めの文字（大きさ・余白は変えない） */
+    .stButton > button,
+    [data-testid="stFormSubmitButton"] button,
+    [data-testid="stDownloadButton"] button,
+    [data-testid="stLinkButton"] a {
+        border-radius: 999px !important;
+        font-weight: 400 !important;
+        letter-spacing: 0.06em !important;
+    }
+    .stButton > button[kind="secondary"],
+    [data-testid="stBaseButton-secondary"],
+    [data-testid="stDownloadButton"] button,
+    [data-testid="stLinkButton"] a {
+        background: #FFFFFF !important;
+        border: 1px solid var(--pro-line) !important;
+        color: var(--pro-ink) !important;
+    }
+    .stButton > button[kind="primary"],
+    [data-testid="stBaseButton-primary"],
+    [data-testid="stFormSubmitButton"] button[kind="primary"],
+    [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"],
+    [data-testid="stBaseButton-primaryFormSubmit"],
+    .st-key-pro_goto_export button {
+        background: var(--pro-pri) !important;
+        border: 1px solid var(--pro-pri) !important;
+        color: #FFFFFF !important;
+        border-radius: 999px !important;
+        font-weight: 400 !important;
+    }
+    .stButton > button[kind="primary"]:hover,
+    [data-testid="stFormSubmitButton"] button[kind="primary"]:hover,
+    [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"]:hover,
+    .st-key-pro_goto_export button:hover {
+        background: var(--pro-pri-hover) !important;
+        border-color: var(--pro-pri-hover) !important;
+    }
+    .st-key-pro_goto_export button,
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"],
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
+        box-shadow: 0 6px 16px rgba(139, 107, 61, 0.24) !important;
+    }
+    /* 撮影ボタン（濃い塗り）も主色に */
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"],
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
+        background: var(--pro-pri) !important;
+        border: 1px solid var(--pro-pri) !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn] {
+        border-radius: 999px !important;
+        font-weight: 400 !important;
+    }
+    /* 選択中のタブ・プラン選択は主色の塗り */
+    [data-testid="stTabs"] [data-testid="stTab"] {
+        border-color: var(--pro-line) !important;
+        font-weight: 400 !important;
+    }
+    [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"],
+    .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected],
+    .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-pressed="true"],
+    .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected],
+    .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-pressed="true"] {
+        background: var(--pro-pri) !important;
+        border-color: var(--pro-pri) !important;
+        color: #FFFFFF !important;
+        font-weight: 400 !important;
+    }
+    .pro-plan-card.is-selected {
+        background: var(--pro-pri);
+        border-color: var(--pro-pri);
+    }
+    .pro-step-num {
+        background: var(--pro-pri);
+        color: #FFFFFF;
+        font-family: Inter, "Noto Sans JP", sans-serif;
     }
     </style>
 """
@@ -3295,12 +3407,12 @@ def render_referral_copy_button(link: str) -> None:
           html, body { margin: 0; padding: 0; background: transparent; }
           #pro-copy-link {
             width: 100%; height: 46px; margin: 0;
-            border-radius: 999px; border: 1px solid #211D19; background: #211D19;
-            color: #FBF9F5; cursor: pointer;
-            font: 600 16px "Noto Sans JP", -apple-system, BlinkMacSystemFont, sans-serif;
-            letter-spacing: 0.02em;
+            border-radius: 999px; border: 1px solid #8B6B3D; background: #8B6B3D;
+            color: #FFFFFF; cursor: pointer;
+            font: 400 16px "Noto Sans JP", -apple-system, BlinkMacSystemFont, sans-serif;
+            letter-spacing: 0.06em;
           }
-          #pro-copy-link.done { background: #8C6B3B; border-color: #8C6B3B; }
+          #pro-copy-link.done { background: #0E7A72; border-color: #0E7A72; }
         </style>
         <button id="pro-copy-link" type="button">招待リンクをコピー</button>
         <script>
