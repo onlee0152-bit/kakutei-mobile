@@ -30,7 +30,7 @@ class ConfirmationLinesTest(unittest.TestCase):
             start_at=datetime(2026, 12, 14, tzinfo=JST),
         )
         joined = "\n".join(lines)
-        self.assertIn("次回課金日（2回目の課金）は 2028年02月12日", joined)
+        self.assertIn("次回課金日（2回目の課金）は 2028年01月13日", joined)
         self.assertIn("解約手続き", joined)
         self.assertIn("決済事業者：Stripe", joined)
 

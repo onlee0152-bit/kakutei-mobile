@@ -2110,7 +2110,7 @@ def render_upgrade_gate(email: str, feature_name: str):
         f"""
         <div class="upgrade-box">
           <div class="upgrade-title">UN メンバーシップ限定機能：{feature_name}</div>
-          <div class="upgrade-desc">月額880円／年額8,800円（税込）・最初の2ヶ月無料。料金と解約期限の最終確認は下のボタンから。</div>
+          <div class="upgrade-desc">月額880円／年額8,800円（税込）・最初の1ヶ月無料。料金と解約期限の最終確認は下のボタンから。</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -3878,7 +3878,7 @@ def _render_un_first_visit_intro() -> None:
 <div class="un-first-point"><strong>記録する</strong>レシートを撮るか、入金を1件入れるだけ。</div>
 <div class="un-first-point"><strong>確認する</strong>今日使っていいお金と、安心の余白（何ヶ月暮らせるか）を1画面で確認できます。</div>
 <div class="un-first-point"><strong>整える</strong>税金の取り置きを毎月分けておくので、税金の支払いで慌てません。</div>
-<div class="un-first-price">登録だけなら「無料プレビュー」で使えます。<br>メンバーシップ：月額880円／年額8,800円（税込）・最初の2ヶ月無料</div>
+<div class="un-first-price">登録だけなら「無料プレビュー」で使えます。<br>メンバーシップ：月額880円／年額8,800円（税込）・最初の1ヶ月無料</div>
 </div>""",
         unsafe_allow_html=True,
     )

@@ -3,16 +3,17 @@
 - レシー撮る: FREE（月150件）常設＋Standard転換で月1,000件。無料体験は無く、
   Standard申込時に即時課金。月額・年額とも最低期間は無く（2026-12-17 ONLEE 決定で
   月額の最低3か月をなくした）、解約申請はいつでもでき、支払い済み期間の末日に効力が生じる。
-- UN: 申込時に決済手段を登録し、最初の2ヶ月無料のあと自動課金。
-  初回課金日の15日前までの解約で課金なし。
+- UN: 申込時に決済手段を登録し、最初の1ヶ月（30日）無料のあと自動課金。
+  課金日の前日（日本時間）までの解約で課金なし（2026-12-17 ONLEE 決定で
+  2ヶ月無料・15日前期限から変更）。
 
 このモジュールは次を一本化する。
 
 - プラン定義（税込価格）と Checkout Session の組み立て
 - Stripe サブスクリプション状態から会員かどうかを決める規則
-- アプリ別の解約規則（UN: 課金日15日前まで／レシー撮るStandard:
+- アプリ別の解約規則（UN: 課金日の前日まで／レシー撮るStandard:
   月額・年額とも いつでも申請可・期間末効力）
-- 課金前通知（UN: D-15/D-7、レシー撮る: D-7）の予定計算
+- 課金前通知（UN・レシー撮るとも D-7）の予定計算
 - Streamlit 画面へ出す最終確認・解約 UI（``st`` は呼び出し側から渡す）
 
 Stripe SDK 自体は import しない。既存コードと同じく、呼び出し側が import 済みの
@@ -39,13 +40,15 @@ except Exception:  # pragma: no cover - 実行環境差の保険
 
 APP_RESHITORU = "reshitoru"
 APP_UN = "un"
-TRIAL_DAYS = 60  # UN のみ
+TRIAL_DAYS = 30  # UN のみ（2026-12-17 に 60日から変更）
 RESHITORU_FREE_MONTHLY_LIMIT = 150
 RESHITORU_PAID_MONTHLY_LIMIT = 1_000
 # 月額の最低期間。2026-12-17 ONLEE 決定でなくした（それまでは3か月）。
 # 0 のあいだは最低期間の文言・解約日の繰り延べは出ない。
 RESHITORU_STANDARD_MINIMUM_MONTHS = 0
-CANCELLATION_DEADLINE_DAYS = 15  # UN のみ
+# UN の解約期限：課金日（日本時間）の何日前の終わりまでか。1 = 課金日の前日まで
+# （2026-12-17 ONLEE 決定。それまでは課金日の15日前）。
+CANCELLATION_DEADLINE_DAYS = 1  # UN のみ
 CHARGE_REMINDER_DAYS = 7
 
 # trialing / active は会員。past_due はカード再試行中の猶予として会員を維持する。
@@ -201,6 +204,18 @@ def format_jst_date(value) -> str:
     if parsed is None:
         return ""
     return parsed.astimezone(JST).strftime("%Y年%m月%d日")
+
+
+def un_cancellation_deadline(charge_at: datetime) -> datetime:
+    """UN の解約期限。課金日（日本時間）の前日の終わり（23:59:59）。
+
+    この時刻まで（ちょうどを含む）に申請すれば、その課金は行われない。
+    """
+    local = charge_at.astimezone(JST)
+    start_of_charge_day = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return start_of_charge_day - timedelta(
+        days=CANCELLATION_DEADLINE_DAYS - 1, seconds=1
+    )
 
 
 def add_calendar_interval(value: datetime, interval: str, count: int = 1) -> datetime:
@@ -361,7 +376,7 @@ class BillingSubscription:
         charge_at = self.next_charge_at
         if charge_at is None:
             return None
-        return charge_at - timedelta(days=CANCELLATION_DEADLINE_DAYS)
+        return un_cancellation_deadline(charge_at)
 
     @property
     def cancellation_effective_at(self) -> Optional[datetime]:
@@ -640,7 +655,7 @@ def build_checkout_params(
         "interval": plan.interval,
         "user_email": normalized_email,
         "billing_terms": (
-            "trial_60d_cancel_deadline_15d"
+            "trial_30d_cancel_by_day_before"
             if plan.has_trial
             else (
                 "standard_monthly_minimum_3_months_cancel_anytime"
@@ -790,11 +805,11 @@ def confirmation_lines(
     lines = [
         f"プラン：{plan.app_name} {plan.price_label}",
         "お申し込み時に、クレジットカード等の決済手段を登録していただきます。",
-        f"最初の2ヶ月間（{plan.trial_days}日間）は無料です。無料期間中の課金はありません。",
+        f"最初の1ヶ月間（{plan.trial_days}日間）は無料です。無料期間中の課金はありません。",
     ]
     if start_at is not None:
         first_charge = start_at + timedelta(days=plan.trial_days)
-        deadline = first_charge - timedelta(days=CANCELLATION_DEADLINE_DAYS)
+        deadline = un_cancellation_deadline(first_charge)
         lines.append(
             f"無料期間の終了日（初回課金日）は {format_jst_date(first_charge)} です。"
             f"その日に {plan.amount_jpy:,}円（税込）が自動で課金されます。"
@@ -817,17 +832,16 @@ def confirmation_lines(
         [
             f"以後は{renewal}、同じ料金で自動更新・自動課金されます。",
             (
-                f"解約は課金日の{CANCELLATION_DEADLINE_DAYS}日前までに申請してください。"
+                "解約は課金日の前日までに申請してください。"
                 "期限までに申請すれば、その課金は行われません。"
             ),
             (
-                f"課金日の{CANCELLATION_DEADLINE_DAYS}日前を過ぎて解約を申請した場合は、"
-                "次回課金が行われたうえで、その課金に対応する期間の末日に"
+                "課金日の当日に解約を申請した場合は、"
+                "その課金が行われたうえで、その課金に対応する期間の末日に"
                 "解約の効力が生じます。"
             ),
             (
-                f"当社は解約期限（課金日の{CANCELLATION_DEADLINE_DAYS}日前）と"
-                f"課金日の{CHARGE_REMINDER_DAYS}日前に、課金予定をお知らせします。"
+                f"当社は課金日の{CHARGE_REMINDER_DAYS}日前に、課金予定をお知らせします。"
             ),
             (
                 "解約手続き：ログイン後「アカウント・設定」内の契約管理"
@@ -897,7 +911,7 @@ def cancellation_decision(
     - レシー撮るStandard（月額・年額）: いつでも ``cancel_at_period_end``
       （最低期間を設けたときだけ、効力日を最低期間の期間末まで繰り延べる。
       2026-12-17 以降は最低期間 0）
-    - UN・課金日の15日前（期限ちょうどを含む）まで: ``cancel_at_period_end``
+    - UN・課金日の前日（日本時間、期限ちょうどを含む）まで: ``cancel_at_period_end``
       （無料期間中なら trial_end、課金後なら current_period_end で終了し、
       次回課金は発生しない）
     - 期限後: 次回課金は実行し、その課金に対応する期間末を ``cancel_at`` にする
@@ -932,7 +946,7 @@ def cancellation_decision(
             interval=subscription.interval,
             minimum_term_end=minimum_term_end,
         )
-    deadline = charge_at - timedelta(days=CANCELLATION_DEADLINE_DAYS)
+    deadline = un_cancellation_deadline(charge_at)
     if requested <= deadline:
         return CancellationDecision(
             action="cancel_at_period_end",
@@ -1036,26 +1050,22 @@ class BillingNotifier(Protocol):
 
 
 def notice_schedule(subscription: BillingSubscription) -> tuple[BillingNotice, ...]:
-    """1契約分の課金前通知予定（D-15 / D-7）を返す。"""
+    """1契約分の課金前通知予定（D-7）を返す。"""
     if not subscription.is_member:
         return ()
     charge_at = subscription.next_charge_at
     if charge_at is None:
         return ()
-    deadline = charge_at - timedelta(days=CANCELLATION_DEADLINE_DAYS)
+    deadline = un_cancellation_deadline(charge_at)  # レシー撮るの文面では使わない
     effective_at = subscription.cancellation_effective_at
     if effective_at is not None and effective_at <= charge_at:
         return ()
 
     notices: list[BillingNotice] = []
-    # レシー撮るは解約期限が無いため D-15 案内は出さず、更新課金の
-    # D-7 リマインダーだけを出す。UN は D-15（解約期限）と D-7 の両方。
-    # すでに解約申請済みなら、解約期限の案内は不要。ただし次回課金が
-    # 発生する解約（期限後申請）では D-7 の課金リマインダーは必要。
-    if subscription.app != APP_RESHITORU and not subscription.cancellation_requested:
-        notices.append(
-            _make_notice(subscription, "cancellation_deadline", deadline, charge_at, deadline)
-        )
+    # 両アプリとも、課金日の D-7 リマインダーだけを出す。UN の解約期限は
+    # 課金日の前日なので、D-7 の案内に期限を書けば足りる（2026-12-17 に
+    # UN の D-15「解約期限のお知らせ」をやめた）。次回課金が発生する解約
+    # （期限後申請）でも D-7 の課金リマインダーは出す。
     notices.append(
         _make_notice(
             subscription,
@@ -1241,7 +1251,7 @@ def render_checkout_offer(
         (
             "決済手段を登録してStandardをはじめる"
             if is_reshitoru
-            else "決済手段を登録して2ヶ月無料ではじめる"
+            else "決済手段を登録して1ヶ月無料ではじめる"
         ),
         key=f"{key_prefix}_start",
         type="primary",
@@ -1278,7 +1288,7 @@ def render_checkout_offer(
             "決済画面でお申し込みが完了すると、初回料金が課金され、"
             f"月{RESHITORU_PAID_MONTHLY_LIMIT:,}件まで読み取れるようになります。"
             if is_reshitoru
-            else "決済画面で決済手段を登録すると、最初の2ヶ月間は無料でご利用いただけます。"
+            else "決済画面で決済手段を登録すると、最初の1ヶ月間は無料でご利用いただけます。"
         )
     elif not email:
         st.caption("お申し込みには、先にアカウント登録・ログインが必要です。")

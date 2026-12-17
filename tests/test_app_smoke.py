@@ -467,7 +467,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         text = _ui_text(at)
         self.assertIn("金持ちのキャッシュフロー", text)
         self.assertIn("今月貯蓄できるお金", text)
-        self.assertIn("月額880円／年額8,800円（税込）・最初の2ヶ月無料", text)
+        self.assertIn("月額880円／年額8,800円（税込）・最初の1ヶ月無料", text)
         self.assertNotIn("お金の流れと余白を、心地よく整える場所。", text)
         labels = [b.label for b in at.button]
         self.assertIn("新規会員登録", labels)

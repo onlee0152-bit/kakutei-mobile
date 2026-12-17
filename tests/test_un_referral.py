@@ -374,7 +374,7 @@ class RewardModeTest(unittest.TestCase):
         self.assertIn("最初のレシートを登録", card_body(APP_RESHITORU))
         self.assertNotIn("UN を1ヶ月", card_body(APP_RESHITORU))
         self.assertIn("お支払い方法の登録", card_body(APP_UN))
-        self.assertIn("2ヶ月→3ヶ月", card_body(APP_UN))
+        self.assertIn("1ヶ月→2ヶ月", card_body(APP_UN))
 
 
 class _FakeStripe:

@@ -236,15 +236,16 @@ class PlanAndCheckoutTest(unittest.TestCase):
         self.assertTrue(checkout_success_url("https://a.example/", APP_UN).startswith("https://a.example/?"))
         self.assertIn("billing_app=reshitoru", checkout_cancel_url("https://a.example", APP_RESHITORU))
 
-    def test_un_checkout_params_keep_60_day_trial(self):
+    def test_un_checkout_params_have_30_day_trial(self):
+        # 2026-12-17 ONLEE 決定：UN の無料期間を2ヶ月（60日）から1ヶ月（30日）に。
         params = build_checkout_params(
             get_plan(APP_UN, "month"),
             email="user@example.com",
             app_url="https://un.example",
         )
-        self.assertEqual(params["subscription_data"]["trial_period_days"], 60)
+        self.assertEqual(params["subscription_data"]["trial_period_days"], 30)
         self.assertEqual(
-            params["metadata"]["billing_terms"], "trial_60d_cancel_deadline_15d"
+            params["metadata"]["billing_terms"], "trial_30d_cancel_by_day_before"
         )
 
     def test_reshitoru_confirmation_lines_state_immediate_charge_and_limit(self):
@@ -270,10 +271,16 @@ class PlanAndCheckoutTest(unittest.TestCase):
         start = datetime(2026, 12, 11, tzinfo=UTC)
         text = "\n".join(confirmation_lines(get_plan(APP_UN, "month"), start_at=start))
         self.assertIn("月額 880円（税込）", text)
-        self.assertIn("最初の2ヶ月間（60日間）は無料", text)
+        self.assertIn("最初の1ヶ月間（30日間）は無料", text)
         self.assertIn("自動で課金", text)
-        self.assertIn("課金日の15日前", text)
+        self.assertIn("解約は課金日の前日までに申請してください", text)
+        self.assertNotIn("15日前", text)
+        self.assertNotIn("2ヶ月", text)
+        self.assertNotIn("解約期限（課金日", text)
         self.assertIn("課金日の7日前", text)
+        # 2026-12-11 開始 → 初回課金 2027-01-10、解約期限はその前日。
+        self.assertIn("初回課金日）は 2027年01月10日", text)
+        self.assertIn("解約期限は 2027年01月09日", text)
 
 
 class MembershipMappingTest(unittest.TestCase):
@@ -361,10 +368,17 @@ class CancellationTest(unittest.TestCase):
         FakeSubscription.modify_calls = []
 
     def test_deadline_boundary_cancels_before_charge(self):
+        # 課金日（日本時間 2027-02-10 21:00）の前日の終わり＝2027-02-09 23:59:59 JST
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
         snapshot = subscription_snapshot(make_sub(charge_at=charge_at))
-        deadline = charge_at - timedelta(days=15)
-        for requested in (deadline - timedelta(seconds=1), deadline):
+        deadline = datetime(2027, 2, 9, 14, 59, 59, tzinfo=UTC)
+        self.assertEqual(snapshot.cancellation_deadline, deadline)
+        for requested in (
+            charge_at - timedelta(days=29),
+            charge_at - timedelta(days=14),
+            deadline - timedelta(seconds=1),
+            deadline,
+        ):
             decision = cancellation_decision(snapshot, requested_at=requested)
             self.assertEqual(decision.action, "cancel_at_period_end")
             self.assertFalse(decision.next_charge_will_occur)
@@ -373,9 +387,10 @@ class CancellationTest(unittest.TestCase):
     def test_after_deadline_charges_once_then_ends_next_period(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
         snapshot = subscription_snapshot(make_sub(charge_at=charge_at, interval="month"))
+        # 課金日当日（2027-02-10 00:00 JST）になった瞬間から期限後。
         decision = cancellation_decision(
             snapshot,
-            requested_at=charge_at - timedelta(days=15) + timedelta(seconds=1),
+            requested_at=datetime(2027, 2, 9, 15, 0, 0, tzinfo=UTC),
         )
         self.assertEqual(decision.action, "cancel_at")
         self.assertTrue(decision.next_charge_will_occur)
@@ -387,7 +402,7 @@ class CancellationTest(unittest.TestCase):
         snapshot = subscription_snapshot(
             make_sub(app=APP_UN, interval="year", status="active", period_end=charge_at)
         )
-        decision = cancellation_decision(snapshot, requested_at=charge_at - timedelta(days=1))
+        decision = cancellation_decision(snapshot, requested_at=charge_at - timedelta(hours=1))
         self.assertEqual(decision.effective_at, datetime(2029, 2, 28, 12, tzinfo=UTC))
 
     def test_reshitoru_monthly_cancels_at_period_end_from_the_first_month(self):
@@ -484,7 +499,7 @@ class CancellationTest(unittest.TestCase):
             FakeStripe,
             "sk_test_fake",
             snapshot,
-            requested_at=charge_at - timedelta(days=14),
+            requested_at=charge_at - timedelta(hours=1),
         )
         _subscription_id, params = FakeSubscription.modify_calls[0]
         self.assertFalse(params["cancel_at_period_end"])
@@ -492,13 +507,15 @@ class CancellationTest(unittest.TestCase):
 
 
 class NoticeScheduleTest(unittest.TestCase):
-    def test_schedule_has_d15_and_d7(self):
+    def test_un_schedule_has_only_d7_reminder_with_day_before_deadline(self):
+        # 2026-12-17：解約期限を課金日の前日にしたので、D-15「解約期限のお知らせ」はやめ、
+        # D-7 の課金予定のお知らせに期限（前日）を書く。
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
         snapshot = subscription_snapshot(make_sub(charge_at=charge_at))
         notices = notice_schedule(snapshot)
-        self.assertEqual([n.kind for n in notices], ["cancellation_deadline", "charge_reminder"])
-        self.assertEqual(notices[0].scheduled_at, charge_at - timedelta(days=15))
-        self.assertEqual(notices[1].scheduled_at, charge_at - timedelta(days=7))
+        self.assertEqual([n.kind for n in notices], ["charge_reminder"])
+        self.assertEqual(notices[0].scheduled_at, charge_at - timedelta(days=7))
+        self.assertEqual(notices[0].deadline, datetime(2027, 2, 9, 14, 59, 59, tzinfo=UTC))
         self.assertEqual(notices[0].email, "user@example.com")
         self.assertEqual(notices[0].amount_jpy, 880)
 
@@ -515,16 +532,19 @@ class NoticeScheduleTest(unittest.TestCase):
     def test_due_and_upcoming_targets(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
         snapshot = subscription_snapshot(make_sub(charge_at=charge_at))
-        due = due_notice_targets(
-            [snapshot], now=charge_at - timedelta(days=15, hours=-1)
+        self.assertEqual(
+            due_notice_targets([snapshot], now=charge_at - timedelta(days=15)), ()
         )
-        self.assertEqual([n.kind for n in due], ["cancellation_deadline"])
+        due = due_notice_targets(
+            [snapshot], now=charge_at - timedelta(days=7, hours=-1)
+        )
+        self.assertEqual([n.kind for n in due], ["charge_reminder"])
         upcoming = upcoming_notice_targets(
             [snapshot],
             now=charge_at - timedelta(days=20),
             until=charge_at - timedelta(days=1),
         )
-        self.assertEqual(len(upcoming), 2)
+        self.assertEqual(len(upcoming), 1)
         self.assertEqual(due_notice_targets([snapshot], now=charge_at), ())
 
     def test_cancelled_before_charge_has_no_notices(self):
