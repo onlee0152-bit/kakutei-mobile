@@ -18,6 +18,18 @@ import streamlit as st
 import streamlit.components.v1 as components
 from PIL import Image, ImageOps
 
+# iPhone の写真ライブラリの HEIC を、サーバーが起動した直後から開けるようにする
+# （2026-12-17 ONLEE）。これまでは体験の画面を一度通るまで HEIC を開けず、
+# 本番では HEIC が元の大きさのまま保存されることがあった。開けると
+# optimize_image が長い辺 1200px の JPEG にする。pillow-heif が無い環境では
+# これまでどおり（HEIC は元のまま）。
+try:
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+except Exception:
+    pass
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from un_common import (
