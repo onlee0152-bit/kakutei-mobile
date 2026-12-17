@@ -5487,7 +5487,7 @@ if _section == VIEW_CAPTURE:
         pro_app_url = get_secret("PRO_APP_URL") or DEFAULT_PRO_APP_URL
         st.caption(
             f"無料で試す場合は、単体版の [レシー撮る]({pro_app_url}) が"
-            "月150件まで無料で使えます。"
+            "月30件まで無料で使えます。"
         )
     else:
         show_import_failures()

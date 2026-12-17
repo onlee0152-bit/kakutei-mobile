@@ -241,7 +241,7 @@ class PlanAndCheckoutTest(unittest.TestCase):
         text = "\n".join(confirmation_lines(get_plan(APP_RESHITORU, "month"), start_at=start))
         self.assertIn("月額 550円（税込）", text)
         self.assertIn("レシー撮る Standard 月額 550円（税込）", text)
-        self.assertIn("FREEは月150件まで", text)
+        self.assertIn("FREEは月30件まで", text)
         self.assertIn("Standardでは月1,000件まで", text)
         self.assertIn("最低3か月分の課金", text)
         self.assertIn("3か月目の期間末日", text)
