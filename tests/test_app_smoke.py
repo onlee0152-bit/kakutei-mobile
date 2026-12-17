@@ -1282,6 +1282,21 @@ class UnTabStateTest(_AppSmokeBase):
 
 
 class KakuteiProLoginTest(_AppSmokeBase):
+    def test_guest_trial_reads_sample_and_offers_csv(self):
+        # 登録なし体験で実際に 撮影→読み取り→出力 まで試せる（2026-12-17）。
+        # サンプルは AI を使わず、記録・クラウドには入れない。
+        at = self.run_app("kakutei_pro.py", {})
+        next(b for b in at.button if b.label == "登録なしでまず体験する").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertIn("サンプル文具店", _ui_text(at))
+        next(b for b in at.button if b.label == "このサンプルを読み取る").click().run()
+        self.assertEqual([], list(at.exception))
+        record = at.session_state["_pro_guest_record"]
+        self.assertEqual("サンプル文具店", record["取引先・店名"])
+        self.assertEqual(1280, record["税込金額"])
+        self.assertIn("別のレシートで試す", [b.label for b in at.button])
+        self.assertIn("会計ソフト", [r.label for r in at.radio])
+
     def test_free_trial_copy_and_no_internal_diagnostics(self):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
@@ -1344,11 +1359,12 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
         at = self.run_app("kakutei_pro.py", {})
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        # 最初の画面はロゴ＋ログイン＋FREEボタンだけ（説明は登録画面へ）
+        # はじめての人：体験→FREE登録→ログインの順（2026-12-17）。
+        # 写真ヒーローと詳しい注記は登録画面へ
         self.assertNotIn("FREE ・ 月150件まで", text)
         self.assertNotIn("確認メールのリンクを開くと使い始められます", text)
         self.assertEqual(
-            ["メンバーログイン", "FREE 月150件まで 新規会員登録", "登録なしでまず体験する"],
+            ["登録なしでまず体験する", "FREE 月150件まで 新規会員登録", "メンバーログイン"],
             [b.label for b in at.button],
         )
         self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
@@ -1378,10 +1394,10 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
 
     def test_entry_toggle_switches_between_signup_and_login(self):
         at = self.run_app("kakutei_pro.py", {})
-        # 最初の画面はログイン欄だけ（登録フォームは出ない）
+        # 最初の画面に登録フォームは出ない（体験・登録はボタンから）
         self.assertEqual([], list(at.exception))
         self.assertEqual(
-            ["メンバーログイン", "FREE 月150件まで 新規会員登録", "登録なしでまず体験する"],
+            ["登録なしでまず体験する", "FREE 月150件まで 新規会員登録", "メンバーログイン"],
             [b.label for b in at.button],
         )
         input_keys = [ti.key for ti in at.text_input]
@@ -1517,7 +1533,7 @@ class ProFreeEmailEntryTest(_AppSmokeBase):
             FREE_EMAIL, at.text_input(key="pro_gate_login_form_mail").value
         )
         self.assertEqual(
-            ["メンバーログイン", "FREE 月150件まで 新規会員登録", "登録なしでまず体験する"],
+            ["メンバーログイン", "登録なしでまず体験する", "FREE 月150件まで 新規会員登録"],
             [b.label for b in at.button],
         )
     def test_member_and_logged_in_users_skip_the_entry(self):
@@ -1853,7 +1869,7 @@ class LoginPersistenceTest(_AppSmokeBase):
         self.assertIn("pro_gate_login_form_mail", [ti.key for ti in at.text_input])
         self.assertNotIn("pro_free_mail", [ti.key for ti in at.text_input])
         self.assertEqual(
-            ["メンバーログイン", "FREE 月150件まで 新規会員登録", "登録なしでまず体験する"],
+            ["メンバーログイン", "登録なしでまず体験する", "FREE 月150件まで 新規会員登録"],
             [b.label for b in at.button],
         )
 
