@@ -468,6 +468,11 @@ _PRO_THEME_CSS = """
     [class*="st-key-pro_save_group"] > [data-testid="stVerticalBlock"] {
         gap: 0.3rem !important;
     }
+    /* 体験の出力：保存ボタン〜会計ソフトの選択までの4つの間を詰める
+       （ONLEE 2026-12-17 の指定。並び・文言・ボタンは変えない）。 */
+    [class*="st-key-pro_guest_output_tight"] > [data-testid="stVerticalBlock"] {
+        gap: 0.3rem !important;
+    }
     .pro-status .un-member-badge {
         flex: 0 0 auto;
         padding: 2px 8px;
@@ -3942,24 +3947,26 @@ def _render_pro_guest_demo() -> None:
                 "text/csv",
                 label="明細CSVを共有・保存",
             )
-        if share_html:
-            components.html(share_html, height=54)
-            _help_expander("保存方法について", ios_download_note(zip_file=zip_shown))
+        # 保存ボタン〜会計ソフトの選択までの間だけを詰める（ONLEE 2026-12-17）。
+        with st.container(key="pro_guest_output_tight"):
+            if share_html:
+                components.html(share_html, height=54)
+                _help_expander("保存方法について", ios_download_note(zip_file=zip_shown))
 
-        st.markdown("**会計ソフト用CSV（仕訳）**")
-        _help_expander(
-            "会計ソフト用CSVについて",
-            "お使いの会計ソフトを選ぶと、そのソフトの仕訳インポート形式で"
-            "「会計ソフト用CSVを共有・保存」から保存できます。相手勘定科目は支払方法から自動で入れています"
-            "（現金→現金／クレジットカード→未払金／振込→普通預金など）。",
-        )
-        journal_format = st.radio(
-            "会計ソフト",
-            options=list(JOURNAL_CSV_FORMATS.keys()),
-            format_func=lambda key: JOURNAL_CSV_FORMATS[key][0],
-            horizontal=True,
-            key="pro_guest_journal_format",
-        )
+            st.markdown("**会計ソフト用CSV（仕訳）**")
+            _help_expander(
+                "会計ソフト用CSVについて",
+                "お使いの会計ソフトを選ぶと、そのソフトの仕訳インポート形式で"
+                "「会計ソフト用CSVを共有・保存」から保存できます。相手勘定科目は支払方法から自動で入れています"
+                "（現金→現金／クレジットカード→未払金／振込→普通預金など）。",
+            )
+            journal_format = st.radio(
+                "会計ソフト",
+                options=list(JOURNAL_CSV_FORMATS.keys()),
+                format_func=lambda key: JOURNAL_CSV_FORMATS[key][0],
+                horizontal=True,
+                key="pro_guest_journal_format",
+            )
         journal_suffix = JOURNAL_CSV_FORMATS[journal_format][1]
         journal_bytes = build_journal_csv([record], journal_format)
         journal_html = build_share_button(

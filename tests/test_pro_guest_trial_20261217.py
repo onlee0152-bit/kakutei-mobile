@@ -123,6 +123,30 @@ def test_output_mirrors_the_real_app_export():
         assert PRO.count(text) >= 2
 
 
+def test_only_the_four_marked_gaps_are_tightened():
+    """ONLEE 2026-12-17：保存ボタン→保存方法について→会計ソフト用CSV（仕訳）
+    →会計ソフト用CSVについて→会計ソフト の4か所だけ詰める。"""
+    demo = _fn("_render_pro_guest_demo", "render_free_entry")
+    start = demo.index('with st.container(key="pro_guest_output_tight"):')
+    tight_end = demo.index("journal_suffix = JOURNAL_CSV_FORMATS", start)
+    tight = demo[start:tight_end]
+    for part in (
+        "components.html(share_html, height=54)",
+        '"保存方法について"',
+        '"**会計ソフト用CSV（仕訳）**"',
+        '"会計ソフト用CSVについて"',
+        'key="pro_guest_journal_format"',
+    ):
+        assert part in tight, part
+    # 同梱スイッチと会計ソフト用CSVのボタンは外（間隔は変えない）
+    assert 'key="pro_guest_keep_images"' not in tight
+    assert 'label="会計ソフト用CSVを共有・保存"' not in tight
+    assert '[class*="st-key-pro_guest_output_tight"] > [data-testid="stVerticalBlock"]' in PRO
+    # 本番の出力画面には使わない
+    real = PRO[PRO.index('key="journal_csv_format"') - 3000 : PRO.index('key="journal_csv_format"')]
+    assert "pro_guest_output_tight" not in real
+
+
 def test_result_table_has_no_dataframe_toolbar():
     # st.dataframe の右上ツールバー（表だけの CSV が落ちる）を出さない。
     demo = _fn("_render_pro_guest_demo", "render_free_entry")
