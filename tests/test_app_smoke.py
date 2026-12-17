@@ -1574,7 +1574,8 @@ class ProSignupPlanChoiceTest(_AppSmokeBase):
         self.assertIn("月30件まで", text)
         self.assertIn("無料・カード登録不要", text)
         self.assertIn("月1,000件まで", text)
-        self.assertIn("月額550円（税込）・最低3か月課金", text)
+        self.assertIn("月額550円（税込）", text)
+        self.assertNotIn("最低3か月課金", text)
         self.assertIn("FREEで始めて、あとからいつでもStandardへ変更できます", text)
 
         at.segmented_control(key="pro_signup_plan").set_value("Standard")
@@ -1629,7 +1630,7 @@ class ProSignupPlanChoiceTest(_AppSmokeBase):
         self.assertIn("新規登録時にStandardを選択いただきました", text)
         self.assertIn("お申し込み前の最終確認", text)
         self.assertTrue(
-            any("最低3か月分の課金" in c.label for c in at.checkbox),
+            any("解約条件（期間末まで利用可）を確認しました" in c.label for c in at.checkbox),
             [c.label for c in at.checkbox],
         )
 

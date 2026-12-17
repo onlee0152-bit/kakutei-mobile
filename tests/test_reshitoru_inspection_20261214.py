@@ -91,7 +91,7 @@ class InspectionFixesTest(unittest.TestCase):
     def test_amount_format_and_checkout_default(self):
         self.assertIn('format="¥%,d"', self.pro)
         self.assertIn('index=[plan.interval for plan in plans].index("month")', self.billing)
-        self.assertIn("最低3か月分の課金を含む解約条件", self.billing)
+        self.assertIn("解約条件（期間末まで利用可）を確認しました", self.billing)
 
     def test_aria_labels(self):
         self.assertIn("メニューを開く・閉じる", self.pro)

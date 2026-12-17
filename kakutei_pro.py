@@ -3443,7 +3443,7 @@ def render_signup_plan_choice(key: str) -> str:
           </div>
           <div class="{standard_class}">
             <div class="pro-plan-name">Standard</div>
-            <div class="pro-plan-detail">月{PAID_MONTHLY_LIMIT:,}件まで<br>月額550円（税込）・最低3か月課金</div>
+            <div class="pro-plan-detail">月{PAID_MONTHLY_LIMIT:,}件まで<br>月額550円（税込）</div>
           </div>
         </div>
         """,
