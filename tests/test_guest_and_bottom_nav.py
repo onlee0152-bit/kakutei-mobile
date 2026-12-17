@@ -24,7 +24,9 @@ def test_guest_demo_both_apps_no_save():
     assert "_render_un_guest_demo" in UN and "登録なしでまず体験する" in UN
     assert "_render_pro_guest_demo" in PRO and "登録なしでまず体験する" in PRO
     assert "保存されません" in UN and "保存はされません" in PRO
-    assert "_un_guest_clicks" in UN and "_pro_guest_clicks" in PRO
+    assert "_pro_guest_clicks" in PRO
+    # UN の体験は記録をブラウザの中だけに置き、アプリへは何も保存しない（2026-12-18）
+    assert "サーバー・実データには何も送らない" in UN
 
 def test_confirmation_mail_guidance():
     assert "迷惑メールフォルダ" in COMMON
