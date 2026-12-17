@@ -98,7 +98,7 @@ class RenderEmailTest(unittest.TestCase):
         self.assertIn("課金予定", subject)
         self.assertIn("解約期限は 2027年01月26日", body)
 
-    def test_reshitoru_reminder_states_minimum_term(self):
+    def test_reshitoru_reminder_has_no_minimum_term(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
         sub = make_sub(
             app=APP_RESHITORU,
@@ -110,8 +110,9 @@ class RenderEmailTest(unittest.TestCase):
         subject, body = render_notice_email(notice)
         self.assertIn("レシー撮る", subject)
         self.assertIn("550円（税込）", body)
-        self.assertIn("最低3か月分", body)
-        self.assertIn("2027年03月20日", body)  # 3か月目の期間末
+        # 2026-12-17 ONLEE 決定：月額の最低3か月をなくした
+        self.assertNotIn("最低3か月", body)
+        self.assertIn("支払い済み期間の末日に効力", body)
         self.assertIn("https://reshitoru.onrender.com/", body)
         self.assertNotIn("解約期限:", body)
 
