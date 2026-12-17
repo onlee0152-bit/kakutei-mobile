@@ -3525,6 +3525,39 @@ def _render_pro_first_visit_intro() -> None:
     )
 
 
+# 登録なし体験（入口）からも使うため、入口より前で定義する。
+# 入口は会員判定の途中で st.stop() するので、後ろで定義した関数は
+# 入口の時点ではまだ存在しない（2026-12-17 NameError の修正）。
+def optimize_image(file_bytes: bytes, max_px: int = 1200, quality: int = 72) -> bytes:
+    try:
+        img = Image.open(io.BytesIO(file_bytes))
+        img = ImageOps.exif_transpose(img)
+        if img.mode in ("RGBA", "P", "LA"):
+            img = img.convert("RGB")
+        w, h = img.size
+        if max(w, h) > max_px:
+            scale = max_px / float(max(w, h))
+            img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=quality, optimize=True)
+        return buf.getvalue()
+    except Exception:
+        return file_bytes
+
+
+def _step_label(num: int, text: str) -> str:
+    """段階ラベル（円形バッジ＋言葉＋右へ伸びる細い線）の HTML。
+
+    数字はボタンの外に置く（「3 出力」のようにボタンへ入れない）。
+    """
+    first = " pro-step-label-first" if num == 1 else ""
+    return (
+        f'<div class="pro-step-label{first}">'
+        f'<span class="pro-step-num">{num}</span>'
+        f"<span>{html.escape(text)}</span></div>"
+    )
+
+
 # 登録なし体験で読み取るサンプルレシート（実在の店・番号は使わない）。
 # 画面のレシート絵と同じ内容を、本番と同じ receipt_to_record に通す。
 GUEST_SAMPLE_RECEIPT = {
@@ -4255,23 +4288,6 @@ def apply_camera_capture_preference():
     )
 
 
-def optimize_image(file_bytes: bytes, max_px: int = 1200, quality: int = 72) -> bytes:
-    try:
-        img = Image.open(io.BytesIO(file_bytes))
-        img = ImageOps.exif_transpose(img)
-        if img.mode in ("RGBA", "P", "LA"):
-            img = img.convert("RGB")
-        w, h = img.size
-        if max(w, h) > max_px:
-            scale = max_px / float(max(w, h))
-            img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=quality, optimize=True)
-        return buf.getvalue()
-    except Exception:
-        return file_bytes
-
-
 def build_excel_bytes(records: list) -> bytes:
     # 明細CSV（build_detail_csv）と列をそろえるため共通定義を使う。
     cols = DETAIL_CSV_COLUMNS
@@ -4632,18 +4648,6 @@ def _retry_ocr_failed() -> None:
     _settle_ocr_batch(targets, results)
     st.rerun()
 
-
-def _step_label(num: int, text: str) -> str:
-    """段階ラベル（円形バッジ＋言葉＋右へ伸びる細い線）の HTML。
-
-    数字はボタンの外に置く（「3 出力」のようにボタンへ入れない）。
-    """
-    first = " pro-step-label-first" if num == 1 else ""
-    return (
-        f'<div class="pro-step-label{first}">'
-        f'<span class="pro-step-num">{num}</span>'
-        f"<span>{html.escape(text)}</span></div>"
-    )
 
 
 def render_status_zone() -> None:
