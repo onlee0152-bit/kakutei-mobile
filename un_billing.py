@@ -1,6 +1,6 @@
 """アプリ別に異なる有料プラン（レシー撮る / UN）。
 
-- レシー撮る: FREE（月150件）常設＋Standard転換で月1,000件。無料体験は無く、
+- レシー撮る: FREE（月30件）常設＋Standard転換で月1,000件。無料体験は無く、
   Standard申込時に即時課金。月額・年額とも最低期間は無く（2026-12-17 ONLEE 決定で
   月額の最低3か月をなくした）、解約申請はいつでもでき、支払い済み期間の末日に効力が生じる。
 - UN: 申込時に決済手段を登録し、最初の1ヶ月（30日）無料のあと自動課金。
@@ -41,7 +41,7 @@ except Exception:  # pragma: no cover - 実行環境差の保険
 APP_RESHITORU = "reshitoru"
 APP_UN = "un"
 TRIAL_DAYS = 30  # UN のみ（2026-12-17 に 60日から変更）
-RESHITORU_FREE_MONTHLY_LIMIT = 150
+RESHITORU_FREE_MONTHLY_LIMIT = 30
 RESHITORU_PAID_MONTHLY_LIMIT = 1_000
 # 月額の最低期間。2026-12-17 ONLEE 決定でなくした（それまでは3か月）。
 # 0 のあいだは最低期間の文言・解約日の繰り延べは出ない。

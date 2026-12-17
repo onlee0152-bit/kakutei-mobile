@@ -1369,7 +1369,7 @@ st.markdown(
 )
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
-# FREEは「月（JST）150件」まで（un_referral.FREE_MONTHLY_LIMIT）。
+# FREEは「月（JST）30件」まで（un_referral.FREE_MONTHLY_LIMIT）。
 # Standardは月1,000件まで（PAID_MONTHLY_LIMIT）。無料体験は無い（2026-12-11 決定）。
 # 以前の「1日10件」だと月末にまとめて撮る人が初日に壁に当たるため、同じ月間総量を
 # 月単位（毎月1日・日本時間にリセット）に変えた（2026-12-10 決定）。
@@ -1377,7 +1377,7 @@ FREE_TRIAL_LIMIT = FREE_MONTHLY_LIMIT  # 旧名（通算ではなく「今月」
 
 
 def current_monthly_limit() -> int:
-    """今月の読み取り上限。FREEは月150件、Standardは月1,000件。"""
+    """今月の読み取り上限。FREEは月30件、Standardは月1,000件。"""
     return PAID_MONTHLY_LIMIT if st.session_state.get("is_pro") else FREE_MONTHLY_LIMIT
 
 
@@ -2040,7 +2040,7 @@ def render_email_confirmation_pending() -> None:
             "Standardのお申し込み（最終確認）へ進めます。"
         )
     else:
-        pending_sub = "登録を完了すると、FREE（月150件まで）を使い始められます。"
+        pending_sub = f"登録を完了すると、FREE（月{FREE_MONTHLY_LIMIT}件まで）を使い始められます。"
     st.markdown(
         f"""
         <div class="pro-hero">
@@ -4015,10 +4015,10 @@ def _render_pro_guest_demo() -> None:
 
 
 def render_free_entry() -> None:
-    """無料入口。メール確認が完了してから「月150件」の無料枠を始める。
+    """無料入口。メール確認が完了してから「月30件」の無料枠を始める。
 
     はじめての人：ロゴ → 説明（3ステップ・料金）→「登録なしでまず体験する」
-    →「FREE 月150件まで 新規会員登録」→ ログイン（2026-12-17 ONLEE 指示）。
+    →「FREE 月30件まで 新規会員登録」→ ログイン（2026-12-17 ONLEE 指示）。
     この端末で使ったことがある人：従来どおりログインを先に出す。
     写真ヒーローと詳しい注記は登録画面の中（2026-12-11 Kim 指示のまま）。
     """
@@ -4053,7 +4053,7 @@ def render_free_entry() -> None:
 
     # 入口はログイン主役（2026-12-11 Kim 指示）。戻ってきた人がすぐ入れるよう
     # メールアドレス・パスワード・ログインボタン・「パスワードを忘れた方」を
-    # 最初の画面に出し、新規会員登録は「FREE 月150件まで 新規会員登録」
+    # 最初の画面に出し、新規会員登録は「FREE 月30件まで 新規会員登録」
     # ボタンから開く別画面にする（登録フォームと FREE / Standard 選択は
     # その画面の中で従来どおり）。
     saved_free_email = normalize_email(
@@ -5527,7 +5527,7 @@ if _section == "account":
                     st.info(
                         "新規登録時にStandardを選択いただきました。"
                         "内容をご確認のうえ、お申し込みへお進みください。"
-                        "今はFREE（月150件まで）のままです。"
+                        f"今はFREE（月{FREE_MONTHLY_LIMIT}件まで）のままです。"
                     )
                 render_checkout_offer(
                     st,
