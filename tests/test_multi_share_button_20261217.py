@@ -21,8 +21,8 @@ def test_all_files_are_embedded_and_shared_together():
     for data in (b"img", b"csv1"):
         assert base64.b64encode(data).decode("ascii") in out
     assert "a.jpg" in out and "m.csv" in out
-    assert "navigator.canShare({ files: files })" in out
-    assert "navigator.share({ files: files })" in out
+    assert "canShareSet(files)" in out
+    assert "navigator.share({ files: shareSet })" in out
     assert "写真とCSVをまとめて保存" in out
 
 
@@ -58,3 +58,18 @@ def test_different_files_get_different_ids():
     a = build_multi_share_button([(b"aaa", "a.jpg", "image/jpeg")])
     b = build_multi_share_button([(b"bbb", "a.jpg", "image/jpeg")])
     assert a.split('id="')[1].split('"')[0] != b.split('id="')[1].split('"')[0]
+
+
+def test_zip_first_shares_the_single_zip_before_separate_files():
+    # 2026-12-17 ONLEE 実機：複数ファイルだと CSV しか残らなかった。
+    out = build_multi_share_button(
+        [(b"img", "a.jpg", "image/jpeg"), (b"c", "m.csv", "text/csv")],
+        fallback_zip=(b"PK", "set.zip"),
+        zip_first=True,
+    )
+    assert "if (true && fallback && canShareSet([fallback]))" in out
+    assert "navigator.share({ files: shareSet })" in out
+    plain = build_multi_share_button(
+        [(b"img", "a.jpg", "image/jpeg")], fallback_zip=(b"PK", "set.zip")
+    )
+    assert "if (false && fallback" in plain

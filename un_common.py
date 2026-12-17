@@ -1810,8 +1810,15 @@ def build_multi_share_button(
     label: str = "まとめて共有・保存",
     primary: bool = False,
     fallback_zip=None,
+    zip_first: bool = False,
 ) -> str:
     """複数のファイルを1回の共有シートで渡すボタンの HTML を返す。
+
+    zip_first=True のときは、まず fallback_zip の ZIP 1つだけを共有し、
+    その端末が ZIP を共有できないときだけ files をそのまま渡す。
+    2026-12-17 ONLEE 実機（iPhone Safari）：写真と CSV を複数ファイルで
+    渡すと「"ファイル"に保存」で CSV しか残らなかった。1つの ZIP なら
+    共有シートに渡るのは1ファイルだけなので、写真が落ちない。
 
     files は (bytes, ファイル名, MIME) の並び。iPhone の共有シートは
     複数ファイルでも「"ファイル"に保存」で一度に保存できる。ZIP は
@@ -1842,6 +1849,7 @@ def build_multi_share_button(
         digest.update(n.encode("utf-8"))
         digest.update(d)
     button_id = f"multi-share-btn-{digest.hexdigest()[:8]}"
+    zip_first_js = "true" if (zip_first and fallback) else "false"
     if primary:
         colors = "color: #ffffff; background: #1c1a17; border: 1.5px solid #1c1a17;"
         hover = "background: #3a3631;"
@@ -1878,9 +1886,16 @@ def build_multi_share_button(
     var fb = {json.dumps(fallback)};
     if (fb) fallback = toFile(fb);
   }} catch (e) {{ files = []; }}
-  var canShareFiles = !!(files.length && navigator.canShare
-    && navigator.canShare({{ files: files }}));
-  if (!canShareFiles) {{
+  function canShareSet(set) {{
+    return !!(set.length && navigator.canShare && navigator.canShare({{ files: set }}));
+  }}
+  var shareSet = null;
+  if ({zip_first_js} && fallback && canShareSet([fallback])) {{
+    shareSet = [fallback];
+  }} else if (canShareSet(files)) {{
+    shareSet = files;
+  }}
+  if (!shareSet) {{
     var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent || "")
       || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     var dl = fallback || (files.length === 1 ? files[0] : null);
@@ -1910,7 +1925,7 @@ def build_multi_share_button(
     return;
   }}
   btn.addEventListener("click", function () {{
-    navigator.share({{ files: files }}).catch(function () {{}});
+    navigator.share({{ files: shareSet }}).catch(function () {{}});
   }});
 }})();
 </script>"""

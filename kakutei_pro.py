@@ -3700,21 +3700,45 @@ GUEST_IMAGE_MAX_PX = 1200
 GUEST_IMAGE_QUALITY = 72
 
 
-def _guest_light_image(raw: bytes) -> bytes:
-    """体験で撮った・選んだ写真を、読み取りと保存の両方に使う軽い JPEG にする。
+def _guest_light_image(raw: bytes):
+    """体験で撮った・選んだ写真を、読み取りと保存の両方に使う軽い画像にする。
 
     2026-12-17 ONLEE 要望：撮影した写真も、既に撮ってある写真も軽くして
-    ダウンロードしたい。長い辺 GUEST_IMAGE_MAX_PX・画質 GUEST_IMAGE_QUALITY
-    （文字は読める大きさ）。iPhone の HEIC も pillow-heif があれば JPEG に
-    変える。変えられないときは元のまま返す。
+    保存したい（軽くするのはこのアプリの基本）。出すのは JPEG か PNG だけ。
+    - PNG（スクリーンショットなど）は PNG のまま、長い辺を縮めて最適化。
+    - それ以外（カメラの写真・HEIC など）は JPEG（画質 GUEST_IMAGE_QUALITY）。
+    長い辺は GUEST_IMAGE_MAX_PX（文字は読める大きさ）。iPhone の HEIC は
+    pillow-heif で開く。開けないときは (元のバイト列, None) を返す。
     """
     try:
-        import pillow_heif  # requirements.txt にある。無い環境ではそのまま。
+        import pillow_heif  # requirements.txt にある。無い環境では HEIC を開けない。
 
         pillow_heif.register_heif_opener()
     except Exception:
         pass
-    return optimize_image(raw, max_px=GUEST_IMAGE_MAX_PX, quality=GUEST_IMAGE_QUALITY)
+    try:
+        img = Image.open(io.BytesIO(raw))
+        is_png = (img.format or "").upper() == "PNG"
+        img = ImageOps.exif_transpose(img)
+        w, h = img.size
+        if max(w, h) > GUEST_IMAGE_MAX_PX:
+            scale = GUEST_IMAGE_MAX_PX / float(max(w, h))
+            img = img.resize(
+                (max(1, int(w * scale)), max(1, int(h * scale))),
+                Image.Resampling.LANCZOS,
+            )
+        buf = io.BytesIO()
+        if is_png:
+            if img.mode not in ("RGB", "RGBA", "L", "LA", "P"):
+                img = img.convert("RGBA")
+            img.save(buf, format="PNG", optimize=True)
+            return buf.getvalue(), "image/png"
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        img.save(buf, format="JPEG", quality=GUEST_IMAGE_QUALITY, optimize=True)
+        return buf.getvalue(), "image/jpeg"
+    except Exception:
+        return raw, None
 
 
 def _guest_result_table_html(record: dict) -> str:
@@ -3754,10 +3778,10 @@ def _guest_read_own_receipt(uploaded_file) -> None:
     if ftype == "application/pdf" or name.endswith(".pdf"):
         payload, mime = raw, "application/pdf"
     else:
-        payload = _guest_light_image(raw)
-        mime = "image/jpeg"
-        if payload == raw and (name.endswith(".heic") or "heic" in ftype):
-            mime = "image/heic"
+        payload, mime = _guest_light_image(raw)
+        if mime is None:
+            # 開けなかった画像はそのまま読み取りに回す（保存も元の形式）。
+            mime = "image/heic" if (name.endswith(".heic") or "heic" in ftype) else (ftype or "image/jpeg")
     try:
         parsed = analyze_receipt_bytes(
             get_secret("GEMINI_API_KEY"),
@@ -3785,7 +3809,7 @@ def _guest_read_own_receipt(uploaded_file) -> None:
     # セッション（メモリ）にだけ置く。サーバーやクラウドには保存しない。
     st.session_state["_pro_guest_image"] = {
         "bytes": payload,
-        "ext": "pdf" if mime == "application/pdf" else ("heic" if mime == "image/heic" else "jpg"),
+        "ext": {"application/pdf": "pdf", "image/heic": "heic", "image/png": "png"}.get(mime, "jpg"),
         "mime": mime,
     }
 
@@ -3872,7 +3896,7 @@ def _render_pro_guest_demo() -> None:
             else "あなたのレシートの読み取り結果です（保存はされません）。"
         )
         guest_image = st.session_state.get("_pro_guest_image") or {}
-        if guest_image.get("mime") == "image/jpeg":
+        if guest_image.get("mime") in ("image/jpeg", "image/png"):
             st.image(guest_image["bytes"], width=220)
         st.markdown(_guest_result_table_html(record), unsafe_allow_html=True)
         if record.get("要確認"):
@@ -3900,9 +3924,9 @@ def _render_pro_guest_demo() -> None:
         if guest_image.get("bytes"):
             # 撮った写真があるときは「写真とCSVをまとめて保存」を一番上に
             # 濃いボタンで置く（2026-12-17 ONLEE：CSV しか落ちなかった）。
-            # ZIP は共有できない種類として隠れることがあるので、写真と
-            # CSV をそのまま複数ファイルで共有シートに渡す。iPhone は
-            # 「"ファイル"に保存」で3つまとめて保存できる。
+            # 写真と CSV を複数ファイルのまま渡すと、iPhone の「"ファイル"に
+            # 保存」で CSV しか残らなかった（ONLEE 実機）。そのため1つの ZIP
+            # を共有し、ZIP を共有できない端末だけ複数ファイルで渡す。
             image_name = (
                 f"{(record.get('日付') or datetime.now().strftime('%Y-%m-%d')).replace('-', '')}"
                 f"_001.{guest_image['ext']}"
@@ -3921,19 +3945,15 @@ def _render_pro_guest_demo() -> None:
                 label="写真とCSVをまとめて保存",
                 primary=True,
                 fallback_zip=(zbuf.getvalue(), f"kakutei_set_taiken_{stamp}.zip"),
-            )
-            photo_html = build_multi_share_button(
-                [(guest_image["bytes"], image_name, guest_image["mime"])],
-                label="写真だけ保存",
+                zip_first=True,
             )
             if set_html:
                 components.html(set_html, height=54)
-            if photo_html:
-                components.html(photo_html, height=54)
             size_kb = max(1, round(len(guest_image["bytes"]) / 1024))
             st.caption(
-                f"写真は軽くしてあります（約{size_kb}KB）。iPhone は共有シートの"
-                "「\"ファイル\"に保存」で写真と CSV を一度に、「画像を保存」で写真アプリに保存できます。"
+                f"写真は軽くしてあります（約{size_kb}KB）。写真と CSV は1つの ZIP に"
+                "まとめて保存されます。iPhone は共有シートの「\"ファイル\"に保存」を選び、"
+                "「ファイル」アプリで ZIP をタップすると写真と CSV が出てきます。"
             )
             if not set_html:
                 st.caption("写真が大きすぎるため、まとめて保存はできません。CSV は下のボタンから保存できます。")
