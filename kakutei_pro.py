@@ -3545,6 +3545,93 @@ def optimize_image(file_bytes: bytes, max_px: int = 1200, quality: int = 72) -> 
         return file_bytes
 
 
+def apply_camera_capture_preference():
+    components.html(
+        """
+        <script>
+        (function() {
+            // ラベルは label_visibility="collapsed" で隠しているため、文字ではなく
+            // ウィジェットの key（st-key-...）と aria-label で種類を見分ける。
+            function keyOf(box) {
+                let holder = box;
+                while (holder) {
+                    for (const cls of Array.from(holder.classList || [])) {
+                        if (cls.indexOf("st-key-") === 0) return cls.slice(7);
+                    }
+                    holder = holder.parentElement;
+                }
+                return "";
+            }
+            function kindOf(box) {
+                const key = keyOf(box);
+                if (key.indexOf("un_cam_up_") === 0 || key.indexOf("cam_up_") === 0) return "camera";
+                if (key.indexOf("shot_up_") === 0) return "screenshot";
+                if (key.indexOf("excel_") === 0) return "excel";
+                if (key.indexOf("un_receipt_upload_") === 0 || key.indexOf("up_") === 0) return "upload";
+                const zone = box.querySelector('[data-testid="stFileUploaderDropzone"]');
+                const label = (zone && zone.getAttribute("aria-label")) || box.innerText || "";
+                if (label.indexOf("撮影") >= 0) return "camera";
+                if (label.indexOf("スクショ") >= 0) return "screenshot";
+                if (label.indexOf("Excel") >= 0) return "excel";
+                if (label.indexOf("画像") >= 0 || label.indexOf("PDF") >= 0) return "upload";
+                return "";
+            }
+            function bindCaptureInputs() {
+                const doc = (window.parent && window.parent.document) || document;
+                const uploaders = doc.querySelectorAll('[data-testid="stFileUploader"]');
+                uploaders.forEach(function(box) {
+                    const kind = kindOf(box);
+                    if (!kind) return;
+                    const inp = box.querySelector('input[type="file"]');
+                    // data-pro-btn はアップロードボタンだけに付ける
+                    // （チップの削除ボタンや Add files には付けない）。
+                    let btn = null;
+                    box.querySelectorAll('button').forEach(function(b) {
+                        const a = b.getAttribute('aria-label') || '';
+                        const isChipBtn = b.closest('[data-testid="stFileChips"]') !== null
+                            || a === 'Add files'
+                            || a.indexOf('Remove ') === 0
+                            || a.indexOf('Cancel upload') === 0;
+                        if (isChipBtn) {
+                            if (b.getAttribute('data-pro-btn')) b.removeAttribute('data-pro-btn');
+                        } else if (!btn) {
+                            btn = b;
+                        }
+                    });
+                    if (inp) {
+                        if (kind === "camera") {
+                            inp.setAttribute("accept", "image/*");
+                            inp.setAttribute("capture", "environment");
+                        } else {
+                            inp.removeAttribute("capture");
+                        }
+                    }
+                    if (btn && btn.getAttribute("data-pro-btn") !== kind) {
+                        btn.setAttribute("data-pro-btn", kind);
+                    }
+                });
+            }
+            bindCaptureInputs();
+            [100, 300, 700, 1500].forEach(function(ms) {
+                setTimeout(bindCaptureInputs, ms);
+            });
+            try {
+                const doc = (window.parent && window.parent.document) || document;
+                if (doc && doc.body && !doc.body._kakuteiBtnObserver) {
+                    doc.body._kakuteiBtnObserver = true;
+                    const obs = new MutationObserver(function() {
+                        bindCaptureInputs();
+                    });
+                    obs.observe(doc.body, { childList: true, subtree: true });
+                }
+            } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
 def _step_label(num: int, text: str) -> str:
     """段階ラベル（円形バッジ＋言葉＋右へ伸びる細い線）の HTML。
 
@@ -3644,6 +3731,13 @@ def _guest_read_own_receipt(uploaded_file) -> None:
         return
     st.session_state["_pro_guest_record"] = record
     st.session_state["_pro_guest_source"] = "own"
+    # 撮ったレシート画像は、CSV と一緒に手元へ保存できるよう、この画面の
+    # セッション（メモリ）にだけ置く。サーバーやクラウドには保存しない。
+    st.session_state["_pro_guest_image"] = {
+        "bytes": payload,
+        "ext": "pdf" if mime == "application/pdf" else ("heic" if mime == "image/heic" else "jpg"),
+        "mime": mime,
+    }
 
 
 def _render_pro_guest_demo() -> None:
@@ -3674,6 +3768,7 @@ def _render_pro_guest_demo() -> None:
                 GUEST_SAMPLE_RECEIPT
             )
             st.session_state["_pro_guest_source"] = "sample"
+            st.session_state.pop("_pro_guest_image", None)
             st.session_state["_pro_guest_clicks"] = (
                 int(st.session_state.get("_pro_guest_clicks", 0)) + 1
             )
@@ -3687,15 +3782,29 @@ def _render_pro_guest_demo() -> None:
             st.warning(guest_error)
         if left > 0:
             st.caption(
-                f"撮影するか画像・PDFを選ぶと、実際に読み取ります（あと{left}回まで・保存はされません）。"
+                f"手元のレシートを撮ると、実際に読み取ります（あと{left}回まで・保存はされません）。"
             )
-            guest_file = st.file_uploader(
-                "レシートを撮影・選択",
-                type=["jpg", "jpeg", "png", "webp", "heic", "pdf"],
+            # 本番の「1 撮影」と同じ部品・同じ見た目にする（2026-12-17 ONLEE 指摘：
+            # 体験なら「撮影」ボタンで背面カメラがすぐ開くほうがらしい）。
+            # key の頭（cam_up_ / up_）で apply_camera_capture_preference が
+            # 撮影欄に capture="environment" を付け、CSS が「撮影」（濃い塗り）と
+            # 「画像・PDFを選択」（白）のボタンにする。
+            apply_camera_capture_preference()
+            guest_cam = st.file_uploader(
+                "撮影",
+                type=["jpg", "jpeg", "png", "webp", "heic"],
                 accept_multiple_files=False,
-                key=f"pro_guest_up_{reads}",
+                key=f"cam_up_guest_{reads}",
                 label_visibility="collapsed",
             )
+            guest_pick = st.file_uploader(
+                "画像・PDFを選択",
+                type=["jpg", "jpeg", "png", "webp", "heic", "pdf"],
+                accept_multiple_files=False,
+                key=f"up_guest_{reads}",
+                label_visibility="collapsed",
+            )
+            guest_file = guest_cam if guest_cam is not None else guest_pick
             if guest_file is not None:
                 with st.spinner("読み取り中…"):
                     _guest_read_own_receipt(guest_file)
@@ -3712,6 +3821,9 @@ def _render_pro_guest_demo() -> None:
             if st.session_state.get("_pro_guest_source") == "sample"
             else "あなたのレシートの読み取り結果です（保存はされません）。"
         )
+        guest_image = st.session_state.get("_pro_guest_image") or {}
+        if guest_image.get("mime") == "image/jpeg":
+            st.image(guest_image["bytes"], width=220)
         result = pd.DataFrame(
             {
                 "項目": list(GUEST_RESULT_FIELDS),
@@ -3734,7 +3846,7 @@ def _render_pro_guest_demo() -> None:
         detail_bytes = build_detail_csv([record])
         detail_html = build_share_button(
             detail_bytes,
-            f"kakutei_meisai_sample_{stamp}.csv",
+            f"kakutei_meisai_taiken_{stamp}.csv",
             "text/csv",
             label="明細CSVを共有・保存",
         )
@@ -3756,15 +3868,40 @@ def _render_pro_guest_demo() -> None:
         st.code("\n".join(preview.splitlines()[:4]), language=None)
         journal_html = build_share_button(
             journal_bytes,
-            f"shiwake_{journal_suffix}_sample_{stamp}.csv",
+            f"shiwake_{journal_suffix}_taiken_{stamp}.csv",
             "text/csv",
             label="会計ソフト用CSVを共有・保存",
         )
         if journal_html:
             components.html(journal_html, height=54)
+        if guest_image.get("bytes"):
+            # 撮ったレシート画像と CSV をまとめて1つの ZIP に（本番の
+            # 「画像もZIPに同梱する」と同じ形）。iPhone は共有シートの
+            # 「"ファイル"に保存」で1回で保存できる。
+            image_name = (
+                f"{(record.get('日付') or datetime.now().strftime('%Y-%m-%d')).replace('-', '')}"
+                f"_001.{guest_image['ext']}"
+            )
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr(f"kakutei_meisai_taiken_{stamp}.csv", detail_bytes)
+                zf.writestr(f"shiwake_{journal_suffix}_taiken_{stamp}.csv", journal_bytes)
+                zf.writestr(f"receipts/{image_name}", guest_image["bytes"])
+            zip_html = build_share_button(
+                zbuf.getvalue(),
+                f"kakutei_set_taiken_{stamp}.zip",
+                "application/zip",
+                label="レシート画像とCSVをまとめて共有・保存",
+            )
+            if zip_html:
+                components.html(zip_html, height=54)
+                st.caption("ZIP の中身：明細CSV・会計ソフト用CSV・撮ったレシート画像。")
+            else:
+                st.caption("画像が大きすぎるため、まとめて保存はできません。CSV は上のボタンから保存できます。")
         if st.button("別のレシートで試す", key="pro_guest_again", width="stretch"):
             st.session_state.pop("_pro_guest_record", None)
             st.session_state.pop("_pro_guest_source", None)
+            st.session_state.pop("_pro_guest_image", None)
             st.session_state["_pro_guest_clicks"] = (
                 int(st.session_state.get("_pro_guest_clicks", 0)) + 1
             )
@@ -3939,6 +4076,7 @@ def render_free_entry() -> None:
                 st.session_state["_pro_guest_clicks"] = 0
                 st.session_state.pop("_pro_guest_record", None)
                 st.session_state.pop("_pro_guest_source", None)
+                st.session_state.pop("_pro_guest_image", None)
                 st.rerun()
             if st.button(
                 f"FREE 月{FREE_MONTHLY_LIMIT}件まで 新規会員登録",
@@ -4199,93 +4337,6 @@ if not st.session_state.get("un_access_token") and not st.session_state.get("is_
 
 if verified_note() and not st.session_state.get("un_access_token"):
     st.success(verified_note())
-
-
-def apply_camera_capture_preference():
-    components.html(
-        """
-        <script>
-        (function() {
-            // ラベルは label_visibility="collapsed" で隠しているため、文字ではなく
-            // ウィジェットの key（st-key-...）と aria-label で種類を見分ける。
-            function keyOf(box) {
-                let holder = box;
-                while (holder) {
-                    for (const cls of Array.from(holder.classList || [])) {
-                        if (cls.indexOf("st-key-") === 0) return cls.slice(7);
-                    }
-                    holder = holder.parentElement;
-                }
-                return "";
-            }
-            function kindOf(box) {
-                const key = keyOf(box);
-                if (key.indexOf("un_cam_up_") === 0 || key.indexOf("cam_up_") === 0) return "camera";
-                if (key.indexOf("shot_up_") === 0) return "screenshot";
-                if (key.indexOf("excel_") === 0) return "excel";
-                if (key.indexOf("un_receipt_upload_") === 0 || key.indexOf("up_") === 0) return "upload";
-                const zone = box.querySelector('[data-testid="stFileUploaderDropzone"]');
-                const label = (zone && zone.getAttribute("aria-label")) || box.innerText || "";
-                if (label.indexOf("撮影") >= 0) return "camera";
-                if (label.indexOf("スクショ") >= 0) return "screenshot";
-                if (label.indexOf("Excel") >= 0) return "excel";
-                if (label.indexOf("画像") >= 0 || label.indexOf("PDF") >= 0) return "upload";
-                return "";
-            }
-            function bindCaptureInputs() {
-                const doc = (window.parent && window.parent.document) || document;
-                const uploaders = doc.querySelectorAll('[data-testid="stFileUploader"]');
-                uploaders.forEach(function(box) {
-                    const kind = kindOf(box);
-                    if (!kind) return;
-                    const inp = box.querySelector('input[type="file"]');
-                    // data-pro-btn はアップロードボタンだけに付ける
-                    // （チップの削除ボタンや Add files には付けない）。
-                    let btn = null;
-                    box.querySelectorAll('button').forEach(function(b) {
-                        const a = b.getAttribute('aria-label') || '';
-                        const isChipBtn = b.closest('[data-testid="stFileChips"]') !== null
-                            || a === 'Add files'
-                            || a.indexOf('Remove ') === 0
-                            || a.indexOf('Cancel upload') === 0;
-                        if (isChipBtn) {
-                            if (b.getAttribute('data-pro-btn')) b.removeAttribute('data-pro-btn');
-                        } else if (!btn) {
-                            btn = b;
-                        }
-                    });
-                    if (inp) {
-                        if (kind === "camera") {
-                            inp.setAttribute("accept", "image/*");
-                            inp.setAttribute("capture", "environment");
-                        } else {
-                            inp.removeAttribute("capture");
-                        }
-                    }
-                    if (btn && btn.getAttribute("data-pro-btn") !== kind) {
-                        btn.setAttribute("data-pro-btn", kind);
-                    }
-                });
-            }
-            bindCaptureInputs();
-            [100, 300, 700, 1500].forEach(function(ms) {
-                setTimeout(bindCaptureInputs, ms);
-            });
-            try {
-                const doc = (window.parent && window.parent.document) || document;
-                if (doc && doc.body && !doc.body._kakuteiBtnObserver) {
-                    doc.body._kakuteiBtnObserver = true;
-                    const obs = new MutationObserver(function() {
-                        bindCaptureInputs();
-                    });
-                    obs.observe(doc.body, { childList: true, subtree: true });
-                }
-            } catch (e) {}
-        })();
-        </script>
-        """,
-        height=0,
-    )
 
 
 def build_excel_bytes(records: list) -> bytes:
