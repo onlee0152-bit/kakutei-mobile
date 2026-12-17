@@ -675,6 +675,28 @@ _PRO_THEME_CSS = """
         margin: 0 4px 12px;
     }
     .pro-first-intro .free-foot { text-align: center; margin-top: 0; }
+    /* 登録なし体験のサンプルレシート（2026-12-17） */
+    .pro-guest-receipt {
+        background: #FFFFFF;
+        border: 1px dashed #B9AE9C;
+        border-radius: 6px;
+        padding: 14px 18px;
+        margin: 4px auto 12px;
+        max-width: 300px;
+        color: #221E19;
+        font-size: 0.92rem;
+        line-height: 1.7;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    }
+    .pro-guest-receipt-store { text-align: center; font-weight: 800; font-size: 1rem; }
+    .pro-guest-receipt-date { text-align: center; color: #5A5248; margin-bottom: 6px; }
+    .pro-guest-receipt-row { display: flex; justify-content: space-between; gap: 12px; }
+    .pro-guest-receipt-total {
+        border-top: 1px solid #D8CFC0;
+        margin-top: 4px;
+        padding-top: 4px;
+        font-weight: 800;
+    }
     .pro-entry-heading {
         font-size: 1.15rem;
         font-weight: 800;
@@ -3503,36 +3525,227 @@ def _render_pro_first_visit_intro() -> None:
     )
 
 
-def _render_pro_guest_demo() -> None:
-    """登録なし体験：サンプルレシートで流れを1つずつ見せる（保存・課金なし）。
+# 登録なし体験で読み取るサンプルレシート（実在の店・番号は使わない）。
+# 画面のレシート絵と同じ内容を、本番と同じ receipt_to_record に通す。
+GUEST_SAMPLE_RECEIPT = {
+    "date": "2026-12-09",
+    "store": "サンプル文具店",
+    "category": "消耗品費",
+    "category_confidence": "high",
+    "amount": 1280,
+    "tax_rate": 10,
+    "tax_amount": 116,
+    "invoice_no": "",
+    "payment_method": "現金",
+    "summary": "ボールペン・ノート",
+}
+# 自分のレシートを実際に読み取れる回数（このブラウザのセッションごと）。
+# 登録なしで AI 読み取りを使い放題にしないための上限。
+GUEST_OWN_READ_LIMIT = 3
+GUEST_RESULT_FIELDS = (
+    "日付",
+    "取引先・店名",
+    "勘定科目",
+    "税込金額",
+    "消費税額",
+    "支払方法",
+    "摘要・品目",
+)
 
-    テスター指摘（2026-12-12）：体験してから登録したい。操作が5回を
-    超えたらログイン／登録を促す。実レシートの読み取りは登録後
-    （FREE 月150件）で、ゲストではサンプル表示のみ。
+
+def _guest_sample_receipt_html() -> str:
+    """サンプルレシートの絵（行頭インデントなし＝コードブロック化を防ぐ）。"""
+    return """<div class="pro-guest-receipt">
+<div class="pro-guest-receipt-store">サンプル文具店</div>
+<div class="pro-guest-receipt-date">2026年12月9日</div>
+<div class="pro-guest-receipt-row"><span>ボールペン</span><span>¥480</span></div>
+<div class="pro-guest-receipt-row"><span>ノート</span><span>¥800</span></div>
+<div class="pro-guest-receipt-row pro-guest-receipt-total"><span>合計</span><span>¥1,280</span></div>
+<div class="pro-guest-receipt-row"><span>（内消費税等 10%）</span><span>¥116</span></div>
+<div class="pro-guest-receipt-row"><span>お支払い</span><span>現金</span></div>
+</div>"""
+
+
+def _guest_read_own_receipt(uploaded_file) -> None:
+    """登録なし体験で、自分のレシートを本番と同じ AI で読み取る（保存しない）。
+
+    画面の記録（records）・クラウド・月の件数には一切入れない。
+    結果は _pro_guest_record にだけ置き、画面を閉じれば消える。
     """
-    steps = [
-        ("1. 撮影", "レシートを撮影するか、画像・PDFを選ぶだけです。", "サンプルレシート", "コンビニ　¥1,280"),
-        ("2. 読み取り", "日付・店名・金額・勘定科目を自動で読み取ります。", "消耗品費", "コンビニ / 2026-12-09 / ¥1,280"),
-        ("3. 出力", "明細CSVや会計ソフト用CSV（freee・マネーフォワード・弥生）で保存できます。", "CSV", "確定申告の準備がぐっとラクに"),
-    ]
-    step = max(0, min(int(st.session_state.get("_pro_guest_step", 0)), len(steps) - 1))
-    title, note, value, label = steps[step]
+    st.session_state["_pro_guest_reads"] = (
+        int(st.session_state.get("_pro_guest_reads", 0)) + 1
+    )
+    raw = uploaded_file.getvalue()
+    if not raw:
+        st.session_state["_pro_guest_error"] = "空のファイルでした。もう一度選んでください。"
+        return
+    name = (uploaded_file.name or "").lower()
+    ftype = (uploaded_file.type or "").lower()
+    if ftype == "application/pdf" or name.endswith(".pdf"):
+        payload, mime = raw, "application/pdf"
+    else:
+        payload = optimize_image(raw)
+        mime = "image/jpeg"
+        if payload == raw and (name.endswith(".heic") or "heic" in ftype):
+            mime = "image/heic"
+    try:
+        parsed = analyze_receipt_bytes(
+            get_secret("GEMINI_API_KEY"),
+            payload,
+            mime_type=mime,
+            model=PRIMARY_MODEL,
+        )
+    except Exception as exc:
+        st.session_state["_pro_guest_error"] = (
+            "いま読み取りが混み合っています。少し待ってからもう一度お試しください。"
+            if ocr_error_is_busy(exc)
+            else "読み取れませんでした。明るい場所でレシート全体が入るように撮るか、"
+            "サンプルでお試しください。"
+        )
+        return
+    record = receipt_to_record(parsed)
+    if not parse_yen(record.get("税込金額")):
+        st.session_state["_pro_guest_error"] = (
+            "金額を読み取れませんでした。レシート全体が入るように撮り直してください。"
+        )
+        return
+    st.session_state["_pro_guest_record"] = record
+    st.session_state["_pro_guest_source"] = "own"
+
+
+def _render_pro_guest_demo() -> None:
+    """登録なし体験：実際に 撮影 → 読み取り → 出力（CSV）まで試す。
+
+    テスター指摘（2026-12-12）：体験してから登録したい。
+    ONLEE 指摘（2026-12-17）：体験が説明だけで、実際に撮れない。
+    → サンプルレシートなら AI を使わず本番と同じ変換・CSV を通し、
+      自分のレシートは本番と同じ AI で GUEST_OWN_READ_LIMIT 回まで読み取る。
+    どちらも記録・クラウド・月の件数には入れず、保存はされません。
+    """
     st.markdown('<div class="pro-entry-heading">登録なし体験</div>', unsafe_allow_html=True)
-    st.caption("サンプル表示です。入力・保存はされません。実際の読み取りは登録後（FREE 月150件まで）です。")
-    st.info(f"{title}\n\n{value}　{label}\n\n{note}")
-    st.caption(f"{step + 1} / {len(steps)}")
-    cols = st.columns(2)
-    if cols[0].button("戻る", key="pro_guest_back", width="stretch", disabled=step == 0):
-        st.session_state["_pro_guest_step"] = step - 1
-        st.session_state["_pro_guest_clicks"] = int(st.session_state.get("_pro_guest_clicks", 0)) + 1
-        st.rerun()
-    if cols[1].button("次へ" if step < len(steps) - 1 else "最初へ", key="pro_guest_next", width="stretch"):
-        st.session_state["_pro_guest_step"] = step + 1 if step < len(steps) - 1 else 0
-        st.session_state["_pro_guest_clicks"] = int(st.session_state.get("_pro_guest_clicks", 0)) + 1
-        st.rerun()
-    if int(st.session_state.get("_pro_guest_clicks", 0)) >= 5:
-        st.warning("体験はここまででも十分です。自分のレシートで使うには、ログインまたは新規会員登録へどうぞ。")
-    if st.button(f"FREE 月{FREE_MONTHLY_LIMIT}件まで 新規会員登録", key="pro_guest_to_signup", width="stretch"):
+    st.caption("ここで試したレシートと読み取り結果は、どこにも保存はされません。")
+    record = st.session_state.get("_pro_guest_record")
+    reads = int(st.session_state.get("_pro_guest_reads", 0))
+    left = max(0, GUEST_OWN_READ_LIMIT - reads)
+
+    if not record:
+        st.markdown(_step_label(1, "撮影"), unsafe_allow_html=True)
+        st.markdown(_guest_sample_receipt_html(), unsafe_allow_html=True)
+        if st.button(
+            "このサンプルを読み取る",
+            key="pro_guest_read_sample",
+            type="primary",
+            width="stretch",
+        ):
+            st.session_state["_pro_guest_record"] = receipt_to_record(
+                GUEST_SAMPLE_RECEIPT
+            )
+            st.session_state["_pro_guest_source"] = "sample"
+            st.session_state["_pro_guest_clicks"] = (
+                int(st.session_state.get("_pro_guest_clicks", 0)) + 1
+            )
+            st.rerun()
+        st.markdown(
+            '<div class="pro-entry-divider"><span>自分のレシートで試す</span></div>',
+            unsafe_allow_html=True,
+        )
+        guest_error = st.session_state.pop("_pro_guest_error", "")
+        if guest_error:
+            st.warning(guest_error)
+        if left > 0:
+            st.caption(
+                f"撮影するか画像・PDFを選ぶと、実際に読み取ります（あと{left}回まで・保存はされません）。"
+            )
+            guest_file = st.file_uploader(
+                "レシートを撮影・選択",
+                type=["jpg", "jpeg", "png", "webp", "heic", "pdf"],
+                accept_multiple_files=False,
+                key=f"pro_guest_up_{reads}",
+                label_visibility="collapsed",
+            )
+            if guest_file is not None:
+                with st.spinner("読み取り中…"):
+                    _guest_read_own_receipt(guest_file)
+                st.rerun()
+        else:
+            st.caption(
+                "登録なしで読み取れる回数を使い切りました。続きは無料の会員登録（FREE 月"
+                f"{FREE_MONTHLY_LIMIT}件まで）でどうぞ。"
+            )
+    else:
+        st.markdown(_step_label(2, "読み取り"), unsafe_allow_html=True)
+        st.caption(
+            "サンプルレシートの読み取り結果です。"
+            if st.session_state.get("_pro_guest_source") == "sample"
+            else "あなたのレシートの読み取り結果です（保存はされません）。"
+        )
+        result = pd.DataFrame(
+            {
+                "項目": list(GUEST_RESULT_FIELDS),
+                "読み取り結果": [
+                    (
+                        f"¥{parse_yen(record.get(col)):,}"
+                        if col in ("税込金額", "消費税額")
+                        else str(record.get(col) or "")
+                    )
+                    for col in GUEST_RESULT_FIELDS
+                ],
+            }
+        )
+        st.dataframe(result, hide_index=True, width="stretch")
+        if record.get("要確認"):
+            st.caption("勘定科目は自信が低いため、登録後の画面では「要確認」の印が付きます。")
+
+        st.markdown(_step_label(3, "出力"), unsafe_allow_html=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M")
+        detail_bytes = build_detail_csv([record])
+        detail_html = build_share_button(
+            detail_bytes,
+            f"kakutei_meisai_sample_{stamp}.csv",
+            "text/csv",
+            label="明細CSVを共有・保存",
+        )
+        if detail_html:
+            components.html(detail_html, height=54)
+        journal_format = st.radio(
+            "会計ソフト",
+            options=list(JOURNAL_CSV_FORMATS.keys()),
+            format_func=lambda key: JOURNAL_CSV_FORMATS[key][0],
+            horizontal=True,
+            key="pro_guest_journal_format",
+        )
+        journal_suffix = JOURNAL_CSV_FORMATS[journal_format][1]
+        journal_bytes = build_journal_csv([record], journal_format)
+        try:
+            preview = journal_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            preview = journal_bytes.decode("cp932", errors="replace")
+        st.code("\n".join(preview.splitlines()[:4]), language=None)
+        journal_html = build_share_button(
+            journal_bytes,
+            f"shiwake_{journal_suffix}_sample_{stamp}.csv",
+            "text/csv",
+            label="会計ソフト用CSVを共有・保存",
+        )
+        if journal_html:
+            components.html(journal_html, height=54)
+        if st.button("別のレシートで試す", key="pro_guest_again", width="stretch"):
+            st.session_state.pop("_pro_guest_record", None)
+            st.session_state.pop("_pro_guest_source", None)
+            st.session_state["_pro_guest_clicks"] = (
+                int(st.session_state.get("_pro_guest_clicks", 0)) + 1
+            )
+            st.rerun()
+        st.info(
+            f"自分のレシートを毎月まとめて記録するなら、無料の会員登録（FREE 月{FREE_MONTHLY_LIMIT}件まで）でどうぞ。"
+        )
+
+    if st.button(
+        f"FREE 月{FREE_MONTHLY_LIMIT}件まで 新規会員登録",
+        key="pro_guest_to_signup",
+        type="primary" if record else "secondary",
+        width="stretch",
+    ):
         st.session_state["_pro_entry_view"] = "signup"
         st.rerun()
     if st.button("ログインへ戻る", key="pro_guest_to_login", width="stretch"):
@@ -3690,8 +3903,9 @@ def render_free_entry() -> None:
             ):
                 st.session_state.pop("pro_gate_login_form_reset_toggle", None)
                 st.session_state["_pro_entry_view"] = "guest"
-                st.session_state["_pro_guest_step"] = 0
                 st.session_state["_pro_guest_clicks"] = 0
+                st.session_state.pop("_pro_guest_record", None)
+                st.session_state.pop("_pro_guest_source", None)
                 st.rerun()
             if st.button(
                 f"FREE 月{FREE_MONTHLY_LIMIT}件まで 新規会員登録",

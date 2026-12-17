@@ -42,10 +42,12 @@ class InspectionFixesTest(unittest.TestCase):
         self.assertIn("確定申告の準備がぐっとラクに", self.pro)
 
     def test_sample_and_stage_names(self):
-        self.assertIn('"消耗品費", "コンビニ / 2026-12-09 / ¥1,280"', self.pro)
+        # 体験のサンプルは実際に読み取れる形になった（2026-12-17）
+        self.assertIn('"category": "消耗品費"', self.pro)
+        self.assertIn('"amount": 1280', self.pro)
         self.assertNotIn("書き出す", self.pro.split("deploy")[0])
-        self.assertIn('"1. 撮影"', self.pro)
-        self.assertIn('"3. 出力"', self.pro)
+        self.assertIn('_step_label(1, "撮影")', self.pro)
+        self.assertIn('_step_label(3, "出力")', self.pro)
 
     def test_zero_records_guidance_and_output_disabled(self):
         self.assertIn("まだレシートがありません", self.pro)
