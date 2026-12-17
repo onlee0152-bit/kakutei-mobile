@@ -4100,6 +4100,11 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
     # 従来どおりタイトル＋ログインを先に出す。写真ヒーローは新規会員
     # 登録画面の中だけ（2026-12-11 Kim 指示）。
     _render_scroll_top()
+    # 「?trial=1」で開いたら、最初の1回だけ登録なし体験を直接開く
+    # （公開ページ docs/trial/un からの案内、2026-12-18）。
+    if st.query_params.get("trial") == "1" and not st.session_state.get("_un_trial_link_done"):
+        st.session_state["_un_trial_link_done"] = True
+        st.session_state["_un_entry_view"] = "guest"
     _un_entry_view = st.session_state.get("_un_entry_view", "login")
     if _un_entry_view not in ("signup", "guest"):
         st.markdown(
