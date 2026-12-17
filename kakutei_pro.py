@@ -33,6 +33,7 @@ from un_common import (
     base_css,
     build_detail_csv,
     build_recover_endpoint,
+    build_multi_share_button,
     build_share_button,
     build_summary_csv,
     classify_cf_attribute,
@@ -697,6 +698,15 @@ _PRO_THEME_CSS = """
         padding-top: 4px;
         font-weight: 800;
     }
+    .pro-guest-result {
+        width: 100%; border-collapse: collapse; margin: 0.4rem 0 0.8rem;
+        font-size: 0.98rem;
+    }
+    .pro-guest-result th, .pro-guest-result td {
+        text-align: left; padding: 0.45rem 0.6rem;
+        border-bottom: 1px solid #e3ddd2; vertical-align: top;
+    }
+    .pro-guest-result th { width: 38%; color: #6b655b; font-weight: 600; white-space: nowrap; }
     .pro-entry-heading {
         font-size: 1.15rem;
         font-weight: 800;
@@ -3686,6 +3696,46 @@ def _guest_sample_receipt_html() -> str:
 </div>"""
 
 
+GUEST_IMAGE_MAX_PX = 1200
+GUEST_IMAGE_QUALITY = 72
+
+
+def _guest_light_image(raw: bytes) -> bytes:
+    """体験で撮った・選んだ写真を、読み取りと保存の両方に使う軽い JPEG にする。
+
+    2026-12-17 ONLEE 要望：撮影した写真も、既に撮ってある写真も軽くして
+    ダウンロードしたい。長い辺 GUEST_IMAGE_MAX_PX・画質 GUEST_IMAGE_QUALITY
+    （文字は読める大きさ）。iPhone の HEIC も pillow-heif があれば JPEG に
+    変える。変えられないときは元のまま返す。
+    """
+    try:
+        import pillow_heif  # requirements.txt にある。無い環境ではそのまま。
+
+        pillow_heif.register_heif_opener()
+    except Exception:
+        pass
+    return optimize_image(raw, max_px=GUEST_IMAGE_MAX_PX, quality=GUEST_IMAGE_QUALITY)
+
+
+def _guest_result_table_html(record: dict) -> str:
+    """読み取り結果の表（ツールバーの出ない、ただの HTML 表）。
+
+    st.dataframe だと右上にツールバー（表示・ダウンロード・検索・全画面）が
+    出て、そのダウンロードで表だけの CSV が落ちる。体験では自前の保存
+    ボタンだけにする（2026-12-17 ONLEE 指摘：役割が分からないので無くす）。
+    """
+    rows = []
+    for col in GUEST_RESULT_FIELDS:
+        if col in ("税込金額", "消費税額"):
+            value = f"¥{parse_yen(record.get(col)):,}"
+        else:
+            value = str(record.get(col) or "")
+        rows.append(
+            f"<tr><th>{html.escape(col)}</th><td>{html.escape(value)}</td></tr>"
+        )
+    return '<table class="pro-guest-result">' + "".join(rows) + "</table>"
+
+
 def _guest_read_own_receipt(uploaded_file) -> None:
     """登録なし体験で、自分のレシートを本番と同じ AI で読み取る（保存しない）。
 
@@ -3704,7 +3754,7 @@ def _guest_read_own_receipt(uploaded_file) -> None:
     if ftype == "application/pdf" or name.endswith(".pdf"):
         payload, mime = raw, "application/pdf"
     else:
-        payload = optimize_image(raw)
+        payload = _guest_light_image(raw)
         mime = "image/jpeg"
         if payload == raw and (name.endswith(".heic") or "heic" in ftype):
             mime = "image/heic"
@@ -3824,34 +3874,14 @@ def _render_pro_guest_demo() -> None:
         guest_image = st.session_state.get("_pro_guest_image") or {}
         if guest_image.get("mime") == "image/jpeg":
             st.image(guest_image["bytes"], width=220)
-        result = pd.DataFrame(
-            {
-                "項目": list(GUEST_RESULT_FIELDS),
-                "読み取り結果": [
-                    (
-                        f"¥{parse_yen(record.get(col)):,}"
-                        if col in ("税込金額", "消費税額")
-                        else str(record.get(col) or "")
-                    )
-                    for col in GUEST_RESULT_FIELDS
-                ],
-            }
-        )
-        st.dataframe(result, hide_index=True, width="stretch")
+        st.markdown(_guest_result_table_html(record), unsafe_allow_html=True)
         if record.get("要確認"):
             st.caption("勘定科目は自信が低いため、登録後の画面では「要確認」の印が付きます。")
 
         st.markdown(_step_label(3, "出力"), unsafe_allow_html=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M")
+        detail_name = f"kakutei_meisai_taiken_{stamp}.csv"
         detail_bytes = build_detail_csv([record])
-        detail_html = build_share_button(
-            detail_bytes,
-            f"kakutei_meisai_taiken_{stamp}.csv",
-            "text/csv",
-            label="明細CSVを共有・保存",
-        )
-        if detail_html:
-            components.html(detail_html, height=54)
         journal_format = st.radio(
             "会計ソフト",
             options=list(JOURNAL_CSV_FORMATS.keys()),
@@ -3860,44 +3890,73 @@ def _render_pro_guest_demo() -> None:
             key="pro_guest_journal_format",
         )
         journal_suffix = JOURNAL_CSV_FORMATS[journal_format][1]
+        journal_name = f"shiwake_{journal_suffix}_taiken_{stamp}.csv"
         journal_bytes = build_journal_csv([record], journal_format)
         try:
             preview = journal_bytes.decode("utf-8-sig")
         except UnicodeDecodeError:
             preview = journal_bytes.decode("cp932", errors="replace")
         st.code("\n".join(preview.splitlines()[:4]), language=None)
-        journal_html = build_share_button(
-            journal_bytes,
-            f"shiwake_{journal_suffix}_taiken_{stamp}.csv",
-            "text/csv",
-            label="会計ソフト用CSVを共有・保存",
-        )
-        if journal_html:
-            components.html(journal_html, height=54)
         if guest_image.get("bytes"):
-            # 撮ったレシート画像と CSV をまとめて1つの ZIP に（本番の
-            # 「画像もZIPに同梱する」と同じ形）。iPhone は共有シートの
-            # 「"ファイル"に保存」で1回で保存できる。
+            # 撮った写真があるときは「写真とCSVをまとめて保存」を一番上に
+            # 濃いボタンで置く（2026-12-17 ONLEE：CSV しか落ちなかった）。
+            # ZIP は共有できない種類として隠れることがあるので、写真と
+            # CSV をそのまま複数ファイルで共有シートに渡す。iPhone は
+            # 「"ファイル"に保存」で3つまとめて保存できる。
             image_name = (
                 f"{(record.get('日付') or datetime.now().strftime('%Y-%m-%d')).replace('-', '')}"
                 f"_001.{guest_image['ext']}"
             )
             zbuf = io.BytesIO()
             with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_STORED) as zf:
-                zf.writestr(f"kakutei_meisai_taiken_{stamp}.csv", detail_bytes)
-                zf.writestr(f"shiwake_{journal_suffix}_taiken_{stamp}.csv", journal_bytes)
+                zf.writestr(detail_name, detail_bytes)
+                zf.writestr(journal_name, journal_bytes)
                 zf.writestr(f"receipts/{image_name}", guest_image["bytes"])
-            zip_html = build_share_button(
-                zbuf.getvalue(),
-                f"kakutei_set_taiken_{stamp}.zip",
-                "application/zip",
-                label="レシート画像とCSVをまとめて共有・保存",
+            set_html = build_multi_share_button(
+                [
+                    (guest_image["bytes"], image_name, guest_image["mime"]),
+                    (detail_bytes, detail_name, "text/csv"),
+                    (journal_bytes, journal_name, "text/csv"),
+                ],
+                label="写真とCSVをまとめて保存",
+                primary=True,
+                fallback_zip=(zbuf.getvalue(), f"kakutei_set_taiken_{stamp}.zip"),
             )
-            if zip_html:
-                components.html(zip_html, height=54)
-                st.caption("ZIP の中身：明細CSV・会計ソフト用CSV・撮ったレシート画像。")
-            else:
-                st.caption("画像が大きすぎるため、まとめて保存はできません。CSV は上のボタンから保存できます。")
+            photo_html = build_multi_share_button(
+                [(guest_image["bytes"], image_name, guest_image["mime"])],
+                label="写真だけ保存",
+            )
+            if set_html:
+                components.html(set_html, height=54)
+            if photo_html:
+                components.html(photo_html, height=54)
+            size_kb = max(1, round(len(guest_image["bytes"]) / 1024))
+            st.caption(
+                f"写真は軽くしてあります（約{size_kb}KB）。iPhone は共有シートの"
+                "「\"ファイル\"に保存」で写真と CSV を一度に、「画像を保存」で写真アプリに保存できます。"
+            )
+            if not set_html:
+                st.caption("写真が大きすぎるため、まとめて保存はできません。CSV は下のボタンから保存できます。")
+            st.markdown(
+                '<div class="pro-entry-divider"><span>CSVだけ保存する</span></div>',
+                unsafe_allow_html=True,
+            )
+        detail_html = build_share_button(
+            detail_bytes,
+            detail_name,
+            "text/csv",
+            label="明細CSVを共有・保存",
+        )
+        if detail_html:
+            components.html(detail_html, height=54)
+        journal_html = build_share_button(
+            journal_bytes,
+            journal_name,
+            "text/csv",
+            label="会計ソフト用CSVを共有・保存",
+        )
+        if journal_html:
+            components.html(journal_html, height=54)
         if st.button("別のレシートで試す", key="pro_guest_again", width="stretch"):
             st.session_state.pop("_pro_guest_record", None)
             st.session_state.pop("_pro_guest_source", None)

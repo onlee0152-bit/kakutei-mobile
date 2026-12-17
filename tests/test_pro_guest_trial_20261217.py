@@ -86,9 +86,71 @@ def test_own_shot_can_be_saved_with_csv_but_never_on_the_server():
     demo = _fn("_render_pro_guest_demo", "render_free_entry")
     assert 'st.session_state["_pro_guest_image"] = {' in own
     assert 'zf.writestr(f"receipts/{image_name}", guest_image["bytes"])' in demo
-    assert '"application/zip"' in demo
-    assert "レシート画像とCSVをまとめて共有・保存" in demo
+    assert "build_multi_share_button(" in demo
+    assert "fallback_zip=" in demo
     for forbidden in ("saved_images", "sync_records_to_un", "upload_receipt_image"):
         assert forbidden not in own and forbidden not in demo
     # サンプルや「別のレシートで試す」では前の画像を残さない
     assert demo.count('st.session_state.pop("_pro_guest_image", None)') == 2
+
+
+def test_photo_and_csv_save_comes_first_as_the_dark_button():
+    # 2026-12-17 ONLEE：試したら CSV しか落ちなかった。写真があるときは
+    # 「写真とCSVをまとめて保存」を濃いボタンで CSV ボタンより上に置き、
+    # 「写真だけ保存」も別に置く。
+    demo = _fn("_render_pro_guest_demo", "render_free_entry")
+    i_set = demo.index('label="写真とCSVをまとめて保存"')
+    i_photo = demo.index('label="写真だけ保存"')
+    i_detail = demo.index('label="明細CSVを共有・保存"')
+    i_journal = demo.index('label="会計ソフト用CSVを共有・保存"')
+    assert i_set < i_photo < i_detail < i_journal
+    assert "primary=True" in demo[i_set - 400 : i_set + 200]
+    # 会計ソフトの選択は保存ボタンより上（まとめ保存にも選んだ形式が入る）
+    assert demo.index('key="pro_guest_journal_format"') < i_set
+
+
+def test_result_table_has_no_dataframe_toolbar():
+    # st.dataframe の右上ツールバー（表だけの CSV が落ちる）を出さない。
+    demo = _fn("_render_pro_guest_demo", "render_free_entry")
+    assert "st.dataframe(" not in demo
+    assert "_guest_result_table_html(record)" in demo
+    # 店名などはエスケープして表にする（HTML として解釈させない）。
+    import html as _html
+
+    from un_common import parse_yen
+
+    fields = ast.literal_eval(
+        re.search(r"GUEST_RESULT_FIELDS = (\(.*?\))", PRO, re.S).group(1)
+    )
+    ns = {"html": _html, "GUEST_RESULT_FIELDS": fields, "parse_yen": parse_yen}
+    exec(_fn("_guest_result_table_html", "_guest_read_own_receipt"), ns)
+    out = ns["_guest_result_table_html"]({"取引先・店名": "テスト<b>店</b>", "税込金額": 540})
+    assert "テスト&lt;b&gt;店&lt;/b&gt;" in out and "<b>" not in out
+    assert "¥540" in out
+
+
+def test_shot_and_picked_photos_are_made_light_before_saving():
+    # 2026-12-17 ONLEE：撮影した写真も既に撮った写真も軽くして保存したい。
+    # どちらも同じ _guest_read_own_receipt を通り、_guest_light_image で
+    # 長い辺 1200px の JPEG になる。
+    import io
+
+    from PIL import Image
+
+    own = _fn("_guest_read_own_receipt", "_render_pro_guest_demo")
+    assert "payload = _guest_light_image(raw)" in own
+    light_src = _fn("_guest_light_image", "_guest_result_table_html")
+    opt_src = PRO[PRO.index("def optimize_image") : PRO.index("def apply_camera_capture_preference")]
+    ns = {"io": io, "Image": Image}
+    from PIL import ImageOps
+
+    ns["ImageOps"] = ImageOps
+    exec(opt_src, ns)
+    exec("GUEST_IMAGE_MAX_PX = 1200\nGUEST_IMAGE_QUALITY = 72\n" + light_src, ns)
+    buf = io.BytesIO()
+    Image.effect_noise((3024, 4032), 60).convert("RGB").save(buf, format="PNG")
+    raw = buf.getvalue()
+    light = ns["_guest_light_image"](raw)
+    img = Image.open(io.BytesIO(light))
+    assert img.format == "JPEG" and max(img.size) == 1200
+    assert len(light) < len(raw) // 5
