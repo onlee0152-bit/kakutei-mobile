@@ -3922,18 +3922,12 @@ def _render_pro_guest_demo() -> None:
                 primary=True,
                 fallback_zip=(zbuf.getvalue(), f"kakutei_set_taiken_{stamp}.zip"),
             )
-            photo_html = build_multi_share_button(
-                [(guest_image["bytes"], image_name, guest_image["mime"])],
-                label="写真だけ保存",
-            )
             if set_html:
                 components.html(set_html, height=54)
-            if photo_html:
-                components.html(photo_html, height=54)
             size_kb = max(1, round(len(guest_image["bytes"]) / 1024))
             st.caption(
                 f"写真は軽くしてあります（約{size_kb}KB）。iPhone は共有シートの"
-                "「\"ファイル\"に保存」で写真と CSV を一度に、「画像を保存」で写真アプリに保存できます。"
+                "「\"ファイル\"に保存」で写真と CSV を一度に保存できます。"
             )
             if not set_html:
                 st.caption("写真が大きすぎるため、まとめて保存はできません。CSV は下のボタンから保存できます。")

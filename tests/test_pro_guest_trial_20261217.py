@@ -97,13 +97,16 @@ def test_own_shot_can_be_saved_with_csv_but_never_on_the_server():
 def test_photo_and_csv_save_comes_first_as_the_dark_button():
     # 2026-12-17 ONLEE：試したら CSV しか落ちなかった。写真があるときは
     # 「写真とCSVをまとめて保存」を濃いボタンで CSV ボタンより上に置き、
-    # 「写真だけ保存」も別に置く。
+    # 保存は「写真とCSVをまとめて」と「CSVだけ」の2種類だけ（ONLEE：
+    # 写真だけの保存は要らない）。
     demo = _fn("_render_pro_guest_demo", "render_free_entry")
     i_set = demo.index('label="写真とCSVをまとめて保存"')
-    i_photo = demo.index('label="写真だけ保存"')
+    i_csv_only = demo.index("CSVだけ保存する")
     i_detail = demo.index('label="明細CSVを共有・保存"')
     i_journal = demo.index('label="会計ソフト用CSVを共有・保存"')
-    assert i_set < i_photo < i_detail < i_journal
+    assert i_set < i_csv_only < i_detail < i_journal
+    assert "写真だけ保存" not in demo
+    assert "画像を保存" not in demo
     assert "primary=True" in demo[i_set - 400 : i_set + 200]
     # 会計ソフトの選択は保存ボタンより上（まとめ保存にも選んだ形式が入る）
     assert demo.index('key="pro_guest_journal_format"') < i_set
