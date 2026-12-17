@@ -357,6 +357,13 @@ def _open_un_section(at, label: str):
     return at
 
 
+def _open_un_record(at, mode: str):
+    """UN の「記録」を開き、上部の3ボタン（撮影／スマート決済／手入力）から選ぶ。"""
+    _open_un_section(at, "記録")
+    next(b for b in at.button if b.label == mode).click().run()
+    return at
+
+
 def _main_order(at):
     return [
         (str(getattr(element, "type", type(element).__name__)), getattr(element, "label", None))
@@ -495,17 +502,18 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("税金の取り置き目安", text)
         self.assertIn("安心の余白", text)
         self.assertNotIn("レシートを撮る", [b.label for b in at.button])
-        self.assertIn("流れ", [b.label for b in at.button])
+        self.assertIn("記録", [b.label for b in at.button])
+        self.assertNotIn("流れ", [b.label for b in at.button])
         # 上部バーはメニュー（2本線）と招待だけ。旧・下タブは左ドロワーの行に置き換えた
         self.assertIn("メニュー", [b.label for b in at.button])
         self.assertIn("招待", [b.label for b in at.button])
         self.assertEqual(
             [],
-            [t.label for t in at.tabs if t.label in ("流れ", "記録・取込", "明細", "設定")],
+            [t.label for t in at.tabs if t.label in ("流れ", "記録", "明細", "設定")],
         )
         next(b for b in at.button if b.label == "メニュー").click().run()
         self.assertEqual([], list(at.exception))
-        for label in ("メイン", "流れ", "撮影", "記録・取込", "明細", "友達紹介", "アカウント・設定"):
+        for label in ("メイン", "記録", "明細", "アカウント・設定"):
             self.assertIn(label, [b.label for b in at.button])
         # ドロワーが開いていてもメインは隠れない
         self.assertIn("貯蓄できるお金", _ui_text(at))
@@ -528,8 +536,8 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥90,000", text)
         self.assertIn("毎月の支出 ¥165,000/月", text)
 
-        # 「記録・取込」に固定収支の項目一覧と追加フォームがある
-        _open_un_section(at, "記録・取込")
+        # 「記録」＞「手入力」に固定収支の項目一覧と追加フォームがある
+        _open_un_record(at, "手入力")
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("給与（手取り）", text)
@@ -544,8 +552,8 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("追加して保存", [button.label for button in at.button])
         self.assertEqual(2, len([b for b in at.button if b.label == "削除"]))
 
-        # 月別の詳細テーブルは「流れ」の折りたたみの中
-        _open_un_section(at, "流れ")
+        # 月別の詳細テーブルは「明細」の折りたたみの中（旧・流れの下半分）
+        _open_un_section(at, "明細")
         self.assertIn("今月の予算の残り（目安）", _ui_text(at))
         expander_labels = [expander.label for expander in at.expander]
         self.assertIn("月別の詳細データを見る", expander_labels)
@@ -571,15 +579,17 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertNotIn("mailto", text)
 
     def test_capture_cta_opens_the_capture_view(self):
-        """下部メニューの「撮影」から撮影タブへ移る（メインの主ボタンは廃止）。"""
+        """下部メニューの「記録」は撮影から開く（メインの主ボタンは廃止）。"""
         at = self._run(MEMBER_EMAIL)
         self.assertNotIn("レシートを撮る", [b.label for b in at.button])
-        next(b for b in at.button if b.label == "撮影").click().run()
+        next(b for b in at.button if b.label == "記録").click().run()
         self.assertEqual([], list(at.exception))
-        self.assertEqual("撮影", at.session_state["un_view"])
+        self.assertEqual("記録", at.session_state["un_view"])
+        self.assertEqual("撮影", at.session_state["un_record_mode"])
+        self.assertIn("レシートを撮る（レシー撮る）", _ui_text(at))
 
     def test_add_fixed_expense_item_saves_and_lists(self):
-        at = _open_un_section(self._run(MEMBER_EMAIL), "記録・取込")
+        at = _open_un_record(self._run(MEMBER_EMAIL), "手入力")
         next(s for s in at.selectbox if s.label == "種別").set_value("固定費（家賃・通信費等）")
         next(f for f in at.text_input if f.label == "項目名").set_value("通信費")
         next(n for n in at.number_input if n.label == "月額・円").set_value(8000)
@@ -596,7 +606,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("合計 ¥98,000/月", text)
 
     def test_add_fixed_income_item_keeps_monthly_total_in_sync(self):
-        at = _open_un_section(self._run(MEMBER_EMAIL), "記録・取込")
+        at = _open_un_record(self._run(MEMBER_EMAIL), "手入力")
         next(s for s in at.selectbox if s.label == "種別").set_value("固定収入（手取り）")
         next(f for f in at.text_input if f.label == "項目名").set_value("家賃収入")
         next(n for n in at.number_input if n.label == "月額・円").set_value(120000)
@@ -609,7 +619,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         self.assertIn("毎月の固定収入 ¥370,000・固定費 ¥90,000", _ui_text(at))
 
     def test_delete_fixed_item_updates_totals(self):
-        at = _open_un_section(self._run(MEMBER_EMAIL), "記録・取込")
+        at = _open_un_record(self._run(MEMBER_EMAIL), "手入力")
         delete_buttons = [b for b in at.button if b.label == "削除"]
         self.assertEqual(2, len(delete_buttons))
         # 2つ目＝固定支出（事務所家賃）を削除
@@ -631,7 +641,7 @@ class UnCashflowSmokeTest(_AppSmokeBase):
         at = self._run(MEMBER_EMAIL, user_row=LEGACY_USER_ROW)
         self.assertEqual([], list(at.exception))
         self.assertIn("毎月の固定収入 ¥250,000・固定費 ¥0", _ui_text(at))
-        _open_un_section(at, "記録・取込")
+        _open_un_record(at, "手入力")
         self.assertIn("固定収入（手取り）", _ui_text(at))
         self.assertEqual(
             ["legacy_income"], [item["id"] for item in at.session_state["fixed_items"]]
@@ -1183,13 +1193,13 @@ class UnVariableCostRemovalTest(_AppSmokeBase):
         self.assertNotIn("変動必須費", text)
 
     def test_fixed_item_form_has_only_income_and_expense(self):
-        at = _open_un_section(self._run(), "記録・取込")
+        at = _open_un_record(self._run(), "手入力")
         options = next(s for s in at.selectbox if s.label == "種別").options
         self.assertEqual(["固定収入（手取り）", "固定費（家賃・通信費等）"], options)
         self.assertNotIn("変動必須費", _ui_text(at))
         self.assertEqual(2, len([b for b in at.button if b.label == "削除"]))
         # 電気・ガス・食費は「撮影」「記録」で入れることを案内する
-        self.assertIn("電気・ガス・食費のように毎月変わる生活費は、「撮影」または「記録・取込」で実額を入れると", _ui_text(at))
+        self.assertIn("電気・ガス・食費のように毎月変わる生活費は、「撮影」または「手入力」で実額を入れると", _ui_text(at))
 
 
 class UnDetailEditTest(_AppSmokeBase):
@@ -1250,8 +1260,11 @@ class UnTabStateTest(_AppSmokeBase):
         )
         self.assertEqual("メイン", at.session_state["un_view"])
 
+        # 旧セッションの「記録・取込」は「記録」＞「手入力」に寄せる
         at.session_state["un_view"] = "記録・取込"
         at.run()
+        self.assertEqual("記録", at.session_state["un_view"])
+        self.assertEqual("手入力", at.session_state["un_record_mode"])
 
         next(s for s in at.selectbox if s.label == "種別").set_value("固定費（家賃・通信費等）")
         next(f for f in at.text_input if f.label == "項目名").set_value("通信費")
@@ -1259,8 +1272,9 @@ class UnTabStateTest(_AppSmokeBase):
         next(b for b in at.button if b.label == "追加して保存").click().run()
 
         self.assertEqual([], list(at.exception))
-        # st.rerun() の後も「記録・取込」のまま（メインに戻らない）
-        self.assertEqual("記録・取込", at.session_state["un_view"])
+        # st.rerun() の後も「記録」＞「手入力」のまま（メインに戻らない）
+        self.assertEqual("記録", at.session_state["un_view"])
+        self.assertEqual("手入力", at.session_state["un_record_mode"])
         self.assertIn("「通信費」を追加しました。", _ui_text(at))
 
     def test_detail_section_can_be_selected_from_drawer(self):

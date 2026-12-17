@@ -7,7 +7,7 @@ COMMON = (ROOT / "un_common.py").read_text(encoding="utf-8")
 def test_un_bottom_nav_coexists_with_drawer():
     assert 'key="un_bottom_nav"' in UN
     assert 'key="un_menu"' in UN  # drawer remains
-    for key in ("un_bottom_dash","un_bottom_flow","un_bottom_capture","un_bottom_record","un_bottom_detail","un_bottom_settings"):
+    for key in ("un_bottom_dash","un_bottom_record","un_bottom_detail","un_bottom_settings"):
         assert key in UN
 
 def test_un_nav_and_login_use_callbacks():

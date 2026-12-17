@@ -1497,6 +1497,10 @@ _UN_THEME_CSS = """
         background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
         color: #1A1408 !important; font-weight: 700 !important;
     }
+    /* 記録の上部3ボタン（撮影／スマート決済／手入力）はスマホでも横一列に並べる */
+    .st-key-un_record_switch [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: 6px !important; }
+    .st-key-un_record_switch [data-testid="stColumn"] { min-width: 0 !important; }
+    .st-key-un_record_switch [data-testid="stButton"] button { white-space: nowrap !important; padding: 4px 2px !important; }
     /* 下部バーに本文の末尾が隠れないよう余白を足す。
        バーの高さ（ボタン48px＋上下余白＋safe-area）より大きく取り、
        .block-container の padding 一括指定に負けない詳細度にする。 */
@@ -3368,7 +3372,7 @@ def persist_tax_reserve_rate(email: str, rate: int) -> bool:
 # ==========================================
 # UN の中からそのまま使えるようにした Pro の機能。
 # 保存先は UN と同じ un_transactions（source='kakutei_pro'）なので、
-# 撮った瞬間に 流れ・明細・確定申告 の数字へ反映される。
+# 撮った瞬間に メイン・明細・確定申告 の数字へ反映される。
 RECEIPT_UN_REWARD = 20      # 1件保存ごとの UN（Pro と同じ）
 RECEIPT_FREE_LIMIT = 10     # 無料版（単体の Pro）は1日10件まで
 
@@ -4340,7 +4344,7 @@ if _on_main_view and needs_onboarding(
     st.caption("固定収入・固定費・手元資金を入れると、UN SCOREと安心の余白が動き出します。")
     if st.button("あとで設定する", key="ob_skip_all", width="stretch"):
         _finish_onboarding(
-            "初期設定はあとで大丈夫です。「記録・取込」からいつでも登録できます。"
+            "初期設定はあとで大丈夫です。「記録」の「手入力」からいつでも登録できます。"
         )
     if _ob_step == 0:
         # 働き方で入口を分ける（既定は従来の個人事業・フリーランス向け 3 ステップ）。
@@ -4617,7 +4621,7 @@ stage_label = un_score["stage"]
 
 st.session_state["current_stage"] = stage_label
 
-# --- 「流れ」タブの3つの判断カード用の指標 ---
+# --- メインの判断カード用の指標 ---
 # 納税リザーブは、記録のある今年（なければ最新年）の黒字から計算する。
 dash_years = available_years(df_all)
 dash_tax_year = default_tax_year(dash_years)
@@ -4695,29 +4699,29 @@ if not df_all.empty:
 # セクションの選択を st.session_state["un_view"] に覚えさせ、st.rerun() の
 # 後も作業中のセクション（記録・明細）にそのまま留まるようにする。
 # ナビはレシー撮ると同じシェル：上部バー（左メニュー・ブランド・右「招待」）＋
-# 左からかぶさるドロワー。旧・下タブの5つ（流れ／撮影／記録・取込／
-# 明細／設定）は、メイン／撮影／記録・取込／明細／友達紹介／
-# アカウント・設定 の6行に漏れなく対応させる（設定の中にあった友達紹介を
-# 独立した行にし、残りをアカウント・設定に寄せた）。
+# 左からかぶさるドロワー＋下部メニュー。2026-12-17 に4つへまとめた：
+#   メイン       … 今日使っていいお金・税金の取り置き・余白・3つの器（旧・流れの上半分）
+#   記録         … 撮影／スマート決済／手入力 を上部の3ボタンで切り替え（旧・撮影＋記録・取込）
+#   明細         … 月ごとの流れ（旧・流れの下半分）＋明細の編集＋Excel出力
+#   アカウント・設定 … 3つの器の配分・税率（旧・流れ）＋友達紹介＋契約管理＋レシー撮るへ
 VIEW_DASH = "メイン"
-VIEW_FLOW = "流れ"
-VIEW_CAPTURE = "撮影"
-VIEW_RECORD = "記録・取込"
-VIEW_VESSELS = "3つの器"
+VIEW_RECORD = "記録"
 VIEW_DETAIL = "明細"
-VIEW_REFERRAL = "友達紹介"
 VIEW_SETTINGS = "アカウント・設定"
 VIEW_ADMIN = "UNモニター"
 
 view_labels = [
     VIEW_DASH,
-    VIEW_FLOW,
-    VIEW_CAPTURE,
     VIEW_RECORD,
     VIEW_DETAIL,
-    VIEW_REFERRAL,
     VIEW_SETTINGS,
 ]
+
+# 記録の中の3つの入力（上部の3ボタンで切り替える）
+REC_CAPTURE = "撮影"
+REC_SMARTPAY = "スマート決済"
+REC_MANUAL = "手入力"
+record_modes = [REC_CAPTURE, REC_SMARTPAY, REC_MANUAL]
 
 
 def _persistent_tabs(labels, key, default):
@@ -4732,10 +4736,24 @@ def _persistent_tabs(labels, key, default):
         return st.tabs(labels)
 
 
-# 旧セッションに残った下タブ時代の値（流れ／設定）は、新しい行名に寄せる。
-_LEGACY_VIEW = {"設定": VIEW_SETTINGS}
+# 旧セッションに残った以前の値は、4つにまとめた後の行に寄せる。
+# 撮影・記録・取込は「記録」の中の該当ボタンを選んだ状態で開く。
+_LEGACY_VIEW = {
+    "設定": VIEW_SETTINGS,
+    "流れ": VIEW_DASH,
+    "3つの器": VIEW_DASH,
+    "撮影": VIEW_RECORD,
+    "記録・取込": VIEW_RECORD,
+    "友達紹介": VIEW_SETTINGS,
+}
+_LEGACY_RECORD_MODE = {"撮影": REC_CAPTURE, "記録・取込": REC_MANUAL}
 if st.session_state.get("un_view") in _LEGACY_VIEW:
-    st.session_state["un_view"] = _LEGACY_VIEW[st.session_state["un_view"]]
+    _old_view = st.session_state["un_view"]
+    if _old_view in _LEGACY_RECORD_MODE:
+        st.session_state["un_record_mode"] = _LEGACY_RECORD_MODE[_old_view]
+    st.session_state["un_view"] = _LEGACY_VIEW[_old_view]
+if st.session_state.get("un_record_mode") not in record_modes:
+    st.session_state["un_record_mode"] = REC_CAPTURE
 if st.session_state.get("un_view") not in view_labels:
     st.session_state["un_view"] = VIEW_DASH
 _section = st.session_state["un_view"]
@@ -4826,11 +4844,8 @@ if st.session_state.get("un_menu_open"):
     with st.container(key="un_menu"):
         for _label, _key in [
             (VIEW_DASH, "un_menu_dash"),
-            (VIEW_FLOW, "un_menu_flow"),
-            (VIEW_CAPTURE, "un_menu_capture"),
             (VIEW_RECORD, "un_menu_record"),
             (VIEW_DETAIL, "un_menu_detail"),
-            (VIEW_REFERRAL, "un_menu_referral"),
             (VIEW_SETTINGS, "un_menu_settings"),
         ]:
             st.button(
@@ -4843,13 +4858,11 @@ if st.session_state.get("un_menu_open"):
             )
 
 
-# 下部メニューボタン（旧・下タブ）：ドロワーと併存。よく行く6つを常時置く。
+# 下部メニューボタン（旧・下タブ）：ドロワーと併存。4つを常時置く。
 with st.container(key="un_bottom_nav"):
-    _nav_cols = st.columns(6)
+    _nav_cols = st.columns(4)
     for _col, (_label, _short, _key) in zip(_nav_cols, [
         (VIEW_DASH, "メイン", "un_bottom_dash"),
-        (VIEW_FLOW, "流れ", "un_bottom_flow"),
-        (VIEW_CAPTURE, "撮影", "un_bottom_capture"),
         (VIEW_RECORD, "記録", "un_bottom_record"),
         (VIEW_DETAIL, "明細", "un_bottom_detail"),
         (VIEW_SETTINGS, "設定", "un_bottom_settings"),
@@ -4867,7 +4880,7 @@ def render_recent_flow():
     if df_all.empty:
         st.markdown(
             '<div class="flow-list"><div class="flow-empty">'
-            "まだ流れがありません。下の「撮影」から始めると、ここに育っていきます。"
+            "まだ流れがありません。下の「記録」から始めると、ここに育っていきます。"
             "</div></div>",
             unsafe_allow_html=True,
         )
@@ -5088,9 +5101,11 @@ if _section == VIEW_DASH:
         )
 
 # ==========================================
-# 流れ（守る・攻める・育てる以下）
+# メイン（続き）：3つの器・アップグレード案内・育てる器の未来
+# 旧「流れ」の上半分。2026-12-17 の4タブ化でメインの下に置いた。
+# 配分%・税率・対象期間の入力は「アカウント・設定」に移した。
 # ==========================================
-if _section == VIEW_FLOW:
+if _section == VIEW_DASH:
     # --- 写真バンド（守る・攻める・育てる） --------------------------------
     st.markdown(
         """
@@ -5105,14 +5120,17 @@ if _section == VIEW_FLOW:
     )
 
     # --- 器A・B・Cカード（表題のすぐ下、残りはその下） -------------------
-    # 配分%・税率・対象期間の入力欄は下の「3つの器」内にあるため、
+    # 配分%・税率・対象期間の入力欄は「アカウント・設定」の「3つの器」にあるため、
     # ここではセッション値（未入力時は既定値）で先に計算して表示する。
     # 入力を変えるとセッション値が先に更新されるので、カードも追随する。
     if is_member:
         _v_years = available_years(df_all)
         _v_year_options = ["全期間"] + _v_years
         _v_default_year = default_tax_year(_v_years)
-        _v_selected_year = st.session_state.get("tax_reserve_year", _v_default_year)
+        _v_selected_year = st.session_state.get(
+            "tax_reserve_year",
+            st.session_state.get("_tax_reserve_year_saved", _v_default_year),
+        )
         if _v_selected_year not in _v_year_options:
             _v_selected_year = _v_default_year
         _v_period_cf = period_net_cf(df_all, _v_selected_year)
@@ -5124,9 +5142,15 @@ if _section == VIEW_FLOW:
         _v_tax_rate = max(0, min(40, _v_tax_rate))
         _v_base_profit = max(0, _v_period_cf)
         _v_free_cash = max(0, _v_base_profit - int(_v_base_profit * (_v_tax_rate / 100.0)))
-        st.session_state.setdefault("vessel_w_guard", 34)
-        st.session_state.setdefault("vessel_w_grow", 33)
-        st.session_state.setdefault("vessel_w_asset", 33)
+        st.session_state.setdefault(
+            "vessel_w_guard", int(st.session_state.get("_vessel_w_guard_saved", 34))
+        )
+        st.session_state.setdefault(
+            "vessel_w_grow", int(st.session_state.get("_vessel_w_grow_saved", 33))
+        )
+        st.session_state.setdefault(
+            "vessel_w_asset", int(st.session_state.get("_vessel_w_asset_saved", 33))
+        )
         w_guard = int(st.session_state["vessel_w_guard"])
         w_grow = int(st.session_state["vessel_w_grow"])
         w_asset = int(st.session_state["vessel_w_asset"])
@@ -5166,80 +5190,9 @@ if _section == VIEW_FLOW:
         with st.expander("利用規約・プライバシー・解約条件"):
             st.markdown(legal_markdown())
 
-    # --- 3つの器（写真バンドから開く配分シミュレーション） -----------------
-    with st.expander("3つの器（守る・攻める・育てる）"):
-        if not is_member:
-            render_upgrade_gate(current_email, "3つの器（税金の取り置き・資産配分シミュレーション）")
-        else:
-            st.markdown('<div class="section-kicker">3つの器</div>', unsafe_allow_html=True)
-
-            # 納税リザーブは「全期間累計」ではなく、選んだ年の純CFから計算する
-            years = available_years(df_all)
-            year_options = ["全期間"] + years
-            default_year = default_tax_year(years)
-            default_index = year_options.index(default_year) if default_year in year_options else 0
-            selected_year = st.selectbox(
-                "対象期間（税金の取り置きの計算元）",
-                year_options,
-                index=default_index,
-                key="tax_reserve_year",
-                help="その年の純キャッシュフロー（入金−出金）の黒字分から税金の取り置きを計算します。",
-            )
-            period_cf = period_net_cf(df_all, selected_year)
-            period_label = "全期間累計" if selected_year == "全期間" else f"{selected_year} 年"
-            st.caption(f"{period_label}の純キャッシュフロー：¥{period_cf:+,}（この黒字分から計算）")
-
-            base_profit = max(0, period_cf)
-            saved_tax_rate = int(st.session_state["tax_reserve_rate"])
-            tax_rate = st.slider(
-                "税金の取り置き率（%）",
-                0,
-                40,
-                saved_tax_rate,
-                key="tax_reserve_slider",
-                help="変更すると自動で保存され、次回ログイン時も同じ率で開きます。",
-            )
-            if tax_rate != saved_tax_rate:
-                # 画面を戻さないよう即時反映し、DB へも保存する（失敗時はその場で知らせる）
-                st.session_state["tax_reserve_rate"] = tax_rate
-                if persist_tax_reserve_rate(current_email, tax_rate):
-                    st.caption(f"税金の取り置き率 {tax_rate}% で保存しました。")
-                else:
-                    st.warning(
-                        "税金の取り置き率をクラウドに保存できませんでした。"
-                        "この画面では反映されていますが、次回ログイン時に元に戻る可能性があります。"
-                    )
-            tax_reserve = int(base_profit * (tax_rate / 100.0))
-            free_cash = max(0, base_profit - tax_reserve)
-
-            st.markdown(
-                f"""
-                <div class="balance-card">
-                  <div class="balance-label">最優先：税金の取り置き（手をつけないお金）</div>
-                  <div class="balance-value">¥{tax_reserve:,}</div>
-                  <div class="balance-note">{period_label}の黒字 ¥{base_profit:,} のうち {tax_rate}% ／ 残りの自由配分キャッシュ：¥{free_cash:,}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-            v1, v2, v3 = st.columns(3)
-            # 値はセッションキーで持ち、表題直下のABCカードと共有する。
-            w_guard = v1.number_input(
-                "守り %", min_value=0, max_value=100, key="vessel_w_guard"
-            )
-            w_grow = v2.number_input(
-                "攻め %", min_value=0, max_value=100, key="vessel_w_grow"
-            )
-            w_asset = v3.number_input(
-                "育てる %", min_value=0, max_value=100, key="vessel_w_asset"
-            )
-            w_sum = max(1, w_guard + w_grow + w_asset)
-            v_asset = free_cash - int(free_cash * (w_guard / w_sum)) - int(
-                free_cash * (w_grow / w_sum)
-            )
-            st.caption("器A・B・Cの金額は、このすぐ上に表示しています。")
-
+    # --- 育てる器の未来（小さなカード。配分%は設定で変える） --------------
+    if is_member:
+        with st.expander("育てる器の未来を見る"):
             # --- 育てる器の未来シミュレーション ---------------------------
             # 「なんとなく不安」を「見える未来」に変えるための概算試算。
             # 計算は un_simulation の純粋関数に寄せ、ここは表示だけを行う。
@@ -5305,7 +5258,10 @@ if _section == VIEW_FLOW:
                 "医療・税務のアドバイスでもありません。"
             )
 
-
+# ==========================================
+# 明細（前半）：月ごとの流れ（旧「流れ」の下半分）
+# ==========================================
+if _section == VIEW_DETAIL:
     # --- くわしい指標（従来の「今月使っていいお金」もここに残す） ---------
     with st.expander("くわしい指標を見る"):
         st.markdown(
@@ -5334,7 +5290,7 @@ if _section == VIEW_FLOW:
     # --- 月ごとの流れ（グラフは折りたたみ） ------------------------------
     if df_all.empty:
         with st.expander("月ごとの流れ・支出の質を見る"):
-            st.info("メニューの「撮影」でレシートを撮るか、「記録・取込」から登録すると、ここに推移が描かれます。")
+            st.info("メニューの「記録」でレシートを撮るか、「手入力」から登録すると、ここに推移が描かれます。")
     else:
         monthly_in = df_all[df_all["区分"] == "入金"].groupby("年月")["金額"].sum()
         monthly_out = df_all[df_all["区分"] == "出金"].groupby("年月")["金額"].sum()
@@ -5475,9 +5431,31 @@ if _section == VIEW_FLOW:
                     with st.expander("支出属性の内訳を見る"):
                         st.dataframe(attr_df, width="stretch", hide_index=True)
 
-# 撮影（レシー撮る一体型）
+
 # ==========================================
-if _section == VIEW_CAPTURE:
+# 記録：上部の3ボタン（撮影／スマート決済／手入力）で切り替える
+# ==========================================
+def _un_record_mode_to(mode: str) -> None:
+    st.session_state["un_record_mode"] = mode
+
+
+_record_mode = st.session_state["un_record_mode"]
+if _section == VIEW_RECORD:
+    with st.container(key="un_record_switch"):
+        _rec_cols = st.columns(3)
+        for _col, (_mode, _key) in zip(_rec_cols, [
+            (REC_CAPTURE, "un_record_capture"),
+            (REC_SMARTPAY, "un_record_smartpay"),
+            (REC_MANUAL, "un_record_manual"),
+        ]):
+            _col.button(_mode, key=_key, width="stretch",
+                        type="primary" if _record_mode == _mode else "secondary",
+                        on_click=_un_record_mode_to, args=(_mode,))
+
+# ==========================================
+# 記録 ＞ 撮影（レシー撮る一体型）
+# ==========================================
+if _section == VIEW_RECORD and _record_mode == REC_CAPTURE:
     st.markdown(
         '<div class="section-title">レシートを撮る（レシー撮る）</div>',
         unsafe_allow_html=True,
@@ -5494,7 +5472,7 @@ if _section == VIEW_CAPTURE:
         _help_expander(
             "撮影したレシートについて",
             "撮影・アップロードしたレシートは、UN と同じアカウントに保存され、"
-            "すぐに 流れ・明細 に反映されます（別のアプリへ移動する必要はありません）。"
+            "すぐに メイン・明細 に反映されます（別のアプリへ移動する必要はありません）。"
             "UN メンバーは登録できる件数に上限がありません。",
         )
 
@@ -5863,9 +5841,9 @@ if _section == VIEW_CAPTURE:
                 _help_expander("保存方法について", ios_download_note(zip_file=un_zip_shown))
 
 # ==========================================
-# 記録・取込
+# 記録 ＞ スマート決済／手入力（旧・記録・取込）
 # ==========================================
-if _section == VIEW_RECORD:
+if _section == VIEW_RECORD and _record_mode in (REC_SMARTPAY, REC_MANUAL):
     if not is_member:
         render_upgrade_gate(current_email, "決済スクショ読取・入金記録・手元資金設定")
     else:
@@ -5874,281 +5852,284 @@ if _section == VIEW_RECORD:
         if award_error:
             st.warning(f"記録に失敗しました（明細は保存済みです）: {award_error}")
 
-        st.caption("必要な番号を開いて記録してください。")
-        with st.expander("1. スマート決済（PayPay・クレカ等）のスクショ読取", expanded=False):
-            shot_file = st.file_uploader(
-                "スクショを選択",
-                type=["jpg", "jpeg", "png", "webp"],
-                key=f"shot_up_{st.session_state['shot_up_key']}",
-                label_visibility="collapsed",
-            )
-            if shot_file is not None and st.button("スクショから抽出して保存", width="stretch"):
-                with st.spinner("履歴を読み取っています..."):
-                    try:
-                        items = parse_smartpay_screenshot(optimize_image(shot_file.getvalue()))
-                        rows_to_save = []
-                        for it in items:
-                            amt = parse_yen(it.get("amount", 0))
-                            if amt <= 0:
-                                continue
-                            d_str = normalize_date(it.get("date"))
-                            ft = it.get("flow_type", "出金")
-                            pt = str(it.get("partner", ""))
-                            cat = str(it.get("category", "雑費"))
-                            rows_to_save.append(
-                                {
-                                    "user_email": current_email,
-                                    "row_hash": make_row_hash(d_str, ft, pt, amt),
-                                    "tx_date": d_str,
-                                    "flow_type": ft,
-                                    "partner": pt,
-                                    "category": cat,
-                                    "cf_attribute": map_cf_attribute(cat, ft),
-                                    "amount": amt,
-                                    "memo": str(it.get("memo", "スクショ")),
-                                    "source": "screenshot",
-                                }
-                            )
-                        added = save_transactions_to_db(current_email, rows_to_save)
-                        if added > 0:
-                            award_un_db(current_email, 150, f"スクショ保存（{added}件）")
-                            # アップローダのキーを回し、保存済み画像が残らないようにする
-                            st.session_state["shot_up_key"] += 1
-                            set_flash("success", f"{added} 件を保存しました")
-                            st.rerun()
-                        else:
-                            st.warning("新規で保存できる履歴が見つかりませんでした。")
-                    except Exception as exc:
-                        # API の生応答（503 等）は出さず、利用者向け文言だけ出す
-                        st.error(friendly_ocr_error(exc))
-        with st.expander("2. 入金（売上・報酬）の記録", expanded=False):
-            c_d, c_a = st.columns(2)
-            _inc_ver = int(st.session_state.get("un_income_ver", 0))
-            in_date = c_d.date_input("入金日", value=datetime.now().date(), key=f"un_income_day_{_inc_ver}")
-            in_amt = c_a.number_input("入金額（円）", min_value=0, step=10000, value=0, key=f"un_income_amount_{_inc_ver}")
-            in_partner = st.text_input("入金元・案件名（必須）", placeholder="例：〇〇株式会社 売上振込", key=f"un_income_partner_{_inc_ver}")
-            in_cat = st.selectbox("区分", ["事業売上", "配当・資産収入", "その他入金"], key=f"un_income_category_{_inc_ver}")
-            in_memo = st.text_input("メモ（任意）", key=f"un_income_memo_{_inc_ver}")
-            if st.button(
-                "入金を保存する", width="stretch", key="un_income_save",
-                disabled=int(in_amt or 0) <= 0 or not in_partner.strip(),
-            ):
-                if in_amt > 0:
-                    d_str = in_date.strftime("%Y-%m-%d")
-                    pt = in_partner or in_cat
-                    income_row = {
-                        "user_email": current_email,
-                        "row_hash": make_row_hash(d_str, "入金", pt, int(in_amt)),
-                        "tx_date": d_str,
-                        "flow_type": "入金",
-                        "partner": pt,
-                        "category": in_cat,
-                        "cf_attribute": "入金・売上",
-                        "amount": int(in_amt),
-                        "memo": in_memo,
-                        "source": "manual",
-                    }
-                    similar_in = find_similar_transactions(
-                        tx_rows, d_str, "入金", int(in_amt), pt
-                    )
-                    if similar_in:
-                        # 経費側と同じく、表記違いの二重登録は保存前に確認する（C6）。
-                        st.session_state["pending_income"] = {
-                            "row": income_row,
-                            "similar_labels": [
-                                f"{s.get('tx_date', '')} / {s.get('partner') or '（入金元なし）'} / ¥{parse_yen(s.get('amount')):,}"
-                                for s in similar_in[:3]
-                            ],
+        if _record_mode == REC_SMARTPAY:
+            with st.expander("スマート決済（PayPay・クレカ等）のスクショ読取", expanded=False):
+                shot_file = st.file_uploader(
+                    "スクショを選択",
+                    type=["jpg", "jpeg", "png", "webp"],
+                    key=f"shot_up_{st.session_state['shot_up_key']}",
+                    label_visibility="collapsed",
+                )
+                if shot_file is not None and st.button("スクショから抽出して保存", width="stretch"):
+                    with st.spinner("履歴を読み取っています..."):
+                        try:
+                            items = parse_smartpay_screenshot(optimize_image(shot_file.getvalue()))
+                            rows_to_save = []
+                            for it in items:
+                                amt = parse_yen(it.get("amount", 0))
+                                if amt <= 0:
+                                    continue
+                                d_str = normalize_date(it.get("date"))
+                                ft = it.get("flow_type", "出金")
+                                pt = str(it.get("partner", ""))
+                                cat = str(it.get("category", "雑費"))
+                                rows_to_save.append(
+                                    {
+                                        "user_email": current_email,
+                                        "row_hash": make_row_hash(d_str, ft, pt, amt),
+                                        "tx_date": d_str,
+                                        "flow_type": ft,
+                                        "partner": pt,
+                                        "category": cat,
+                                        "cf_attribute": map_cf_attribute(cat, ft),
+                                        "amount": amt,
+                                        "memo": str(it.get("memo", "スクショ")),
+                                        "source": "screenshot",
+                                    }
+                                )
+                            added = save_transactions_to_db(current_email, rows_to_save)
+                            if added > 0:
+                                award_un_db(current_email, 150, f"スクショ保存（{added}件）")
+                                # アップローダのキーを回し、保存済み画像が残らないようにする
+                                st.session_state["shot_up_key"] += 1
+                                set_flash("success", f"{added} 件を保存しました")
+                                st.rerun()
+                            else:
+                                st.warning("新規で保存できる履歴が見つかりませんでした。")
+                        except Exception as exc:
+                            # API の生応答（503 等）は出さず、利用者向け文言だけ出す
+                            st.error(friendly_ocr_error(exc))
+
+        if _record_mode == REC_MANUAL:
+            st.caption("必要な番号を開いて記録してください。")
+            with st.expander("1. 入金（売上・報酬）の記録", expanded=False):
+                c_d, c_a = st.columns(2)
+                _inc_ver = int(st.session_state.get("un_income_ver", 0))
+                in_date = c_d.date_input("入金日", value=datetime.now().date(), key=f"un_income_day_{_inc_ver}")
+                in_amt = c_a.number_input("入金額（円）", min_value=0, step=10000, value=0, key=f"un_income_amount_{_inc_ver}")
+                in_partner = st.text_input("入金元・案件名（必須）", placeholder="例：〇〇株式会社 売上振込", key=f"un_income_partner_{_inc_ver}")
+                in_cat = st.selectbox("区分", ["事業売上", "配当・資産収入", "その他入金"], key=f"un_income_category_{_inc_ver}")
+                in_memo = st.text_input("メモ（任意）", key=f"un_income_memo_{_inc_ver}")
+                if st.button(
+                    "入金を保存する", width="stretch", key="un_income_save",
+                    disabled=int(in_amt or 0) <= 0 or not in_partner.strip(),
+                ):
+                    if in_amt > 0:
+                        d_str = in_date.strftime("%Y-%m-%d")
+                        pt = in_partner or in_cat
+                        income_row = {
+                            "user_email": current_email,
+                            "row_hash": make_row_hash(d_str, "入金", pt, int(in_amt)),
+                            "tx_date": d_str,
+                            "flow_type": "入金",
+                            "partner": pt,
+                            "category": in_cat,
+                            "cf_attribute": "入金・売上",
+                            "amount": int(in_amt),
+                            "memo": in_memo,
+                            "source": "manual",
                         }
-                        st.warning(
-                            "同じ日付・金額の入金がすでにあります。"
-                            "フォームの下の確認をご覧ください。"
+                        similar_in = find_similar_transactions(
+                            tx_rows, d_str, "入金", int(in_amt), pt
                         )
-                    else:
-                        added = save_transactions_to_db(current_email, [income_row])
-                        if added > 0:
-                            award_un_db(current_email, 100, f"入金記録（¥{int(in_amt):,}）")
-                            set_flash("success", f"入金 ¥{int(in_amt):,} を保存しました")
-                            st.rerun()
+                        if similar_in:
+                            # 経費側と同じく、表記違いの二重登録は保存前に確認する（C6）。
+                            st.session_state["pending_income"] = {
+                                "row": income_row,
+                                "similar_labels": [
+                                    f"{s.get('tx_date', '')} / {s.get('partner') or '（入金元なし）'} / ¥{parse_yen(s.get('amount')):,}"
+                                    for s in similar_in[:3]
+                                ],
+                            }
+                            st.warning(
+                                "同じ日付・金額の入金がすでにあります。"
+                                "フォームの下の確認をご覧ください。"
+                            )
+                        else:
+                            added = save_transactions_to_db(current_email, [income_row])
+                            if added > 0:
+                                award_un_db(current_email, 100, f"入金記録（¥{int(in_amt):,}）")
+                                set_flash("success", f"入金 ¥{int(in_amt):,} を保存しました")
+                                st.rerun()
+                            else:
+                                st.warning("同じ内容の入金がすでに登録されています。")
+
+                _pending_income = st.session_state.get("pending_income")
+                if _pending_income:
+                    st.warning(
+                        "同じ日付・金額の入金がすでに登録されています："
+                        + "、".join(_pending_income["similar_labels"])
+                        + "。別の入金であれば、そのまま登録できます。"
+                    )
+                    _pi_col1, _pi_col2 = st.columns(2)
+                    if _pi_col1.button("それでも登録する", key="confirm_income", width="stretch"):
+                        _pi_row = _pending_income["row"]
+                        _pi_added = save_transactions_to_db(current_email, [_pi_row])
+                        st.session_state.pop("pending_income", None)
+                        if _pi_added > 0:
+                            award_un_db(
+                                current_email, 100, f"入金記録（¥{parse_yen(_pi_row['amount']):,}）"
+                            )
+                            set_flash(
+                                "success",
+                                f"入金 ¥{parse_yen(_pi_row['amount']):,} を保存しました",
+                            )
                         else:
                             st.warning("同じ内容の入金がすでに登録されています。")
-
-            _pending_income = st.session_state.get("pending_income")
-            if _pending_income:
-                st.warning(
-                    "同じ日付・金額の入金がすでに登録されています："
-                    + "、".join(_pending_income["similar_labels"])
-                    + "。別の入金であれば、そのまま登録できます。"
+                        st.rerun()
+                    if _pi_col2.button("やめる", key="cancel_income", width="stretch"):
+                        st.session_state.pop("pending_income", None)
+                        st.rerun()
+            with st.expander("2. 毎月決まっている収入と固定費", expanded=False):
+                _help_expander(
+                    "固定収入・固定費について",
+                    "給与などの手取り収入と、家賃・通信費のように金額が決まっている固定費を登録します。"
+                    "一度登録すれば、毎月の入金・支払いを記録しなくても、スコアと余白に自動で反映されます。",
                 )
-                _pi_col1, _pi_col2 = st.columns(2)
-                if _pi_col1.button("それでも登録する", key="confirm_income", width="stretch"):
-                    _pi_row = _pending_income["row"]
-                    _pi_added = save_transactions_to_db(current_email, [_pi_row])
-                    st.session_state.pop("pending_income", None)
-                    if _pi_added > 0:
-                        award_un_db(
-                            current_email, 100, f"入金記録（¥{parse_yen(_pi_row['amount']):,}）"
-                        )
-                        set_flash(
-                            "success",
-                            f"入金 ¥{parse_yen(_pi_row['amount']):,} を保存しました",
-                        )
+                fixed_income_total, fixed_expense_total = summarize_fixed_items(fixed_items)
+                st.markdown(
+                    f"""
+                    <div class="balance-strip">
+                      固定収入 合計 <strong>¥{fixed_income_total:,}</strong>　固定費 合計 <strong>¥{fixed_expense_total:,}</strong>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+                def _apply_fixed_items(new_items: list, success_message: str) -> None:
+                    """fixed_items を保存し、set_flash で結果を予約してから rerun する。"""
+                    saved, error = persist_fixed_items(current_email, new_items)
+                    if saved:
+                        normalized = normalize_fixed_items(new_items)
+                        st.session_state["fixed_items"] = normalized
+                        st.session_state["monthly_fixed_income"] = summarize_fixed_items(normalized)[0]
+                        set_flash("success", success_message)
                     else:
-                        st.warning("同じ内容の入金がすでに登録されています。")
+                        set_flash("warning", error)
                     st.rerun()
-                if _pi_col2.button("やめる", key="cancel_income", width="stretch"):
-                    st.session_state.pop("pending_income", None)
+
+                for flow_type, flow_label in (
+                    (FIXED_FLOW_INCOME, "固定収入（入金）"),
+                    (FIXED_FLOW_EXPENSE, "固定費（家賃など金額が決まっている支出）"),
+                ):
+                    subset = [item for item in fixed_items if item.get("flow_type") == flow_type]
+                    subtotal = sum(int(item.get("amount", 0)) for item in subset)
+                    st.markdown(f"**{flow_label}**　合計 ¥{subtotal:,}/月")
+                    if not subset:
+                        st.caption("まだ登録はありません。")
+                    for item in subset:
+                        col_name, col_amount, col_delete = st.columns([4.5, 2, 1.5])
+                        col_name.markdown(str(item.get("name", "")))
+                        col_amount.markdown(f"¥{int(item.get('amount', 0)):,}")
+                        if col_delete.button("削除", key=f"fixed_del_{item.get('id', '')}"):
+                            remaining = [x for x in fixed_items if x.get("id") != item.get("id")]
+                            _apply_fixed_items(remaining, f"「{item.get('name', '')}」を削除しました。")
+
+                with st.form("fixed_item_form", clear_on_submit=True):
+                    col_type, col_name, col_amount = st.columns([3, 3, 2])
+                    fixed_type_label = col_type.selectbox(
+                        "種別",
+                        ["固定収入（手取り）", "固定費（家賃・通信費等）"],
+                    )
+                    fixed_name = col_name.text_input("項目名", placeholder="例：給与（手取り）、家賃")
+                    fixed_amount = col_amount.number_input("月額・円", min_value=0, step=10000, value=0)
+                    if st.form_submit_button("追加して保存", width="stretch"):
+                        item_name = fixed_name.strip()
+                        if fixed_amount <= 0:
+                            st.warning("月額を 1 円以上で入力してください。")
+                        elif not item_name:
+                            st.warning("項目名を入力してください。")
+                        else:
+                            new_item = {
+                                "flow_type": (
+                                    FIXED_FLOW_INCOME
+                                    if fixed_type_label.startswith("固定収入")
+                                    else FIXED_FLOW_EXPENSE
+                                ),
+                                "name": item_name,
+                                "amount": int(fixed_amount),
+                            }
+                            _apply_fixed_items(fixed_items + [new_item], f"「{item_name}」を追加しました。")
+
+                st.caption("同じ金額を「入金」「出金」の両方に入れている場合は、どちらか一方だけにしてください。")
+                with st.expander("二重計上について"):
+                    st.caption(
+                        "電気・ガス・食費のように毎月変わる生活費は、「撮影」または「手入力」で実額を入れると、"
+                        "そのままスコアと余白に反映されます。"
+                    )
+            with st.expander("3. スタート時の手元資金", expanded=False):
+                st.caption("「記録を開始した時点」の口座＋現金の合計です。現在の残高ではありません。")
+                new_bal = st.number_input("記録開始時点の手元資金（円）", min_value=0, step=50000, value=st.session_state["opening_balance"])
+                st.caption("※ ここを変えると、その後に登録済みの取引が改めて加算されます。")
+                if st.button("手元資金を保存", width="stretch"):
+                    update_user_profile(
+                        current_email,
+                        int(new_bal),
+                        st.session_state["tax_reserve_rate"],
+                        st.session_state["un_balance"],
+                        stage_label,
+                    )
+                    set_flash("success", "スタート時の手元資金を保存しました。")
                     st.rerun()
-        with st.expander("3. 毎月決まっている収入と固定費", expanded=False):
-            _help_expander(
-                "固定収入・固定費について",
-                "給与などの手取り収入と、家賃・通信費のように金額が決まっている固定費を登録します。"
-                "一度登録すれば、毎月の入金・支払いを記録しなくても、スコアと余白に自動で反映されます。",
-            )
-            fixed_income_total, fixed_expense_total = summarize_fixed_items(fixed_items)
-            st.markdown(
-                f"""
-                <div class="balance-strip">
-                  固定収入 合計 <strong>¥{fixed_income_total:,}</strong>　固定費 合計 <strong>¥{fixed_expense_total:,}</strong>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-            def _apply_fixed_items(new_items: list, success_message: str) -> None:
-                """fixed_items を保存し、set_flash で結果を予約してから rerun する。"""
-                saved, error = persist_fixed_items(current_email, new_items)
-                if saved:
-                    normalized = normalize_fixed_items(new_items)
-                    st.session_state["fixed_items"] = normalized
-                    st.session_state["monthly_fixed_income"] = summarize_fixed_items(normalized)[0]
-                    set_flash("success", success_message)
-                else:
-                    set_flash("warning", error)
-                st.rerun()
-
-            for flow_type, flow_label in (
-                (FIXED_FLOW_INCOME, "固定収入（入金）"),
-                (FIXED_FLOW_EXPENSE, "固定費（家賃など金額が決まっている支出）"),
-            ):
-                subset = [item for item in fixed_items if item.get("flow_type") == flow_type]
-                subtotal = sum(int(item.get("amount", 0)) for item in subset)
-                st.markdown(f"**{flow_label}**　合計 ¥{subtotal:,}/月")
-                if not subset:
-                    st.caption("まだ登録はありません。")
-                for item in subset:
-                    col_name, col_amount, col_delete = st.columns([4.5, 2, 1.5])
-                    col_name.markdown(str(item.get("name", "")))
-                    col_amount.markdown(f"¥{int(item.get('amount', 0)):,}")
-                    if col_delete.button("削除", key=f"fixed_del_{item.get('id', '')}"):
-                        remaining = [x for x in fixed_items if x.get("id") != item.get("id")]
-                        _apply_fixed_items(remaining, f"「{item.get('name', '')}」を削除しました。")
-
-            with st.form("fixed_item_form", clear_on_submit=True):
-                col_type, col_name, col_amount = st.columns([3, 3, 2])
-                fixed_type_label = col_type.selectbox(
-                    "種別",
-                    ["固定収入（手取り）", "固定費（家賃・通信費等）"],
+            with st.expander("4. 過去のExcel / CSVデータを一括取り込み（移行・バックアップ用）"):
+                st.caption("レシー撮るで作成した過去の Excel / CSV がある場合は、ここからまとめて合体できます（重複は自動でスキップ）。")
+                excel_files = st.file_uploader(
+                    "Excel・CSVを選択",
+                    type=["xlsx", "csv"],
+                    accept_multiple_files=True,
+                    key="excel_up_0",
+                    label_visibility="collapsed",
                 )
-                fixed_name = col_name.text_input("項目名", placeholder="例：給与（手取り）、家賃")
-                fixed_amount = col_amount.number_input("月額・円", min_value=0, step=10000, value=0)
-                if st.form_submit_button("追加して保存", width="stretch"):
-                    item_name = fixed_name.strip()
-                    if fixed_amount <= 0:
-                        st.warning("月額を 1 円以上で入力してください。")
-                    elif not item_name:
-                        st.warning("項目名を入力してください。")
+                if excel_files and st.button("クラウドへ一括保存する", width="stretch"):
+                    rows_to_save = []
+                    file_errors = []
+                    for f in excel_files:
+                        try:
+                            df = read_import_table(f)
+                            for _, row in df.iterrows():
+                                amt = parse_yen(pick_cell(row, ("税込金額", "金額", "出金額", "入金額", "合計")))
+                                if amt <= 0:
+                                    continue
+                                flow_type = str(pick_cell(row, ("区分", "種別", "入出金"), "") or "").strip()
+                                if flow_type not in ("入金", "出金"):
+                                    flow_type = "出金"
+                                date_val = normalize_date(
+                                    pick_cell(row, ("日付", "発生日", "取引日", "利用日", "日時"))
+                                )
+                                partner = str(
+                                    pick_cell(row, ("取引先・店名", "取引先・内容", "取引先", "店名", "内容"), "")
+                                ).strip()
+                                cat = str(pick_cell(row, ("勘定科目", "科目", "分類"), "雑費")).strip() or "雑費"
+                                memo = str(pick_cell(row, ("摘要・品目", "摘要", "メモ"), "")).strip()
+                                rows_to_save.append(
+                                    {
+                                        "user_email": current_email,
+                                        "row_hash": make_row_hash(date_val, flow_type, partner, amt),
+                                        "tx_date": date_val,
+                                        "flow_type": flow_type,
+                                        "partner": partner,
+                                        "category": cat,
+                                        "cf_attribute": map_cf_attribute(cat, flow_type),
+                                        "amount": amt,
+                                        "memo": memo,
+                                        "source": "excel_import",
+                                    }
+                                )
+                        except Exception as exc:
+                            file_errors.append(f"{f.name}: {exc}")
+
+                    for message in file_errors:
+                        st.error(f"読込エラー: {message}")
+
+                    added = save_transactions_to_db(current_email, rows_to_save)
+                    if added > 0:
+                        award_un_db(current_email, 200, f"Excel保存（{added}件）")
+                        set_flash("success", f"{added} 件を保存しました")
+                        st.rerun()
+                    elif rows_to_save:
+                        st.info("新規データはありませんでした（重複は自動でスキップされます）。")
                     else:
-                        new_item = {
-                            "flow_type": (
-                                FIXED_FLOW_INCOME
-                                if fixed_type_label.startswith("固定収入")
-                                else FIXED_FLOW_EXPENSE
-                            ),
-                            "name": item_name,
-                            "amount": int(fixed_amount),
-                        }
-                        _apply_fixed_items(fixed_items + [new_item], f"「{item_name}」を追加しました。")
-
-            st.caption("同じ金額を「入金」「出金」の両方に入れている場合は、どちらか一方だけにしてください。")
-            with st.expander("二重計上について"):
-                st.caption(
-                    "電気・ガス・食費のように毎月変わる生活費は、「撮影」または「記録・取込」で実額を入れると、"
-                    "そのままスコアと余白に反映されます。"
-                )
-        with st.expander("4. スタート時の手元資金", expanded=False):
-            st.caption("「記録を開始した時点」の口座＋現金の合計です。現在の残高ではありません。")
-            new_bal = st.number_input("記録開始時点の手元資金（円）", min_value=0, step=50000, value=st.session_state["opening_balance"])
-            st.caption("※ ここを変えると、その後に登録済みの取引が改めて加算されます。")
-            if st.button("手元資金を保存", width="stretch"):
-                update_user_profile(
-                    current_email,
-                    int(new_bal),
-                    st.session_state["tax_reserve_rate"],
-                    st.session_state["un_balance"],
-                    stage_label,
-                )
-                set_flash("success", "スタート時の手元資金を保存しました。")
-                st.rerun()
-        with st.expander("5. 過去のExcel / CSVデータを一括取り込み（移行・バックアップ用）"):
-            st.caption("レシー撮るで作成した過去の Excel / CSV がある場合は、ここからまとめて合体できます（重複は自動でスキップ）。")
-            excel_files = st.file_uploader(
-                "Excel・CSVを選択",
-                type=["xlsx", "csv"],
-                accept_multiple_files=True,
-                key="excel_up_0",
-                label_visibility="collapsed",
-            )
-            if excel_files and st.button("クラウドへ一括保存する", width="stretch"):
-                rows_to_save = []
-                file_errors = []
-                for f in excel_files:
-                    try:
-                        df = read_import_table(f)
-                        for _, row in df.iterrows():
-                            amt = parse_yen(pick_cell(row, ("税込金額", "金額", "出金額", "入金額", "合計")))
-                            if amt <= 0:
-                                continue
-                            flow_type = str(pick_cell(row, ("区分", "種別", "入出金"), "") or "").strip()
-                            if flow_type not in ("入金", "出金"):
-                                flow_type = "出金"
-                            date_val = normalize_date(
-                                pick_cell(row, ("日付", "発生日", "取引日", "利用日", "日時"))
-                            )
-                            partner = str(
-                                pick_cell(row, ("取引先・店名", "取引先・内容", "取引先", "店名", "内容"), "")
-                            ).strip()
-                            cat = str(pick_cell(row, ("勘定科目", "科目", "分類"), "雑費")).strip() or "雑費"
-                            memo = str(pick_cell(row, ("摘要・品目", "摘要", "メモ"), "")).strip()
-                            rows_to_save.append(
-                                {
-                                    "user_email": current_email,
-                                    "row_hash": make_row_hash(date_val, flow_type, partner, amt),
-                                    "tx_date": date_val,
-                                    "flow_type": flow_type,
-                                    "partner": partner,
-                                    "category": cat,
-                                    "cf_attribute": map_cf_attribute(cat, flow_type),
-                                    "amount": amt,
-                                    "memo": memo,
-                                    "source": "excel_import",
-                                }
-                            )
-                    except Exception as exc:
-                        file_errors.append(f"{f.name}: {exc}")
-
-                for message in file_errors:
-                    st.error(f"読込エラー: {message}")
-
-                added = save_transactions_to_db(current_email, rows_to_save)
-                if added > 0:
-                    award_un_db(current_email, 200, f"Excel保存（{added}件）")
-                    set_flash("success", f"{added} 件を保存しました")
-                    st.rerun()
-                elif rows_to_save:
-                    st.info("新規データはありませんでした（重複は自動でスキップされます）。")
-                else:
-                    st.info("取り込める明細が見つかりませんでした。")
+                        st.info("取り込める明細が見つかりませんでした。")
 
 # ==========================================
 # 明細・編集・出力・UN履歴
@@ -6169,7 +6150,7 @@ if _section == VIEW_DETAIL:
         _help_expander(
             "明細の編集について",
             "表のセルをそのまま直せます。不要な行は行頭のチェックで選んで削除してください。"
-            "変更は下の「変更を保存」を押したときにだけ、クラウドと 流れ の数字へ反映されます。"
+            "変更は下の「変更を保存」を押したときにだけ、クラウドと メイン の数字へ反映されます。"
             "レシー撮るで登録した行もここで直せて、保存すれば両アプリに反映されます"
             "（削除も同じです）。「生活分類」は表示用で、保存されるのは「勘定科目」です。",
         )
@@ -6300,7 +6281,7 @@ if _section == VIEW_DETAIL:
                 if done:
                     set_flash(
                         "success",
-                        "明細を保存しました（" + "・".join(done) + "）。流れの数字も更新しました。",
+                        "明細を保存しました（" + "・".join(done) + "）。メインの数字も更新しました。",
                     )
                 for message in result.get("failed") or []:
                     st.warning(message)
@@ -6337,13 +6318,6 @@ if _section == VIEW_DETAIL:
 
 # ==========================================
 # ==========================================
-# 友達紹介（旧・設定の中にあった紹介カードを独立セクションに）
-# ==========================================
-if _section == VIEW_REFERRAL:
-    st.markdown('<div class="section-title">友達紹介</div>', unsafe_allow_html=True)
-    render_referral_card()
-
-# ==========================================
 # アカウント・設定（アカウント・契約・運営モニター）
 # ==========================================
 if _section == VIEW_SETTINGS:
@@ -6357,6 +6331,100 @@ if _section == VIEW_SETTINGS:
             f'<div class="balance-strip">現在のステージ：<strong>{html.escape(stage_label)}</strong></div>',
             unsafe_allow_html=True,
         )
+
+        # --- 3つの器の配分・税金の取り置き率（旧「流れ」から移動） ------------
+        with st.expander("3つの器（守る・攻める・育てる）"):
+            if not is_member:
+                render_upgrade_gate(current_email, "3つの器（税金の取り置き・資産配分シミュレーション）")
+            else:
+                st.markdown('<div class="section-kicker">3つの器</div>', unsafe_allow_html=True)
+
+                # 納税リザーブは「全期間累計」ではなく、選んだ年の純CFから計算する
+                years = available_years(df_all)
+                year_options = ["全期間"] + years
+                default_year = default_tax_year(years)
+                _saved_year = st.session_state.get("_tax_reserve_year_saved")
+                if _saved_year in year_options:
+                    default_year = _saved_year
+                default_index = year_options.index(default_year) if default_year in year_options else 0
+                selected_year = st.selectbox(
+                    "対象期間（税金の取り置きの計算元）",
+                    year_options,
+                    index=default_index,
+                    key="tax_reserve_year",
+                    help="その年の純キャッシュフロー（入金−出金）の黒字分から税金の取り置きを計算します。",
+                )
+                st.session_state["_tax_reserve_year_saved"] = selected_year
+                period_cf = period_net_cf(df_all, selected_year)
+                period_label = "全期間累計" if selected_year == "全期間" else f"{selected_year} 年"
+                st.caption(f"{period_label}の純キャッシュフロー：¥{period_cf:+,}（この黒字分から計算）")
+
+                base_profit = max(0, period_cf)
+                saved_tax_rate = int(st.session_state["tax_reserve_rate"])
+                tax_rate = st.slider(
+                    "税金の取り置き率（%）",
+                    0,
+                    40,
+                    saved_tax_rate,
+                    key="tax_reserve_slider",
+                    help="変更すると自動で保存され、次回ログイン時も同じ率で開きます。",
+                )
+                if tax_rate != saved_tax_rate:
+                    # 画面を戻さないよう即時反映し、DB へも保存する（失敗時はその場で知らせる）
+                    st.session_state["tax_reserve_rate"] = tax_rate
+                    if persist_tax_reserve_rate(current_email, tax_rate):
+                        st.caption(f"税金の取り置き率 {tax_rate}% で保存しました。")
+                    else:
+                        st.warning(
+                            "税金の取り置き率をクラウドに保存できませんでした。"
+                            "この画面では反映されていますが、次回ログイン時に元に戻る可能性があります。"
+                        )
+                tax_reserve = int(base_profit * (tax_rate / 100.0))
+                free_cash = max(0, base_profit - tax_reserve)
+
+                st.markdown(
+                    f"""
+                    <div class="balance-card">
+                      <div class="balance-label">最優先：税金の取り置き（手をつけないお金）</div>
+                      <div class="balance-value">¥{tax_reserve:,}</div>
+                      <div class="balance-note">{period_label}の黒字 ¥{base_profit:,} のうち {tax_rate}% ／ 残りの自由配分キャッシュ：¥{free_cash:,}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+                # 配分%もメインの器カードと共有する。入力欄はこの設定にしかないため、
+                # 設定を離れても消えないよう別キーに控え、戻ったときに入れ直す。
+                for _wk, _wd in (("vessel_w_guard", 34), ("vessel_w_grow", 33), ("vessel_w_asset", 33)):
+                    if _wk not in st.session_state:
+                        st.session_state[_wk] = int(st.session_state.get(f"_{_wk}_saved", _wd))
+                v1, v2, v3 = st.columns(3)
+                # 値はセッションキーで持ち、表題直下のABCカードと共有する。
+                w_guard = v1.number_input(
+                    "守り %", min_value=0, max_value=100, key="vessel_w_guard"
+                )
+                w_grow = v2.number_input(
+                    "攻め %", min_value=0, max_value=100, key="vessel_w_grow"
+                )
+                w_asset = v3.number_input(
+                    "育てる %", min_value=0, max_value=100, key="vessel_w_asset"
+                )
+                st.session_state["_vessel_w_guard_saved"] = int(w_guard)
+                st.session_state["_vessel_w_grow_saved"] = int(w_grow)
+                st.session_state["_vessel_w_asset_saved"] = int(w_asset)
+                w_sum = max(1, w_guard + w_grow + w_asset)
+                v_asset = free_cash - int(free_cash * (w_guard / w_sum)) - int(
+                    free_cash * (w_grow / w_sum)
+                )
+                st.caption("器A・B・Cの金額は、メインに表示しています。")
+
+        # --- 友達紹介（旧・独立セクション。上部の「招待」と同じ内容） --------
+        with st.expander("友達紹介"):
+            # 上部の「招待」パネルが開いているときは同じカードを2つ並べない
+            if st.session_state.get("un_invite_open"):
+                st.caption("招待リンクは、上の「招待」に表示しています。")
+            else:
+                render_referral_card()
 
         with st.expander("パスワード変更"):
             _new_pw = st.text_input("新しいパスワード（8文字以上）", type="password", key="un_new_pw")
@@ -6411,6 +6479,11 @@ if _section == VIEW_SETTINGS:
                         membership_portal_note(membership_kind)
                         or "現在の枠では Stripe 決済は不要です。"
                     )
+
+        # --- レシー撮る（単体版）へ ------------------------------------------
+        st.caption(
+            f"→ [レシー撮る を開く ↗]({get_secret('PRO_APP_URL') or DEFAULT_PRO_APP_URL})"
+        )
 
         # --- UN 運営モニター（管理者専用・匿名統計） -------------------------
         # 一般の設定画面に管理者パスワード欄の入口を常設しない（U7）。
@@ -6489,6 +6562,6 @@ if _section == VIEW_SETTINGS:
         st.caption("共用端末では、使い終わりにログアウトしてください。")
         _help_expander(
             "ログイン状態について",
-            "レシート撮影はメニューの「撮影」から、この画面のまま行えます（別アプリへの移動・再ログインは不要）。"
+            "レシート撮影はメニューの「記録」の「撮影」から、この画面のまま行えます（別アプリへの移動・再ログインは不要）。"
             "このブラウザは30日間ログインしたまま開けます。共用の端末では、使い終わりにログアウトしてください。",
         )
