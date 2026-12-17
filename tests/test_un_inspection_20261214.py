@@ -136,10 +136,12 @@ class WordingAndLabelsTest(unittest.TestCase):
 
 class UiFixesTest(unittest.TestCase):
     def test_guest_card_fixed_height_and_numbering(self):
-        self.assertIn("height: 232px", UN)
-        for title in ("1. UNとは", "2. 記録する", "3. 確認する", "4. 整える"):
-            self.assertIn(title, UN)
-        self.assertIn("試しに手取り月給を入れてみる", UN)
+        # 2026-12-18：4枚の説明カードは新しい体験画面（components/un_trial）に
+        # 置き換えた。手取り月給は体験画面の「給料日」で入れる。
+        self.assertIn('component(key="un_trial", default=None)', UN)
+        trial = (Path(__file__).resolve().parents[1] / "components" / "un_trial" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("手取り月給", trial)
+        self.assertNotIn("height: 232px", UN)
 
     def test_scroll_top_on_nav(self):
         self.assertIn("_request_scroll_top()", UN)

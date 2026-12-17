@@ -1,0 +1,100 @@
+"""UN の登録なし体験を新しい体験画面（components/un_trial）に置き換えた件（2026-12-18）。
+
+ONLEE 指示：アプリの体験を新しい体験画面に置き換える。UN の体験は
+AI の読み取りなし（サンプルと手入力だけ）。サンプル・手入力・写真を
+見ながらの入力は、同じ画面の中で進める（別ページへ移らない）。
+"""
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+UN = (ROOT / "un_cashflow.py").read_text(encoding="utf-8")
+COMP = ROOT / "components" / "un_trial"
+HTML = (COMP / "index.html").read_text(encoding="utf-8")
+PAGES = (ROOT / "docs" / "trial" / "un" / "index.html").read_text(encoding="utf-8")
+
+
+def _fn(name, next_name):
+    i = UN.index(f"def {name}(")
+    j = UN.index(f"def {next_name}(", i)
+    return UN[i:j]
+
+
+def _script(html):
+    return re.search(r'<script type="module">(.*)</script>', html, re.S).group(1)
+
+
+def test_guest_view_uses_the_trial_component():
+    i = UN.index("def _render_un_guest_demo(")
+    fn = UN[i:UN.index("remember_referral_code()", i)]
+    assert 'component(key="un_trial", default=None)' in fn
+    assert "_un_guest_trial_handle(event)" in fn
+    # 以前の説明カード（4枚の手順）は使わない
+    assert "un_guest_salary" not in UN and "_un_guest_step" not in UN
+    assert "un-guest-card" not in UN
+    assert 'declare_component("un_trial"' in UN
+
+
+def test_component_files_exist():
+    for name in ("index.html", "img/icon-192.png", "img/icon-512.png",
+                 "img/intro1.jpg", "img/intro3.jpg", "img/receipt.svg"):
+        assert (COMP / name).is_file(), name
+    # 部品の中から外のページ・別のサイトへは移らない
+    assert "../../" not in HTML
+    assert "onrender.com" not in HTML
+    assert "<a " not in HTML
+
+
+def test_no_ai_reading_in_un_trial():
+    # 自動の読み取りはサンプルだけ。自分の写真は見ながら手で入れる。
+    s = _script(HTML)
+    assert "fetch(" not in s and "XMLHttpRequest" not in s
+    assert "サンプルで試す" in HTML and "手で入力する" in HTML
+    assert "写真を見ながら入力" in s
+    assert "サンプルです。回数は使っていません" in s
+
+
+def test_same_flow_as_public_trial_page():
+    # 公開中の体験ページと同じ中身（計算・記録・給料日・ごほうび）
+    for part in ("function calc()", "const GOALS=", "const CATS=", "/* ---------- payday ---------- */",
+                 "/* ---------- record ---------- */", "const KEY='un.trial.v1';"):
+        assert part in _script(HTML) and part in _script(PAGES), part
+    for view in ('id="v-home"', 'id="v-record"', 'id="v-payday"', 'id="mLimit"', 'id="mIntro"'):
+        assert view in HTML
+
+
+def test_app_only_receives_login_or_signup():
+    s = _script(HTML)
+    assert s.count("streamlit:setComponentValue") == 1
+    assert "data-act=\"login\"" in HTML and "data-act=\"signup\"" in HTML
+    fn = _fn("_un_guest_trial_handle", "_render_un_guest_demo")
+    assert 'kind in ("login", "signup")' in fn
+    assert '_un_trial_done' in fn
+    # 記録・クラウドには触れない
+    for bad in ("sb_", "insert", "upsert", "records"):
+        assert bad not in fn, bad
+
+
+def test_limit_sheet_offers_login_and_signup():
+    i = HTML.index('id="mLimit"')
+    j = HTML.index("</div>\n</div>", i)
+    sheet = HTML[i:j]
+    assert 'data-act="login"' in sheet and 'data-act="signup"' in sheet
+
+
+def test_frame_layout_inside_app():
+    # アプリの中では画面に固定できないため、重ねる画面とトーストは見えている位置に出す
+    s = _script(HTML)
+    assert "streamlit:componentReady" in s and "streamlit:setFrameHeight" in s
+    assert "visibleTop()+12" in s
+    assert "toastTop()" in s
+    assert ".ov{position:absolute" in HTML
+    # 下のメニューはヘッダーのすぐ下
+    assert HTML.index('<nav class="bottom"') < HTML.index("<main>")
+
+
+def test_entry_buttons_unchanged():
+    fn = _fn("_un_newcomer_buttons", "_un_trial_component")
+    assert 'key="un_entry_open_guest"' in fn
+    assert 'st.session_state["_un_entry_view"] = "guest"' in fn

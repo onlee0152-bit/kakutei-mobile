@@ -61,9 +61,11 @@ def test_charts_numeric_labels_and_no_streamlit_theme():
 
 def test_guest_card_follows_salary_and_step4_matches():
     src = (ROOT / "un_cashflow.py").read_text(encoding="utf-8")
-    assert 'f"¥{_guest_savings:,}"' in src
-    assert "税金の取り置き（手取りの5%と仮定）" in src
-    assert "height: 232px" in src
+    # 2026-12-18：説明カードは新しい体験画面に置き換え。体験画面では手取り月給を
+    # 変えると「今月貯蓄できるお金」と配分がその場で変わる。
+    trial = (ROOT / "components" / "un_trial" / "index.html").read_text(encoding="utf-8")
+    assert "$('#pRes').textContent=yen(sv);" in trial
+    assert "bindAmt('#pTake','take');" in trial
     assert "button:disabled" in src
 
 

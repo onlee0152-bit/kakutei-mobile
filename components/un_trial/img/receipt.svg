@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+<rect width="600" height="800" fill="#ECE6DC"/>
+<rect x="40" y="30" width="520" height="740" rx="6" fill="#FFFEFA" stroke="#E4DCCF"/>
+<g font-family="'Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif" font-size="24" fill="#222">
+<text x="300" y="90" text-anchor="middle" font-size="32" font-weight="700">まちかどマート</text>
+<text x="300" y="126" text-anchor="middle" fill="#555">渋谷二丁目店　</text>
+<text x="70" y="170">おにぎり</text><text x="530" y="170" text-anchor="end">¥298</text><text x="70" y="210">サラダ</text><text x="530" y="210" text-anchor="end">¥398</text><text x="70" y="250">お茶</text><text x="530" y="250" text-anchor="end">¥180</text><line x1="70" y1="300" x2="530" y2="300" stroke="#bbb" stroke-dasharray="6 6"/><text x="70" y="350" font-size="30" font-weight="700">合計</text><text x="530" y="350" text-anchor="end" font-size="30" font-weight="700">¥876</text><text x="70" y="390" fill="#555">（8%対象 内消費税</text><text x="530" y="390" text-anchor="end" fill="#555">¥64）</text><text x="70" y="430" fill="#555">お支払い</text><text x="530" y="430" text-anchor="end" fill="#555">現金</text><text x="300" y="486" text-anchor="middle" font-size="20" fill="#777">ありがとうございました</text></g>
+<text x="300" y="760" text-anchor="middle" font-family="'Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif" font-size="16" fill="#B08D4C">サンプル</text>
+</svg>

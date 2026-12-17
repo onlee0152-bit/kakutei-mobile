@@ -1508,19 +1508,10 @@ _UN_THEME_CSS = """
     .block-container {
         padding-bottom: calc(110px + env(safe-area-inset-bottom)) !important;
     }
-    /* ゲスト体験（サンプル） */
-    .un-guest-card { background: var(--bg-card); border: 1px solid rgba(200,169,107,.35);
-        border-radius: 16px; padding: 18px; margin: 12px 0;
-        height: 232px; box-sizing: border-box; overflow: hidden;
-        display: flex; flex-direction: column; }
-    .un-guest-card .un-guest-value { margin-top: auto; }
     /* 押せないボタン（体験の「戻る」等）は見た目でも分かるよう薄くする */
     [data-testid="stButton"] button:disabled,
     [data-testid="stFormSubmitButton"] button:disabled {
         opacity: .35 !important; filter: grayscale(.6); cursor: not-allowed !important; }
-    .un-guest-kicker { font-size: .82rem; letter-spacing: .14em; color: var(--gold-bright); }
-    .un-guest-value { font-size: 1.9rem; font-weight: 800; margin: 6px 0; }
-    .un-guest-note { color: var(--text-muted); line-height: 1.7; }
 
     @media (max-width: 520px) {
         .kpi-grid { grid-template-columns: 1fr; }
@@ -3957,8 +3948,6 @@ def _un_newcomer_buttons(primary_guest: bool) -> None:
         width="stretch",
     ):
         st.session_state["_un_entry_view"] = "guest"
-        st.session_state["_un_guest_step"] = 0
-        st.session_state["_un_guest_clicks"] = 0
         _request_scroll_top()
         st.rerun()
     if st.button(
@@ -3968,69 +3957,61 @@ def _un_newcomer_buttons(primary_guest: bool) -> None:
         st.rerun()
 
 
-def _render_un_guest_demo() -> None:
-    """登録なし体験：サンプル数字で1画面ずつ見せる（保存・課金なし）。
+_UN_TRIAL_COMPONENT = None
+_UN_TRIAL_COMPONENT_TRIED = False
 
-    テスター指摘（2026-12-12）：何のアプリか分かる前に登録が複雑で、
-    情報が一箇所に多すぎる。そこで説明→サンプルの順に1つずつ進め、
-    操作が5回を超えたらログイン／登録を促す（Kim・テスター案）。
-    ゲストの入力は保存されず、実データにも触れない。
+
+def _un_trial_component():
+    """登録なし体験の画面部品（components/un_trial）。読めなければ None。"""
+    global _UN_TRIAL_COMPONENT, _UN_TRIAL_COMPONENT_TRIED
+    if _UN_TRIAL_COMPONENT_TRIED:
+        return _UN_TRIAL_COMPONENT
+    _UN_TRIAL_COMPONENT_TRIED = True
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "components", "un_trial")
+    if not os.path.isfile(os.path.join(path, "index.html")):
+        return None
+    try:
+        _UN_TRIAL_COMPONENT = components.declare_component("un_trial", path=path)
+    except Exception:
+        _UN_TRIAL_COMPONENT = None
+    return _UN_TRIAL_COMPONENT
+
+
+def _un_guest_trial_handle(event) -> None:
+    """体験画面から届いた操作（ログイン・新規会員登録だけ）を一度だけ処理する。"""
+    if not isinstance(event, dict):
+        return
+    event_id = str(event.get("id") or "")
+    if not event_id or event_id == st.session_state.get("_un_trial_done"):
+        return
+    st.session_state["_un_trial_done"] = event_id
+    kind = event.get("kind")
+    if kind in ("login", "signup"):
+        st.session_state["_un_entry_view"] = kind
+        _request_scroll_top()
+        st.rerun()
+
+
+def _render_un_guest_demo() -> None:
+    """登録なし体験：新しい体験画面（ホーム・記録・給料日）をアプリの中で試す。
+
+    テスター指摘（2026-12-12）：何のアプリか分かる前に登録が複雑。
+    ONLEE 指示（2026-12-18）：アプリの体験を新しい体験画面に置き換える。
+    UN の体験は AI の読み取りなし（サンプルと手入力だけ）。
+    → 画面は components/un_trial（公開中の docs/trial/un と同じ中身）。
+      記録はそのブラウザの中だけに残り、サーバー・実データには何も送らない。
+      アプリが受け取るのは「ログイン」「新規会員登録」を押したことだけ。
     """
-    st.markdown('<div class="un-entry-brand">UN</div><div class="un-entry-subtitle">金持ちのキャッシュフロー</div>', unsafe_allow_html=True)
-    st.caption("登録なし体験（サンプル表示・保存されません）")
-    # 先に手取り月給を聞き、1枚目の大きな数字もその入力で計算する
-    # （入力を変えてもカードの数字が ¥48,000 のまま、を防ぐ）。
-    _guest_salary = st.number_input(
-        "試しに手取り月給を入れてみる（円）",
-        min_value=0,
-        step=10000,
-        value=240000,
-        key="un_guest_salary",
-    )
-    _guest_savings = int(_guest_salary * 0.2)
-    steps = [
-        ("1. UNとは", "給料日に、税金と生活費を分けて「今月貯蓄できるお金」を先に決めるアプリです。", f"¥{_guest_savings:,}", "今月貯蓄できるお金（手取りの20%と仮定）"),
-        ("2. 記録する", "レシートを撮るか、入金を1件入れるだけ。まず1つ記録して次へ進みます。", "1件", "サンプル：今日の記録"),
-        ("3. 確認する", "今日使っていいお金と、安心の余白（何ヶ月暮らせるか）を1画面で確認します。", "¥3,200 / 日", "サンプル：今日使っていいお金"),
-        ("4. 整える", "税金の取り置きを毎月分けておくので、税金の支払いで慌てません。", f"¥{int(_guest_salary * 0.05):,} / 月", "税金の取り置き（手取りの5%と仮定）"),
-    ]
-    step = int(st.session_state.get("_un_guest_step", 0))
-    step = max(0, min(step, len(steps) - 1))
-    title, note, value, label = steps[step]
-    st.markdown(
-        f'<div class="un-guest-card"><div class="un-guest-kicker">{html.escape(title)}</div>'
-        f'<div class="un-guest-note">{html.escape(note)}</div>'
-        f'<div class="un-guest-value">{html.escape(value)}</div>'
-        f'<div class="un-guest-note">{html.escape(label)}</div></div>',
-        unsafe_allow_html=True,
-    )
-    st.caption(f"{step + 1} / {len(steps)}")
-    if _guest_salary > 0:
-        st.caption(
-            f"固定費・生活費を手取りの80%と仮定すると、今月貯蓄できるお金は "
-            f"¥{_guest_savings:,}（手取りの20%）が目安です。登録後は実際の固定費で計算します。"
-        )
-    cols = st.columns(2)
-    if cols[0].button("戻る", key="un_guest_back", width="stretch", disabled=step == 0):
-        st.session_state["_un_guest_step"] = step - 1
-        st.session_state["_un_guest_clicks"] = int(st.session_state.get("_un_guest_clicks", 0)) + 1
-        _request_scroll_top()
-        st.rerun()
-    if cols[1].button("次へ" if step < len(steps) - 1 else "最初へ", key="un_guest_next", width="stretch"):
-        st.session_state["_un_guest_step"] = step + 1 if step < len(steps) - 1 else 0
-        st.session_state["_un_guest_clicks"] = int(st.session_state.get("_un_guest_clicks", 0)) + 1
-        _request_scroll_top()
-        st.rerun()
-    if int(st.session_state.get("_un_guest_clicks", 0)) >= 5:
-        st.info("体験はここまででも十分です。自分の数字で使うには、ログインまたは新規会員登録へどうぞ。")
-    if st.button("新規会員登録へ", key="un_guest_to_signup", width="stretch"):
-        st.session_state["_un_entry_view"] = "signup"
-        _request_scroll_top()
-        st.rerun()
-    if st.button("ログインへ戻る", key="un_guest_to_login", width="stretch"):
-        st.session_state["_un_entry_view"] = "login"
-        _request_scroll_top()
-        st.rerun()
+    component = _un_trial_component()
+    if component is None:
+        st.warning("体験の画面を開けませんでした。少し待ってから開き直してください。")
+        if st.button("ログインへ戻る", key="un_guest_to_login", width="stretch"):
+            st.session_state["_un_entry_view"] = "login"
+            _request_scroll_top()
+            st.rerun()
+        return
+    event = component(key="un_trial", default=None)
+    _un_guest_trial_handle(event)
 
 
 # 招待コードは確認メールをはさんでも消えないよう、ゲートより先に覚える。
