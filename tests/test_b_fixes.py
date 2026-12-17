@@ -123,6 +123,7 @@ class LegalMarkdownTest(unittest.TestCase):
         self.assertIn("課金日の前日まで", text)
         self.assertNotIn("15日前", text)
         self.assertIn("課金日の7日前", text)
+        self.assertIn("課金日の7日前および3日前", text)  # UN の D-7・D-3
         self.assertIn("東京都中央区新富1-4-5-401", text)
         self.assertIn("03-5542-0152", text)
 

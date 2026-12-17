@@ -13,7 +13,7 @@
 - Stripe サブスクリプション状態から会員かどうかを決める規則
 - アプリ別の解約規則（UN: 課金日の前日まで／レシー撮るStandard:
   月額・年額とも いつでも申請可・期間末効力）
-- 課金前通知（UN・レシー撮るとも D-7）の予定計算
+- 課金前通知（UN: D-7/D-3、レシー撮る: D-7）の予定計算
 - Streamlit 画面へ出す最終確認・解約 UI（``st`` は呼び出し側から渡す）
 
 Stripe SDK 自体は import しない。既存コードと同じく、呼び出し側が import 済みの
@@ -50,6 +50,8 @@ RESHITORU_STANDARD_MINIMUM_MONTHS = 0
 # （2026-12-17 ONLEE 決定。それまでは課金日の15日前）。
 CANCELLATION_DEADLINE_DAYS = 1  # UN のみ
 CHARGE_REMINDER_DAYS = 7
+# UN だけ、課金日の3日前にもう一度お知らせする（2026-12-17 ONLEE 決定）。
+UN_FINAL_REMINDER_DAYS = 3
 
 # trialing / active は会員。past_due はカード再試行中の猶予として会員を維持する。
 MEMBER_STATUSES = ("trialing", "active", "past_due")
@@ -841,7 +843,8 @@ def confirmation_lines(
                 "解約の効力が生じます。"
             ),
             (
-                f"当社は課金日の{CHARGE_REMINDER_DAYS}日前に、課金予定をお知らせします。"
+                f"当社は課金日の{CHARGE_REMINDER_DAYS}日前と{UN_FINAL_REMINDER_DAYS}日前に、"
+                "課金予定をお知らせします。"
             ),
             (
                 "解約手続き：ログイン後「アカウント・設定」内の契約管理"
@@ -1020,7 +1023,7 @@ def request_cancellation(
 @dataclass(frozen=True)
 class BillingNotice:
     notice_id: str
-    kind: str  # "cancellation_deadline" / "charge_reminder"
+    kind: str  # "cancellation_deadline" / "charge_reminder" / "charge_reminder_final"（UN D-3）
     scheduled_at: datetime
     charge_at: datetime
     deadline: datetime
@@ -1050,7 +1053,7 @@ class BillingNotifier(Protocol):
 
 
 def notice_schedule(subscription: BillingSubscription) -> tuple[BillingNotice, ...]:
-    """1契約分の課金前通知予定（D-7）を返す。"""
+    """1契約分の課金前通知予定（レシー撮る: D-7、UN: D-7 と D-3）を返す。"""
     if not subscription.is_member:
         return ()
     charge_at = subscription.next_charge_at
@@ -1062,10 +1065,10 @@ def notice_schedule(subscription: BillingSubscription) -> tuple[BillingNotice, .
         return ()
 
     notices: list[BillingNotice] = []
-    # 両アプリとも、課金日の D-7 リマインダーだけを出す。UN の解約期限は
-    # 課金日の前日なので、D-7 の案内に期限を書けば足りる（2026-12-17 に
-    # UN の D-15「解約期限のお知らせ」をやめた）。次回課金が発生する解約
-    # （期限後申請）でも D-7 の課金リマインダーは出す。
+    # 両アプリとも課金日の D-7 リマインダーを出し、UN は D-3 にも同じ案内を
+    # もう一度出す。UN の解約期限は課金日の前日なので、どちらにも期限を書く
+    # （2026-12-17 に UN の D-15「解約期限のお知らせ」をやめ、D-3 を足した）。
+    # 次回課金が発生する解約（期限後申請）でも課金リマインダーは出す。
     notices.append(
         _make_notice(
             subscription,
@@ -1075,6 +1078,17 @@ def notice_schedule(subscription: BillingSubscription) -> tuple[BillingNotice, .
             deadline,
         )
     )
+    if subscription.app != APP_RESHITORU:
+        # kind を分けて、D-7 と同じ通知 ID（送信済み扱い）にならないようにする。
+        notices.append(
+            _make_notice(
+                subscription,
+                "charge_reminder_final",
+                charge_at - timedelta(days=UN_FINAL_REMINDER_DAYS),
+                charge_at,
+                deadline,
+            )
+        )
     return tuple(notices)
 
 

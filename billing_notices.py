@@ -129,7 +129,7 @@ def render_notice_email(
             f"{charge_date} の課金が行われたうえで、その期間の末日に",
             "解約の効力が生じます。",
         ]
-    else:  # charge_reminder
+    else:  # charge_reminder / charge_reminder_final（UN D-3。文面は D-7 と同じ）
         subject = f"【{app_name}】{charge_date} の課金予定のお知らせ"
         if is_un and is_first_charge:
             lead = (

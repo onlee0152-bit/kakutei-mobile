@@ -277,7 +277,7 @@ class PlanAndCheckoutTest(unittest.TestCase):
         self.assertNotIn("15日前", text)
         self.assertNotIn("2ヶ月", text)
         self.assertNotIn("解約期限（課金日", text)
-        self.assertIn("課金日の7日前", text)
+        self.assertIn("課金日の7日前と3日前に", text)
         # 2026-12-11 開始 → 初回課金 2027-01-10、解約期限はその前日。
         self.assertIn("初回課金日）は 2027年01月10日", text)
         self.assertIn("解約期限は 2027年01月09日", text)
@@ -507,15 +507,20 @@ class CancellationTest(unittest.TestCase):
 
 
 class NoticeScheduleTest(unittest.TestCase):
-    def test_un_schedule_has_only_d7_reminder_with_day_before_deadline(self):
+    def test_un_schedule_has_d7_and_d3_reminders_with_day_before_deadline(self):
         # 2026-12-17：解約期限を課金日の前日にしたので、D-15「解約期限のお知らせ」はやめ、
-        # D-7 の課金予定のお知らせに期限（前日）を書く。
+        # D-7 と D-3 の課金予定のお知らせに期限（前日）を書く。
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
         snapshot = subscription_snapshot(make_sub(charge_at=charge_at))
         notices = notice_schedule(snapshot)
-        self.assertEqual([n.kind for n in notices], ["charge_reminder"])
+        self.assertEqual(
+            [n.kind for n in notices], ["charge_reminder", "charge_reminder_final"]
+        )
         self.assertEqual(notices[0].scheduled_at, charge_at - timedelta(days=7))
-        self.assertEqual(notices[0].deadline, datetime(2027, 2, 9, 14, 59, 59, tzinfo=UTC))
+        self.assertEqual(notices[1].scheduled_at, charge_at - timedelta(days=3))
+        self.assertNotEqual(notices[0].notice_id, notices[1].notice_id)
+        for notice in notices:
+            self.assertEqual(notice.deadline, datetime(2027, 2, 9, 14, 59, 59, tzinfo=UTC))
         self.assertEqual(notices[0].email, "user@example.com")
         self.assertEqual(notices[0].amount_jpy, 880)
 
@@ -539,12 +544,18 @@ class NoticeScheduleTest(unittest.TestCase):
             [snapshot], now=charge_at - timedelta(days=7, hours=-1)
         )
         self.assertEqual([n.kind for n in due], ["charge_reminder"])
+        due_d3 = due_notice_targets(
+            [snapshot], now=charge_at - timedelta(days=3, hours=-1)
+        )
+        self.assertEqual(
+            [n.kind for n in due_d3], ["charge_reminder", "charge_reminder_final"]
+        )
         upcoming = upcoming_notice_targets(
             [snapshot],
             now=charge_at - timedelta(days=20),
             until=charge_at - timedelta(days=1),
         )
-        self.assertEqual(len(upcoming), 1)
+        self.assertEqual(len(upcoming), 2)
         self.assertEqual(due_notice_targets([snapshot], now=charge_at), ())
 
     def test_cancelled_before_charge_has_no_notices(self):
@@ -569,7 +580,9 @@ class NoticeScheduleTest(unittest.TestCase):
             )
         )
         notices = notice_schedule(snapshot)
-        self.assertEqual([n.kind for n in notices], ["charge_reminder"])
+        self.assertEqual(
+            [n.kind for n in notices], ["charge_reminder", "charge_reminder_final"]
+        )
 
 
 if __name__ == "__main__":

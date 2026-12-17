@@ -78,21 +78,22 @@ class RecordingNotifier:
 
 
 class RenderEmailTest(unittest.TestCase):
-    def test_un_d7_notice_states_charge_amount_day_before_deadline_and_cancel(self):
+    def test_un_d7_and_d3_notices_state_charge_amount_day_before_deadline_and_cancel(self):
         # 2026-12-17：UN の解約期限は課金日の前日。D-15 の「解約期限のお知らせ」は
-        # やめ、D-7 の課金予定のお知らせ1通に期限を書く。
+        # やめ、D-7 と D-3 の課金予定のお知らせ（同じ文面）に期限を書く。
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
         notices = notice_schedule(subscription_snapshot(make_sub(charge_at=charge_at)))
-        self.assertEqual(len(notices), 1)
-        subject, body = render_notice_email(notices[0])
-        self.assertIn("課金予定", subject)
-        self.assertIn("2027年02月10日", subject)
-        self.assertIn("880円（税込）", body)
-        self.assertIn("解約期限は 2027年02月09日", body)  # 課金日の前日（JST）
-        self.assertNotIn("2027年01月26日", body)
-        self.assertIn("アカウント・設定", body)
-        self.assertIn("https://un-cashflow.onrender.com", body)
-        self.assertIn("初回課金", body)
+        self.assertEqual(len(notices), 2)
+        for notice in notices:
+            subject, body = render_notice_email(notice)
+            self.assertIn("課金予定", subject)
+            self.assertIn("2027年02月10日", subject)
+            self.assertIn("880円（税込）", body)
+            self.assertIn("解約期限は 2027年02月09日", body)  # 課金日の前日（JST）
+            self.assertNotIn("2027年01月26日", body)
+            self.assertIn("アカウント・設定", body)
+            self.assertIn("https://un-cashflow.onrender.com", body)
+            self.assertIn("初回課金", body)
 
     def test_reshitoru_reminder_has_no_minimum_term(self):
         charge_at = datetime(2027, 2, 10, 12, tzinfo=UTC)
