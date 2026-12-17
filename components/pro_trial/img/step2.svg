@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 750" width="600" height="750">
+<rect width="600" height="750" fill="#F3EDE2"/>
+<rect x="60" y="60" width="480" height="630" rx="28" fill="#fff" stroke="#E4DCCF"/>
+<g font-family="'Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif" fill="#1F1B16">
+<circle cx="110" cy="120" r="18" fill="#0E7A72"/><path d="M101 120l6 6 12-13" stroke="#fff" stroke-width="4" fill="none"/>
+<text x="140" y="128" font-size="24" fill="#0E7A72">読み取りました</text>
+<text x="100" y="220" font-size="60" font-weight="700" fill="#0B2E5C">¥1,280</text>
+<text x="100" y="262" font-size="22" fill="#6B6258">サンプル文具店</text>
+<line x1="100" y1="310" x2="500" y2="310" stroke="#E4DCCF"/><text x="100" y="340" font-size="20" fill="#6B6258">日付</text><text x="250" y="340" font-size="22">2026/12/09</text><line x1="100" y1="370" x2="500" y2="370" stroke="#E4DCCF"/><text x="100" y="400" font-size="20" fill="#6B6258">消費税</text><text x="250" y="400" font-size="22">¥116</text><line x1="100" y1="430" x2="500" y2="430" stroke="#E4DCCF"/><text x="100" y="460" font-size="20" fill="#6B6258">税率</text><text x="250" y="460" font-size="22">10%</text><line x1="100" y1="490" x2="500" y2="490" stroke="#E4DCCF"/><text x="100" y="520" font-size="20" fill="#6B6258">支払方法</text><text x="250" y="520" font-size="22">現金</text><line x1="100" y1="550" x2="500" y2="550" stroke="#E4DCCF"/><text x="100" y="580" font-size="20" fill="#6B6258">勘定科目</text><text x="250" y="580" font-size="22">消耗品費</text><line x1="100" y1="610" x2="500" y2="610" stroke="#E4DCCF"/><text x="100" y="640" font-size="20" fill="#6B6258">登録番号</text><text x="250" y="640" font-size="22">T0000000000000</text></g></svg>

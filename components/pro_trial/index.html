@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>レシー撮る｜登録なしで体験</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700&family=Noto+Sans+JP:wght@300;400;500&display=swap" rel="stylesheet">
+<!--
+  レシー撮る：登録なし体験（アプリの中で動く版。2026-12-18 ONLEE 指示）。
+  docs/trial/reshitoru の画面をそのまま使い、読み取りと書き出しはアプリ（Python）側で行う。
+  - サンプル：本番と同じ receipt_to_record を通す（AI は使わない）。
+  - 自分のレシート：本番と同じ AI 読み取りを、アプリのセッションで GUEST_OWN_READ_LIMIT 回まで。
+    AI のキーはサーバーの中だけ。この画面には置かない。
+  - 書き出しの CSV・ZIP は、本番と同じ build_detail_csv / build_journal_csv / build_summary_csv で作ったもの。
+  - 記録・クラウド・月の件数には入れない。保存はされない。
+  Streamlit のカスタムコンポーネント（components.declare_component）として描く。
+  画面 → Python は setComponentValue で {id, kind, ...} を送り、Python は同じ id を一度だけ処理する。
+-->
+<style>
+:root{color-scheme:light;--bg:#F7F4EE;--card:#FFFFFF;--ink:#1F1B16;--sub:#6B6258;--line:#E4DCCF;--pri:#8B6B3D;--navy:#0B2E5C;--black:#201D19;--teal:#0E7A72;--tint:#F3EDE2;--warm:#ECE6DC;--warn:#9A3B1E}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg)}
+body{color:var(--ink);font:300 15px/1.85 'Noto Sans JP',system-ui,sans-serif;letter-spacing:.06em;overflow:hidden;position:relative}
+h1,h2,h3{font-weight:400;letter-spacing:.1em;margin:0;line-height:1.5}
+.n{font-family:Inter,'Noto Sans JP',sans-serif;font-weight:700;letter-spacing:0;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;letter-spacing:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+.btn{min-height:48px;padding:0 22px;border-radius:999px;border:1px solid var(--line);background:var(--card);display:inline-flex;align-items:center;justify-content:center;gap:10px;font-weight:400;letter-spacing:.12em;text-decoration:none;color:var(--ink)}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:#fff}
+.btn.big{min-height:56px;font-size:16px;width:100%}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.top{border-bottom:1px solid var(--line)}
+.top .in{height:64px;padding:0 4px;display:flex;align-items:center;gap:8px}
+.logo{display:flex;align-items:center;gap:8px;margin-inline-end:auto;background:none;border:0;padding:0}
+.logo img{width:30px;height:30px;border-radius:7px}
+.logo span{font-size:17px;color:var(--navy);letter-spacing:.14em;font-weight:400}
+.trial{display:flex;align-items:center;min-height:40px;padding:6px 14px;border-radius:999px;background:var(--tint);font-size:13px}
+.howto{background:none;border:0;color:var(--sub);font-size:13px;min-height:44px;min-width:44px;padding:0 6px;display:flex;align-items:center;justify-content:center;gap:6px}
+.top .btn{min-height:40px;padding:0 16px;font-size:13px}
+@media(max-width:600px){.howto span,.trial{display:none}}
+
+main{padding:20px 0 24px}
+.view{animation:fade .35s ease}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}}
+.home{display:grid;gap:20px}
+.drop{position:relative;border:1.5px dashed color-mix(in srgb,var(--pri) 45%,var(--line));border-radius:28px;background:var(--card);padding:0 0 14px;display:grid;justify-items:center;text-align:center}
+.drop:hover{background:var(--tint)}
+.shoot{width:100%;min-height:260px;padding:32px 20px 8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:none;border:0;border-radius:28px;font-weight:300}
+.shutter{width:96px;height:96px;border-radius:50%;border:4px solid var(--pri);display:grid;place-items:center}
+.shutter span{width:74px;height:74px;border-radius:50%;background:var(--pri);color:#fff;display:grid;place-items:center}
+.drop h1{font-size:24px}
+.drop p{margin:0;color:var(--sub);font-size:13px}
+.pick{background:none;border:0;color:var(--pri);font-size:13px;min-height:44px;padding:0 12px;text-decoration:underline;text-underline-offset:4px}
+.err{border-radius:16px;background:#FBEDE7;color:var(--warn);padding:12px 16px;font-size:14px}
+.sample{position:relative;border-radius:28px;overflow:hidden;background:var(--warm);min-height:340px}
+.sample img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:12px 12px 84px}
+.sample .tag{position:absolute;top:16px;left:16px;padding:3px 12px;border-radius:999px;background:rgba(15,20,30,.72);color:#fff;font-size:12px}
+.sample .btn{position:absolute;left:16px;right:16px;bottom:16px;width:auto;background:var(--pri);color:#fff;border:0;border-radius:999px}
+
+.read{display:grid;gap:24px;justify-items:center;padding-top:12px;text-align:center}
+.scan{position:relative;width:min(340px,80vw);aspect-ratio:3/4;border-radius:22px;overflow:hidden;background:var(--warm);display:grid;place-items:center}
+.scan img{width:100%;height:100%;object-fit:cover}
+.scan::after{content:"";position:absolute;left:0;right:0;height:30%;top:-30%;background:linear-gradient(to bottom,transparent,color-mix(in srgb,var(--teal) 45%,transparent));border-bottom:2px solid var(--teal);animation:scan 1.6s ease-in-out infinite}
+@keyframes scan{to{top:100%}}
+.read h2{font-size:20px}.read p{margin:0;color:var(--sub);font-size:13px}
+.doc{font-size:15px;color:var(--sub)}
+
+.res{display:grid;gap:20px}
+.res .pic{border-radius:24px;overflow:hidden;background:var(--warm);aspect-ratio:16/9;display:grid;place-items:center}
+.res .pic img{width:100%;height:100%;object-fit:contain}
+.done{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;color:var(--teal);font-size:14px}
+.done i{width:26px;height:26px;border-radius:50%;background:var(--teal);color:#fff;display:grid;place-items:center;font-style:normal}
+.hero{background:var(--card);border-radius:24px;padding:22px 24px;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 16px}
+.hero .amt{font-size:44px;line-height:1.1;color:var(--navy)}
+.hero .who{color:var(--sub);font-size:14px}
+.form{background:var(--card);border-radius:24px;padding:6px 0}
+.form label{display:grid;grid-template-columns:7.5em minmax(0,1fr);align-items:center;gap:8px;padding:4px 20px;border-top:1px solid var(--line);min-height:56px}
+.form label:first-child{border-top:0}
+.form label>span{font-size:13px;color:var(--sub)}
+.form input,.form select{width:100%;min-height:44px;border:1px solid transparent;border-radius:10px;background:transparent;padding:0 10px;font-size:16px;font-weight:400}
+.form input:hover,.form select:hover{border-color:var(--line)}
+.form input:focus{border-color:var(--teal);background:var(--bg)}
+.acts{display:grid;gap:10px}
+@media(min-width:600px){.acts{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}}
+.cnt{color:var(--sub);font-size:13px;text-align:center}
+.note{font-size:12px;color:var(--sub);margin:0}
+.cta{display:grid;gap:10px;text-align:center;padding-top:4px}
+
+/* 重ねる画面。iframe の中なので画面いっぱいには固定できない。
+   いま見えている位置（親ページの表示範囲）にシートを置く。 */
+.ov{position:absolute;left:0;right:0;top:0;z-index:20;background:rgba(8,14,24,.55);display:flex;align-items:flex-start;justify-content:center;animation:fade .25s ease}
+.sheet{background:var(--card);width:100%;border-radius:24px;padding:14px 20px 24px;display:grid;gap:16px;align-content:start;margin:0 8px}
+.sheet .hd{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sheet h2{font-size:21px}
+.x{width:44px;height:44px;border-radius:50%;border:0;background:var(--bg);display:grid;place-items:center;flex:none}
+
+.car{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;border-radius:20px}
+.car::-webkit-scrollbar{display:none}
+.slide{flex:0 0 100%;scroll-snap-align:start;display:grid;gap:18px}
+.slide img{width:100%;aspect-ratio:4/5;max-height:440px;object-fit:cover;border-radius:20px}
+.slide .st{color:var(--teal);font-size:13px}
+.slide h3{font-size:26px;margin:4px 0 6px}
+.slide p{margin:0;color:var(--sub)}
+.ibar{display:flex;align-items:center;gap:14px}
+.ibar .pdots{display:flex;gap:6px;margin-inline-end:auto}
+.pdots i{width:8px;height:8px;border-radius:4px;background:var(--line);transition:width .3s}
+.pdots i.on{width:24px;background:var(--navy)}
+.skip{background:none;border:0;color:var(--sub);min-height:44px;padding:0 8px}
+
+.tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+@media(min-width:560px){.tabs{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.tab{min-height:60px;border-radius:14px;border:1px solid var(--line);background:var(--card);text-align:start;padding:8px 14px;display:grid;align-content:center;line-height:1.5}
+.tab b{font-weight:400;font-size:14px}
+.tab small{font-size:11px;color:var(--sub)}
+.tab[aria-selected=true]{border:2px solid var(--pri);background:var(--tint)}
+.cap{margin:0;color:var(--teal);font-size:13px}
+.grid{border:1px solid var(--line);border-radius:14px;overflow:auto;max-height:300px}
+.grid table{border-collapse:collapse;font-size:12.5px;min-width:100%;letter-spacing:.03em}
+.grid th,.grid td{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:0 12px;height:36px;white-space:nowrap;text-align:start;font-weight:400}
+.grid .lt th{background:var(--bg);color:var(--sub);text-align:center;font-family:Inter,sans-serif;font-size:11px;height:28px}
+.grid .hr th{background:var(--tint);color:var(--navy)}
+.grid .rn{background:var(--bg);color:var(--sub);text-align:center;width:36px;padding:0;font-family:Inter,sans-serif;font-size:11px}
+.fn{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--sub);overflow-wrap:anywhere}
+.zipopt{display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 14px;border-radius:14px;background:var(--tint);font-size:14px}
+.zipopt input{width:22px;height:22px;accent-color:var(--pri);flex:none}
+.eacts{display:grid;gap:10px}
+@media(min-width:560px){.eacts{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}}
+.back{justify-self:center;min-width:12em}
+
+.small p{margin:0;color:var(--sub)}
+.toast{position:absolute;left:50%;transform:translateX(-50%);z-index:40;background:var(--black);color:#fff;padding:12px 20px;border-radius:14px;font-size:14px;max-width:calc(100% - 32px);animation:fade .25s ease}
+</style>
+</head>
+<body>
+<div id="app">
+<header class="top"><div class="in">
+  <button class="logo" id="goHome" aria-label="体験のはじめへ"><img src="img/icon-192.png" alt=""><span>レシー撮る</span></button>
+  <span class="trial">登録なしで体験中</span>
+  <button class="howto" id="openIntro" aria-label="使い方"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .8c0 1.7-2.5 2.2-2.5 3.8"/><circle cx="12" cy="17.2" r=".6" fill="currentColor"/></svg><span>使い方</span></button>
+  <button class="btn pri" id="toLogin">ログイン</button>
+</div></header>
+
+<main>
+<section class="view" id="vHome">
+  <div class="home">
+    <div class="err hide" id="err" role="alert"></div>
+    <div class="drop">
+      <button type="button" class="shoot" id="shoot">
+        <span class="shutter"><span><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span></span>
+        <h1>レシートを撮影</h1>
+        <p id="left"></p>
+      </button>
+      <button type="button" class="pick" id="pick">画像・PDFを選ぶ</button>
+      <input type="file" id="camIn" accept="image/*" capture="environment" hidden>
+      <input type="file" id="pickIn" accept="image/*,.heic,.heif,application/pdf" hidden>
+    </div>
+    <div class="sample">
+      <img src="img/receipt.svg" alt="サンプルのレシート">
+      <span class="tag">サンプル</span>
+      <button class="btn big" id="trySample"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg>サンプルで試す</button>
+    </div>
+    <p class="note" style="text-align:center">ここで試したレシートと読み取り結果は、どこにも保存されません。</p>
+  </div>
+</section>
+
+<section class="view hide" id="vRead">
+  <div class="read">
+    <div class="scan"><img id="readImg" alt="読み取り中のレシート"><span class="doc hide" id="readDoc">PDF</span></div>
+    <h2>読み取り中</h2>
+    <p>日付・店名・金額を探しています</p>
+  </div>
+</section>
+
+<section class="view hide" id="vRes">
+  <div class="res">
+    <div class="pic"><img id="resImg" alt="読み取ったレシート"><span class="doc hide" id="resDoc">プレビューなし</span></div>
+    <div style="display:grid;gap:16px">
+      <div class="done"><i>✓</i>読み取りました<span class="note" id="srcNote"></span></div>
+      <div class="hero"><span class="amt n" id="hAmt">¥0</span><span class="who" id="hWho"></span></div>
+      <form class="form" id="fields" onsubmit="return false">
+        <label><span>日付</span><input id="fDate" inputmode="numeric"></label>
+        <label><span>店名</span><input id="fStore"></label>
+        <label><span>合計</span><input id="fTotal" inputmode="numeric"></label>
+        <label><span>消費税</span><input id="fTax" inputmode="numeric"></label>
+        <label><span>税率</span><select id="fRate"></select></label>
+        <label><span>支払方法</span><select id="fPay"></select></label>
+        <label><span>勘定科目</span><select id="fAcc"></select></label>
+        <label><span>登録番号</span><input id="fReg"></label>
+        <label><span>品目</span><input id="fItems"></label>
+      </form>
+      <p class="note hide" id="review">勘定科目は自信が低いため、確かめてください。</p>
+      <div class="acts">
+        <button class="btn pri big" id="openExport"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>エクスポート</button>
+        <button class="btn big" id="again">もう1枚撮る</button>
+      </div>
+      <div class="cnt" id="cnt"></div>
+      <div class="cta">
+        <p class="note" id="ctaText"></p>
+        <button class="btn big" id="toSignup"></button>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+</div>
+
+<div class="ov hide" id="oIntro" role="dialog" aria-modal="true" aria-label="使い方">
+  <div class="sheet">
+    <div class="car" id="car">
+      <div class="slide"><img src="img/step1.jpg" alt="スマホでレシートを撮影している手元"><div><div class="st"><span class="n">1</span> / <span class="n">3</span></div><h3>撮るだけ</h3><p>レシートにカメラを向けてください</p></div></div>
+      <div class="slide"><img src="img/step2.svg" alt="読み取り結果の画面"><div><div class="st"><span class="n">2</span> / <span class="n">3</span></div><h3>自動で読み取り</h3><p>日付・店名・金額が入ります</p></div></div>
+      <div class="slide"><img src="img/step3.svg" alt="会計ソフト用の表"><div><div class="st"><span class="n">3</span> / <span class="n">3</span></div><h3>会計ソフトへ</h3><p>freee・マネーフォワード・弥生に対応</p></div></div>
+    </div>
+    <div class="ibar">
+      <div class="pdots" id="pdots" aria-hidden="true"><i class="on"></i><i></i><i></i></div>
+      <button class="skip" id="skip">スキップ</button>
+      <button class="btn pri" id="next">次へ</button>
+    </div>
+  </div>
+</div>
+
+<div class="ov hide" id="oExp" role="dialog" aria-modal="true" aria-labelledby="expT">
+  <div class="sheet">
+    <div class="hd"><h2 id="expT">エクスポート</h2><button class="x" data-close aria-label="閉じる"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="tabs" role="tablist" aria-label="取り込み先" id="tabs"></div>
+    <p class="cap" id="cap"></p>
+    <div class="grid"><table id="tbl"></table></div>
+    <label class="zipopt hide" id="zipRow"><input type="checkbox" id="zipOn" checked><span>画像もZIPに同梱する</span></label>
+    <div class="fn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/></svg><span id="fname"></span></div>
+    <div class="eacts">
+      <button class="btn pri big" id="dl"></button>
+      <button class="btn big" id="copy">CSVをコピー</button>
+    </div>
+    <p class="note hide" id="iosNote">iPhone・iPadでは「保存・共有」から共有シートが開きます。ボタンが使えないときは、CSVをコピーしてください。</p>
+    <button class="btn back" data-close>戻る</button>
+  </div>
+</div>
+
+<div class="ov hide" id="oLimit" role="dialog" aria-modal="true" aria-labelledby="limT">
+  <div class="sheet small">
+    <div class="hd"><h2 id="limT">体験の読み取りは終わりです</h2><button class="x" data-close aria-label="閉じる"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <p id="limText"></p>
+    <button class="btn pri big" id="limSignup"></button>
+    <button class="btn big" id="limLogin">ログイン</button>
+  </div>
+</div>
+
+<script>
+(function () {
+"use strict";
+var $ = function (id) { return document.getElementById(id); };
+var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+var yen = function (v) { return '¥' + (Number(v) || 0).toLocaleString('ja-JP'); };
+var IOS = /iPhone|iPad|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+/* Streamlit とのやりとり */
+function send(type, data) {
+  var msg = {isStreamlitMessage: true, type: type};
+  for (var k in data) msg[k] = data[k];
+  window.parent.postMessage(msg, '*');
+}
+/* 操作は 1 つずつ送る（続けて送ると前の操作が読まれないことがあるため）。
+   アプリが処理した操作の id は args.ack で返ってくる。 */
+var seq = 0, Q = [], inflight = null, inflightAt = 0;
+function emit(kind, extra) {
+  var ev = {id: Date.now().toString(36) + '-' + (++seq) + '-' + Math.random().toString(36).slice(2, 8), kind: kind};
+  for (var k in extra) ev[k] = extra[k];
+  if (kind === 'edit') Q = Q.filter(function (e) { return !(e.kind === 'edit' && e.idx === ev.idx); });
+  Q.push(ev);
+  pump();
+  return ev.id;
+}
+function pump() {
+  if (inflight || !Q.length) return;
+  inflight = Q.shift(); inflightAt = Date.now();
+  send('streamlit:setComponentValue', {value: inflight, dataType: 'json'});
+}
+setInterval(function () {
+  if (!inflight || Date.now() - inflightAt < 90000) return;
+  var lost = inflight.id; inflight = null;
+  if (S.pending === lost) { S.pending = null; show('home'); showError('時間がかかっています。もう一度お試しください。'); }
+  if (S.sync === lost) { S.sync = null; exportState(); }
+  pump();
+}, 5000);
+
+/* 状態。rows は Python から届いた行（rev が変わったときだけ入れ替える）。 */
+var S = {view: 'home', rows: [], rev: -1, cur: -1, tab: 'std', pending: null, pendingKind: '', minUntil: 0, sync: null, args: null};
+var lastAck = '';
+
+/* 高さ：中身とシートの両方が収まるように iframe の高さを決める */
+var lastH = 0;
+function visibleTop() {
+  try {
+    var r = window.frameElement.getBoundingClientRect();
+    return Math.max(0, -r.top);
+  } catch (e) { return 0; }
+}
+function fit() {
+  var h = $('app').offsetHeight;
+  document.querySelectorAll('.ov:not(.hide)').forEach(function (o) {
+    var s = o.firstElementChild;
+    h = Math.max(h, s.offsetTop + s.offsetHeight + 24);
+  });
+  document.querySelectorAll('.ov').forEach(function (o) { o.style.height = h + 'px'; });
+  if (Math.abs(h - lastH) > 1) { lastH = h; send('streamlit:setFrameHeight', {height: h}); }
+}
+if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+window.addEventListener('load', fit);
+
+function toast(t) {
+  var d = document.createElement('div');
+  d.className = 'toast'; d.setAttribute('role', 'status'); d.textContent = t;
+  var vh = 600; try { vh = window.parent.innerHeight; } catch (e) {}
+  d.style.top = Math.max(12, Math.min(lastH - 80, visibleTop() + vh - 120)) + 'px';
+  document.body.appendChild(d);
+  setTimeout(function () { d.remove(); }, 2600);
+}
+
+/* 画面の切り替え */
+function show(v, stay) {
+  S.view = v;
+  [['home','vHome'],['read','vRead'],['res','vRes']].forEach(function (p) { $(p[1]).classList.toggle('hide', p[0] !== v); });
+  if (v === 'res') fill();
+  if (!stay) { try { window.frameElement.scrollIntoView({block: 'start'}); } catch (e) {} }
+  fit();
+}
+
+/* 選択肢 */
+function setOptions(sel, list, value) {
+  var opts = list.slice();
+  if (value !== '' && value != null && opts.indexOf(String(value)) < 0) opts.push(String(value));
+  sel.innerHTML = opts.map(function (o) { return '<option value="' + esc(o) + '">' + esc(o) + '</option>'; }).join('');
+  sel.value = String(value == null ? '' : value);
+}
+function rateLabel(r) { return r === '8' ? '8%（軽減）' : r + '%'; }
+
+var FIELDS = {fDate:'日付', fStore:'取引先・店名', fTotal:'税込金額', fTax:'消費税額', fRate:'税率(%)', fPay:'支払方法', fAcc:'勘定科目', fReg:'インボイス番号', fItems:'摘要・品目'};
+function fill() {
+  var row = S.rows[S.cur]; if (!row) return show('home');
+  var r = row.record, a = S.args || {};
+  var img = row.image || (row.source === 'sample' ? 'img/receipt.svg' : '');
+  $('resImg').classList.toggle('hide', !img); $('resDoc').classList.toggle('hide', !!img);
+  if (img) $('resImg').src = img;
+  $('fDate').value = r['日付'] || ''; $('fStore').value = r['取引先・店名'] || '';
+  $('fTotal').value = r['税込金額'] == null ? '' : r['税込金額']; $('fTax').value = r['消費税額'] == null ? '' : r['消費税額'];
+  $('fReg').value = r['インボイス番号'] || ''; $('fItems').value = r['摘要・品目'] || '';
+  var rates = ['10', '8', '0'], rate = String(r['税率(%)'] == null ? '' : r['税率(%)']);
+  setOptions($('fRate'), rates, rate);
+  [].forEach.call($('fRate').options, function (o) { o.textContent = rateLabel(o.value); });
+  setOptions($('fPay'), a.payments || [], r['支払方法'] || '');
+  setOptions($('fAcc'), a.categories || [], r['勘定科目'] || '');
+  $('srcNote').textContent = row.source === 'sample' ? '（サンプルの結果です）' : '（保存はされません）';
+  $('review').classList.toggle('hide', !r['要確認']);
+  hero(r);
+}
+function hero(r) {
+  $('hAmt').textContent = yen(r['税込金額']);
+  $('hWho').textContent = [r['取引先・店名'], r['日付']].filter(Boolean).join('　');
+  $('cnt').innerHTML = '書き出し対象 <span class="n">' + S.rows.length + '</span> 件';
+}
+function numOnly(v) { return Number(String(v).replace(/[^\d]/g, '')) || 0; }
+$('fields').addEventListener('input', function (e) {
+  var row = S.rows[S.cur], k = FIELDS[e.target.id]; if (!row || !k) return;
+  row.record[k] = (k === '税込金額' || k === '消費税額') ? numOnly(e.target.value) : (k === '税率(%)' ? Number(e.target.value) : e.target.value);
+  hero(row.record);
+});
+/* 直した内容は、欄を離れたときにアプリへ送る（書き出しは本番の部品で作り直す） */
+$('fields').addEventListener('change', function () {
+  var row = S.rows[S.cur]; if (!row) return;
+  S.sync = emit('edit', {idx: S.cur, record: row.record});
+  exportState();
+});
+
+/* 使い方 */
+var car = $('car');
+function slideNo() { return Math.round(car.scrollLeft / Math.max(1, car.clientWidth)); }
+function introUI() { var i = slideNo(); [].forEach.call($('pdots').children, function (d, k) { d.classList.toggle('on', k === i); }); $('next').textContent = i === 2 ? 'はじめる' : '次へ'; }
+car.addEventListener('scroll', introUI, {passive: true});
+function openIntro() { open('oIntro'); car.scrollTo({left: 0}); introUI(); }
+function closeIntro() { close('oIntro'); try { sessionStorage.setItem('reshi-intro', '1'); } catch (e) {} }
+$('next').onclick = function () { var i = slideNo(); if (i >= 2) return closeIntro(); car.scrollTo({left: (i + 1) * car.clientWidth, behavior: 'smooth'}); };
+$('skip').onclick = closeIntro;
+$('openIntro').onclick = openIntro;
+
+/* 重ねる画面 */
+function open(id) {
+  var o = $(id); o.classList.remove('hide');
+  o.firstElementChild.style.marginTop = (visibleTop() + 12) + 'px';
+  fit();
+}
+function close(id) { $(id).classList.add('hide'); fit(); }
+document.querySelectorAll('.ov').forEach(function (o) {
+  o.addEventListener('click', function (e) {
+    if (e.target === o || e.target.closest('[data-close]')) { if (o.id === 'oIntro') closeIntro(); else close(o.id); }
+  });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') document.querySelectorAll('.ov:not(.hide)').forEach(function (o) { if (o.id === 'oIntro') closeIntro(); else close(o.id); });
+});
+
+/* はじめの画面 */
+function readsLeft() { var a = S.args || {}; return Math.max(0, (a.limit || 0) - (a.reads || 0)); }
+function homeUI() {
+  var left = readsLeft(), a = S.args || {};
+  $('left').innerHTML = left > 0
+    ? '登録なしで、本物の読み取りを試せます（あと<span class="n">' + left + '</span>回）'
+    : '登録なしで読み取れる回数を使い切りました';
+  $('pick').classList.toggle('hide', left <= 0);
+  var signup = 'FREE 月' + (a.free_limit || 30) + '件まで 新規会員登録';
+  $('toSignup').textContent = signup; $('limSignup').textContent = signup;
+  $('ctaText').textContent = '自分のレシートを毎月まとめて記録するなら、無料の会員登録でどうぞ。';
+  $('limText').textContent = '登録なしで読み取れるのは' + (a.limit || 3) + '回までです。続きは無料の会員登録（FREE 月' + (a.free_limit || 30) + '件まで）でどうぞ。';
+}
+function showError(msg) { $('err').textContent = msg; $('err').classList.toggle('hide', !msg); }
+$('goHome').onclick = function () { showError(''); show('home'); };
+$('again').onclick = function () { showError(''); show('home'); };
+$('shoot').onclick = function () { if (readsLeft() <= 0) return open('oLimit'); $('camIn').click(); };
+$('pick').onclick = function () { if (readsLeft() <= 0) return open('oLimit'); $('pickIn').click(); };
+$('toLogin').onclick = $('limLogin').onclick = function () { emit('login', {}); };
+$('toSignup').onclick = $('limSignup').onclick = function () { emit('signup', {}); };
+
+function waitFor(kind, extra, preview, isDoc) {
+  showError('');
+  $('readImg').classList.toggle('hide', !!isDoc); $('readDoc').classList.toggle('hide', !isDoc);
+  if (!isDoc) $('readImg').src = preview;
+  show('read');
+  S.minUntil = Date.now() + 1700;
+  S.pendingKind = kind;
+  S.pending = emit(kind, extra);
+}
+$('trySample').onclick = function () { waitFor('sample', {}, 'img/receipt.svg', false); };
+
+/* 撮った・選んだ画像を送る。大きい写真だけ縮めてから送り、軽くする処理は本番と同じくアプリ側で行う。 */
+var MAX_SEND = 8 * 1024 * 1024;
+function toB64(blob) {
+  return new Promise(function (res, rej) {
+    var fr = new FileReader();
+    fr.onload = function () { res(String(fr.result).split(',')[1] || ''); };
+    fr.onerror = rej; fr.readAsDataURL(blob);
+  });
+}
+function shrink(file) {
+  return new Promise(function (res) {
+    var url = URL.createObjectURL(file), im = new Image();
+    im.onload = function () {
+      var w = im.naturalWidth, h = im.naturalHeight, s = Math.min(1, 2400 / Math.max(w, h));
+      var c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(function (b) { res(b); }, 'image/jpeg', 0.9);
+    };
+    im.onerror = function () { URL.revokeObjectURL(url); res(null); };
+    im.src = url;
+  });
+}
+function onFile(input) {
+  var file = input.files && input.files[0]; input.value = '';
+  if (!file) return;
+  var name = file.name || 'receipt', type = (file.type || '').toLowerCase();
+  var isPdf = type === 'application/pdf' || /\.pdf$/i.test(name);
+  var preview = isPdf ? '' : URL.createObjectURL(file);
+  var go = function (blob, sendType, sendName) {
+    toB64(blob).then(function (b64) {
+      waitFor('read', {name: sendName, type: sendType, b64: b64}, preview, isPdf);
+    }).catch(function () { showError('画像を読み込めませんでした。もう一度お試しください。'); });
+  };
+  if (file.size <= MAX_SEND) return go(file, type, name);
+  if (isPdf) return showError('ファイルが大きすぎます（8MBまで）。');
+  shrink(file).then(function (b) {
+    if (b && b.size <= MAX_SEND) go(b, 'image/jpeg', name.replace(/\.[^.]*$/, '') + '.jpg');
+    else showError('画像が大きすぎます。もう一度撮るか、小さい画像を選んでください。');
+  });
+}
+$('camIn').addEventListener('change', function () { onFile(this); });
+$('pickIn').addEventListener('change', function () { onFile(this); });
+
+/* エクスポート：中身はアプリが本番の部品で作ったもの（args.exports） */
+var TABS = [['std','明細CSV','Excel・スプレッドシート','Excel・Googleスプレッドシートでそのまま開けます'],
+  ['freee','freee','取引インポート','freee会計の取引インポートに読み込めます'],
+  ['mf','マネーフォワード','仕訳帳インポート','マネーフォワード クラウド会計の仕訳帳に読み込めます'],
+  ['yayoi','弥生','仕訳日記帳','弥生会計の仕訳日記帳に読み込めます']];
+function fileOf() {
+  var ex = (S.args || {}).exports || {}, f = ex[S.tab];
+  if (!f) return null;
+  if (S.tab === 'std' && ex.zip && $('zipOn').checked) return ex.zip;
+  return f;
+}
+function grid() {
+  var ex = (S.args || {}).exports || {}, f = ex[S.tab] || {rows: []};
+  $('tabs').innerHTML = TABS.map(function (t) { return '<button class="tab" role="tab" data-k="' + t[0] + '" aria-selected="' + (t[0] === S.tab) + '"><b>' + t[1] + '</b><small>' + t[2] + '</small></button>'; }).join('');
+  $('cap').textContent = TABS.filter(function (t) { return t[0] === S.tab; })[0][3];
+  var rows = (f.rows || []).slice(), head = rows.shift() || [];
+  var L = head.map(function (_, i) { return String.fromCharCode(65 + i); });
+  while (rows.length < 5) rows.push(head.map(function () { return ''; }));
+  $('tbl').innerHTML = '<tr class="lt"><th></th>' + L.map(function (l) { return '<th>' + l + '</th>'; }).join('') + '</tr>' +
+    '<tr class="hr"><th class="rn">1</th>' + head.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr>' +
+    rows.map(function (r, i) { return '<tr><td class="rn">' + (i + 2) + '</td>' + r.map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('');
+  $('zipRow').classList.toggle('hide', !(S.tab === 'std' && ex.zip));
+  exportState();
+}
+function exportState() {
+  var file = fileOf(), waiting = !!S.sync;
+  $('fname').textContent = waiting ? '直した内容を反映しています…' : (file ? file.name : '');
+  var canShare = false;
+  if (file && navigator.canShare) { try { canShare = navigator.canShare({files: [makeFile(file)]}); } catch (e) {} }
+  $('dl').innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>' + (canShare ? '保存・共有' : 'ダウンロード');
+  $('dl').disabled = waiting || !file || (!canShare && IOS);
+  $('copy').disabled = waiting || !((S.args || {}).exports || {})[S.tab];
+  $('iosNote').classList.toggle('hide', !(IOS && !canShare));
+  fit();
+}
+var fileCache = {};
+function makeFile(f) {
+  var key = f.name + ':' + f.b64.length + ':' + f.b64.slice(-16);
+  if (fileCache.key === key) return fileCache.file;
+  var bin = atob(f.b64), bytes = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  fileCache = {key: key, file: new File([bytes], f.name, {type: f.mime})};
+  return fileCache.file;
+}
+$('tabs').addEventListener('click', function (e) { var b = e.target.closest('.tab'); if (!b) return; S.tab = b.dataset.k; grid(); });
+$('zipOn').addEventListener('change', exportState);
+$('openExport').onclick = function () { open('oExp'); grid(); };
+$('dl').onclick = function () {
+  var f = fileOf(); if (!f || S.sync) return;
+  var file = makeFile(f);
+  if (navigator.canShare && navigator.canShare({files: [file]})) {
+    navigator.share({files: [file]}).catch(function () {});
+    return;
+  }
+  if (IOS) return;
+  try {
+    var url = URL.createObjectURL(file), a = document.createElement('a');
+    a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    toast('ダウンロードしました');
+  } catch (e) { toast('保存できませんでした。CSVをコピーしてください'); }
+};
+$('copy').onclick = function () {
+  var f = ((S.args || {}).exports || {})[S.tab]; if (!f) return;
+  var text = (f.text || '').replace(/^\ufeff/, '');
+  var ok = function () { toast('CSVをコピーしました'); }, ng = function () { toast('コピーできませんでした'); };
+  try { navigator.clipboard.writeText(text).then(ok, ng); } catch (e) { ng(); }
+};
+
+/* Python から描画の指示が届いたとき */
+function onRender(args) {
+  S.args = args;
+  homeUI();
+  if (args.rev !== S.rev) { S.rows = args.rows || []; S.rev = args.rev; if (S.cur >= S.rows.length) S.cur = S.rows.length - 1; }
+  var ack = args.ack || {};
+  if (inflight && ack.id === inflight.id) { inflight = null; pump(); }
+  if (S.sync && ack.id === S.sync) S.sync = null;
+  if (S.pending && ack.id === S.pending && ack.id !== lastAck) {
+    lastAck = ack.id;
+    var done = function () {
+      S.pending = null;
+      if (ack.error === 'limit') { show('home'); open('oLimit'); }
+      else if (ack.error) { show('home'); showError(ack.error); }
+      else { S.rows = args.rows || []; S.rev = args.rev; S.cur = S.rows.length - 1; show('res'); }
+    };
+    var wait = S.minUntil - Date.now();
+    if (S.pendingKind === 'sample' && wait > 0) setTimeout(done, wait); else done();
+  }
+  if (!$('oExp').classList.contains('hide')) grid();
+  fit();
+}
+window.addEventListener('message', function (event) {
+  var data = event.data || {};
+  if (data.type === 'streamlit:render') onRender(data.args || {});
+});
+
+/* はじめ */
+send('streamlit:componentReady', {apiVersion: 1});
+show('home', true);
+var seen = false; try { seen = sessionStorage.getItem('reshi-intro') === '1'; } catch (e) {}
+if (!seen) openIntro();
+fit();
+})();
+</script>
+</body>
+</html>

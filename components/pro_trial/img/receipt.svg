@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+<rect width="600" height="800" fill="#ECE6DC"/>
+<rect x="40" y="30" width="520" height="740" rx="6" fill="#FFFEFA" stroke="#E4DCCF"/>
+<g font-family="'Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif" font-size="24" fill="#222">
+<text x="300" y="90" text-anchor="middle" font-size="32" font-weight="700">サンプル文具店</text>
+<text x="300" y="126" text-anchor="middle" fill="#555">2026/12/09</text>
+<text x="70" y="170">ボールペン</text><text x="530" y="170" text-anchor="end">¥480</text><text x="70" y="210">ノート</text><text x="530" y="210" text-anchor="end">¥800</text><line x1="70" y1="260" x2="530" y2="260" stroke="#bbb" stroke-dasharray="6 6"/><text x="70" y="310" font-size="30" font-weight="700">合計</text><text x="530" y="310" text-anchor="end" font-size="30" font-weight="700">¥1,280</text><text x="70" y="350" fill="#555">（10%対象 内消費税</text><text x="530" y="350" text-anchor="end" fill="#555">¥116）</text><text x="70" y="390" fill="#555">お支払い</text><text x="530" y="390" text-anchor="end" fill="#555">現金</text><text x="300" y="482" text-anchor="middle" font-size="20" fill="#777">ありがとうございました</text></g>
+<text x="300" y="760" text-anchor="middle" font-family="'Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif" font-size="16" fill="#B08D4C">サンプル</text>
+</svg>
