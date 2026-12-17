@@ -44,10 +44,10 @@ def test_legal_names_gemini_country_and_terms_date():
     text = legal_markdown()
     assert "Google Gemini" in text
     assert "Google LLC" in text and "米国" in text
-    assert "2026年12月14日 制定・2026年12月17日 改定" in text
+    assert "2026年12月14日 制定・改定" in text
     html = (ROOT / "docs" / "legal.html").read_text(encoding="utf-8")
     assert "Google Gemini" in html and "米国" in html
-    assert "2026年12月14日 制定・2026年12月17日 改定" in html
+    assert "2026年12月14日 制定・改定" in html
 
 
 def test_charts_numeric_labels_and_no_streamlit_theme():
