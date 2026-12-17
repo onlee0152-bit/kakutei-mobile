@@ -33,7 +33,6 @@ from un_common import (
     base_css,
     build_detail_csv,
     build_recover_endpoint,
-    build_multi_share_button,
     build_share_button,
     build_summary_csv,
     classify_cf_attribute,
@@ -3903,9 +3902,57 @@ def _render_pro_guest_demo() -> None:
             st.caption("勘定科目は自信が低いため、登録後の画面では「要確認」の印が付きます。")
 
         st.markdown(_step_label(3, "出力"), unsafe_allow_html=True)
+        # 出力は本番の出力画面と同じ並び・同じ文言にする（2026-12-17 ONLEE：
+        # 本番は「画像もZIPに同梱する」のオン／オフで、オンなら写真入りの
+        # ZIP、オフなら CSV だけ。体験だけの独自ボタンは作らない）。
+        # 違いは、体験では写真を撮った後でも同梱を切り替えられる点だけ。
         stamp = datetime.now().strftime("%Y%m%d_%H%M")
+        guest_keep_images = st.toggle(
+            "画像もZIPに同梱する",
+            value=True,
+            key="pro_guest_keep_images",
+            help="撮影・選択した画像を ZIP にまとめて保存します。画像はこの画面にだけ保持されます。",
+        )
         detail_name = f"kakutei_meisai_taiken_{stamp}.csv"
         detail_bytes = build_detail_csv([record])
+        zip_shown = False
+        share_html = ""
+        if guest_keep_images and guest_image.get("bytes"):
+            image_name = (
+                f"{(record.get('日付') or datetime.now().strftime('%Y-%m-%d')).replace('-', '')}"
+                f"_001.{guest_image['ext']}"
+            )
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_STORED) as zf:
+                # 本番の ZIP と同じ中身（明細CSV＋勘定科目別集計CSV＋画像）。
+                zf.writestr(detail_name, detail_bytes)
+                zf.writestr(f"kakutei_shuukei_taiken_{stamp}.csv", build_summary_csv([record]))
+                zf.writestr(f"receipts/{image_name}", guest_image["bytes"])
+            share_html = build_share_button(
+                zbuf.getvalue(),
+                f"kakutei_set_taiken_{stamp}.zip",
+                "application/zip",
+                label="明細（ZIP）を共有・保存",
+            )
+            zip_shown = bool(share_html)
+        if not share_html:
+            share_html = build_share_button(
+                detail_bytes,
+                detail_name,
+                "text/csv",
+                label="明細CSVを共有・保存",
+            )
+        if share_html:
+            components.html(share_html, height=54)
+            _help_expander("保存方法について", ios_download_note(zip_file=zip_shown))
+
+        st.markdown("**会計ソフト用CSV（仕訳）**")
+        _help_expander(
+            "会計ソフト用CSVについて",
+            "お使いの会計ソフトを選ぶと、そのソフトの仕訳インポート形式で"
+            "「会計ソフト用CSVを共有・保存」から保存できます。相手勘定科目は支払方法から自動で入れています"
+            "（現金→現金／クレジットカード→未払金／振込→普通預金など）。",
+        )
         journal_format = st.radio(
             "会計ソフト",
             options=list(JOURNAL_CSV_FORMATS.keys()),
@@ -3914,64 +3961,10 @@ def _render_pro_guest_demo() -> None:
             key="pro_guest_journal_format",
         )
         journal_suffix = JOURNAL_CSV_FORMATS[journal_format][1]
-        journal_name = f"shiwake_{journal_suffix}_taiken_{stamp}.csv"
         journal_bytes = build_journal_csv([record], journal_format)
-        try:
-            preview = journal_bytes.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            preview = journal_bytes.decode("cp932", errors="replace")
-        st.code("\n".join(preview.splitlines()[:4]), language=None)
-        if guest_image.get("bytes"):
-            # 撮った写真があるときは「写真とCSVをまとめて保存」を一番上に
-            # 濃いボタンで置く（2026-12-17 ONLEE：CSV しか落ちなかった）。
-            # 写真と CSV を複数ファイルのまま渡すと、iPhone の「"ファイル"に
-            # 保存」で CSV しか残らなかった（ONLEE 実機）。そのため1つの ZIP
-            # を共有し、ZIP を共有できない端末だけ複数ファイルで渡す。
-            image_name = (
-                f"{(record.get('日付') or datetime.now().strftime('%Y-%m-%d')).replace('-', '')}"
-                f"_001.{guest_image['ext']}"
-            )
-            zbuf = io.BytesIO()
-            with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_STORED) as zf:
-                zf.writestr(detail_name, detail_bytes)
-                zf.writestr(journal_name, journal_bytes)
-                zf.writestr(f"receipts/{image_name}", guest_image["bytes"])
-            set_html = build_multi_share_button(
-                [
-                    (guest_image["bytes"], image_name, guest_image["mime"]),
-                    (detail_bytes, detail_name, "text/csv"),
-                    (journal_bytes, journal_name, "text/csv"),
-                ],
-                label="写真とCSVをまとめて保存",
-                primary=True,
-                fallback_zip=(zbuf.getvalue(), f"kakutei_set_taiken_{stamp}.zip"),
-                zip_first=True,
-            )
-            if set_html:
-                components.html(set_html, height=54)
-            size_kb = max(1, round(len(guest_image["bytes"]) / 1024))
-            st.caption(
-                f"写真は軽くしてあります（約{size_kb}KB）。写真と CSV は1つの ZIP に"
-                "まとめて保存されます。iPhone は共有シートの「\"ファイル\"に保存」を選び、"
-                "「ファイル」アプリで ZIP をタップすると写真と CSV が出てきます。"
-            )
-            if not set_html:
-                st.caption("写真が大きすぎるため、まとめて保存はできません。CSV は下のボタンから保存できます。")
-            st.markdown(
-                '<div class="pro-entry-divider"><span>CSVだけ保存する</span></div>',
-                unsafe_allow_html=True,
-            )
-        detail_html = build_share_button(
-            detail_bytes,
-            detail_name,
-            "text/csv",
-            label="明細CSVを共有・保存",
-        )
-        if detail_html:
-            components.html(detail_html, height=54)
         journal_html = build_share_button(
             journal_bytes,
-            journal_name,
+            f"shiwake_{journal_suffix}_taiken_{stamp}.csv",
             "text/csv",
             label="会計ソフト用CSVを共有・保存",
         )

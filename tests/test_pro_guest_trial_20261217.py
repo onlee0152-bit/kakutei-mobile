@@ -86,32 +86,41 @@ def test_own_shot_can_be_saved_with_csv_but_never_on_the_server():
     demo = _fn("_render_pro_guest_demo", "render_free_entry")
     assert 'st.session_state["_pro_guest_image"] = {' in own
     assert 'zf.writestr(f"receipts/{image_name}", guest_image["bytes"])' in demo
-    assert "build_multi_share_button(" in demo
-    assert "fallback_zip=" in demo
+    assert '"application/zip"' in demo
     for forbidden in ("saved_images", "sync_records_to_un", "upload_receipt_image"):
         assert forbidden not in own and forbidden not in demo
     # サンプルや「別のレシートで試す」では前の画像を残さない
     assert demo.count('st.session_state.pop("_pro_guest_image", None)') == 2
 
 
-def test_photo_and_csv_save_comes_first_as_the_dark_button():
-    # 2026-12-17 ONLEE：試したら CSV しか落ちなかった。写真があるときは
-    # 「写真とCSVをまとめて保存」を濃いボタンで CSV ボタンより上に置き、
-    # 保存は「写真とCSVをまとめて」と「CSVだけ」の2種類だけ（ONLEE：
-    # 写真だけの保存は要らない）。
+def test_output_mirrors_the_real_app_export():
+    # 2026-12-17 ONLEE：本番は「画像もZIPに同梱する」のオン／オフで、オンなら
+    # 写真入り ZIP、オフなら CSV だけ。体験も同じ並び・同じ文言にし、
+    # 体験だけの独自ボタンは置かない。
     demo = _fn("_render_pro_guest_demo", "render_free_entry")
-    i_set = demo.index('label="写真とCSVをまとめて保存"')
-    i_csv_only = demo.index("CSVだけ保存する")
-    i_detail = demo.index('label="明細CSVを共有・保存"')
-    i_journal = demo.index('label="会計ソフト用CSVを共有・保存"')
-    assert i_set < i_csv_only < i_detail < i_journal
-    assert "写真だけ保存" not in demo
-    assert "画像を保存" not in demo
-    assert "primary=True" in demo[i_set - 400 : i_set + 300]
-    # iPhone で写真が落ちないよう、まとめ保存は1つの ZIP を先に共有する
-    assert "zip_first=True" in demo[i_set - 600 : i_set + 300]
-    # 会計ソフトの選択は保存ボタンより上（まとめ保存にも選んだ形式が入る）
-    assert demo.index('key="pro_guest_journal_format"') < i_set
+    order = [
+        '"画像もZIPに同梱する"',
+        'label="明細（ZIP）を共有・保存"',
+        'label="明細CSVを共有・保存"',
+        '_help_expander("保存方法について"',
+        '"**会計ソフト用CSV（仕訳）**"',
+        '"会計ソフト用CSVについて"',
+        'key="pro_guest_journal_format"',
+        'label="会計ソフト用CSVを共有・保存"',
+    ]
+    idx = [demo.index(t) for t in order]
+    assert idx == sorted(idx)
+    for invented in ("写真とCSVをまとめて保存", "写真だけ保存", "CSVだけ保存", "build_multi_share_button"):
+        assert invented not in demo
+    # 本番と同じ ZIP の中身（明細CSV＋集計CSV＋画像）
+    assert 'build_summary_csv([record])' in demo
+    # 本番の出力画面の文言と一致していること
+    for text in (
+        "明細（ZIP）を共有・保存",
+        "**会計ソフト用CSV（仕訳）**",
+        "相手勘定科目は支払方法から自動で入れています",
+    ):
+        assert PRO.count(text) >= 2
 
 
 def test_result_table_has_no_dataframe_toolbar():
