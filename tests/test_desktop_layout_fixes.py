@@ -117,7 +117,7 @@ class DesktopLayoutFixesTest(unittest.TestCase):
         src = read("un_cashflow.py")
         start = src.index(".st-key-un_bottom_nav {")
         block = src[start : src.index("}", start)]
-        self.assertIn("background: #0D1A26;", block)
+        self.assertIn("background: #0E1F44;", block)
         self.assertNotIn("rgba(13, 26, 38, 0.97)", src)
         self.assertIn(
             "padding-bottom: calc(110px + env(safe-area-inset-bottom)) !important",

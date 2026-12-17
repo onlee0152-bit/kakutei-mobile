@@ -195,12 +195,12 @@ def _hero_data_uri(filename: str, max_width: int = 1000, quality: int = 82) -> s
 
 _UN_THEME_CSS = """
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@500;600;700&family=Noto+Sans+JP:wght@300;400;500;700&display=swap');
 
     :root {
-        --bg-main: #0A131C;
-        --bg-card: #101E2A;
-        --bg-soft: #142533;
+        --bg-main: #0A1531;
+        --bg-card: #11264F;
+        --bg-soft: #0E1F44;
         --text-main: #F4EFE6;
         --text-muted: #B9C7D5;
         --gold: #C8A96B;
@@ -333,13 +333,13 @@ _UN_THEME_CSS = """
         display: flex;
         flex-direction: column;
         border: 1px solid rgba(200, 169, 107, 0.20);
-        background-color: #0A131C;
+        background-color: #0A1531;
         background-image:
             linear-gradient(180deg,
-                rgba(10, 19, 28, 0.72) 0%,
-                rgba(10, 19, 28, 0.18) 30%,
-                rgba(10, 19, 28, 0.58) 62%,
-                rgba(10, 19, 28, 0.97) 100%),
+                rgba(10, 21, 49, 0.72) 0%,
+                rgba(10, 21, 49, 0.18) 30%,
+                rgba(10, 21, 49, 0.58) 62%,
+                rgba(10, 21, 49, 0.97) 100%),
             url("__HERO_UN__");
         background-size: cover;
         background-position: center 32%;
@@ -432,7 +432,7 @@ _UN_THEME_CSS = """
         padding: 4px 10px;
         border-radius: 999px;
         border: 1px solid rgba(214, 188, 146, 0.50);
-        background: rgba(10, 19, 28, 0.42);
+        background: rgba(10, 21, 49, 0.42);
         color: #E7CE9A;
         font-family: 'Cormorant Garamond', Georgia, serif;
         font-size: 13px;
@@ -460,7 +460,7 @@ _UN_THEME_CSS = """
         padding: 4px 12px;
         border-radius: 999px;
         border: 1px solid rgba(226, 214, 196, 0.34);
-        background: rgba(10, 19, 28, 0.42);
+        background: rgba(10, 21, 49, 0.42);
         color: #D8CCBB;
         font-size: 13px;
         letter-spacing: 0.10em;
@@ -498,7 +498,7 @@ _UN_THEME_CSS = """
        押し込まれて、文字が縦に潰れるのを防ぐ） */
     .decision-grid.single { grid-template-columns: minmax(0, 1fr); }
     .decision-card {
-        background: linear-gradient(160deg, rgba(24, 44, 59, 0.92) 0%, rgba(13, 26, 37, 0.96) 100%);
+        background: linear-gradient(160deg, rgba(24, 44, 59, 0.92) 0%, rgba(14, 31, 68, 0.96) 100%);
         border: 1px solid var(--border);
         border-radius: 18px;
         padding: 13px 14px 12px;
@@ -556,7 +556,7 @@ _UN_THEME_CSS = """
     }
     .decision-grid.preview .decision-card,
     .un-score-card.preview {
-        background: rgba(16, 30, 42, 0.55);
+        background: rgba(17, 38, 79, 0.55);
         border-color: rgba(200, 169, 107, 0.10);
         box-shadow: none;
     }
@@ -580,7 +580,7 @@ _UN_THEME_CSS = """
 
     /* --- UN SCORE --- */
     .un-score-card {
-        background: linear-gradient(160deg, rgba(24, 44, 59, 0.92) 0%, rgba(13, 26, 37, 0.96) 100%);
+        background: linear-gradient(160deg, rgba(24, 44, 59, 0.92) 0%, rgba(14, 31, 68, 0.96) 100%);
         border: 1px solid var(--border);
         border-radius: 20px;
         padding: 14px 18px 13px;
@@ -634,9 +634,9 @@ _UN_THEME_CSS = """
         display: flex;
         align-items: flex-end;
         border: 1px solid var(--border);
-        background-color: #0A131C;
+        background-color: #0A1531;
         background-image:
-            linear-gradient(180deg, rgba(10, 19, 28, 0.00) 0%, rgba(10, 19, 28, 0.28) 58%, rgba(10, 19, 28, 0.82) 100%),
+            linear-gradient(180deg, rgba(10, 21, 49, 0.00) 0%, rgba(10, 21, 49, 0.28) 58%, rgba(10, 21, 49, 0.82) 100%),
             url("__HERO_VESSELS__");
         background-size: cover;
         background-position: center 74%;
@@ -711,7 +711,7 @@ _UN_THEME_CSS = """
     .balance-strip {
         font-size: 13px;
         color: var(--text-muted);
-        background: rgba(16, 30, 42, 0.72);
+        background: rgba(17, 38, 79, 0.72);
         border: 1px solid rgba(200, 169, 107, 0.10);
         border-radius: 12px;
         padding: 9px 14px;
@@ -787,7 +787,7 @@ _UN_THEME_CSS = """
     }
 
     .upgrade-box {
-        background: linear-gradient(160deg, rgba(24, 44, 59, 0.92), rgba(13, 26, 37, 0.96));
+        background: linear-gradient(160deg, rgba(24, 44, 59, 0.92), rgba(14, 31, 68, 0.96));
         border: 1px solid rgba(200, 169, 107, 0.30);
         border-radius: 20px;
         padding: 18px 20px;
@@ -887,7 +887,7 @@ _UN_THEME_CSS = """
     }
     [data-testid="stFileUploader"] button[data-pro-btn="camera"],
     [class*="st-key-un_cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
-        background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
+        background: linear-gradient(180deg, #F2DBA3 0%, #C79E4E 100%) !important;
         background-color: var(--gold) !important;
         color: #1A1408 !important;
         border-color: #C8A96B !important;
@@ -1019,7 +1019,7 @@ _UN_THEME_CSS = """
     .stFormSubmitButton > button[kind="primary"],
     .stFormSubmitButton > button[data-testid="stBaseButton-primaryFormSubmit"],
     [data-testid="stBaseButton-primary"] {
-        background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
+        background: linear-gradient(180deg, #F2DBA3 0%, #C79E4E 100%) !important;
         background-color: var(--gold) !important;
         color: #1A1408 !important;
         border: 1px solid #C8A96B !important;
@@ -1027,12 +1027,12 @@ _UN_THEME_CSS = """
     }
     .stButton > button[kind="primary"]:hover,
     .stFormSubmitButton > button[kind="primary"]:hover {
-        background: linear-gradient(180deg, #F2E0B8 0%, #D6B87A 100%) !important;
+        background: linear-gradient(180deg, #F6E3B6 0%, #D2AB5E 100%) !important;
         color: #1A1408 !important;
     }
 
     [data-testid="stForm"] {
-        background: rgba(16, 30, 42, 0.72) !important;
+        background: rgba(17, 38, 79, 0.72) !important;
         border: 1px solid var(--border) !important;
         border-radius: 20px !important;
         padding: 16px !important;
@@ -1105,7 +1105,7 @@ _UN_THEME_CSS = """
     [data-testid="stTextInputRootElement"],
     [data-testid="stNumberInputContainer"],
     [data-testid="stAppViewContainer"] textarea {
-        background-color: #101E2A !important;
+        background-color: #11264F !important;
         border-color: rgba(200, 169, 107, 0.26) !important;
     }
     [data-testid="stAppViewContainer"] input,
@@ -1194,7 +1194,7 @@ _UN_THEME_CSS = """
         min-height: var(--un-tap) !important;
     }
     .stTabs [data-testid="stTab"][aria-selected="true"] {
-        background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
+        background: linear-gradient(180deg, #F2DBA3 0%, #C79E4E 100%) !important;
         background-color: var(--gold) !important;
         border: 1px solid #E7CE9A !important;
         color: #1A1408 !important;
@@ -1410,7 +1410,7 @@ _UN_THEME_CSS = """
         width: min(82vw, 340px);
         height: 100dvh;
         z-index: 999990;
-        background: #0D1A26;
+        background: #0E1F44;
         border-right: 1px solid rgba(200, 169, 107, 0.28);
         box-shadow: 8px 0 32px rgba(0, 0, 0, 0.45);
         padding: 116px 16px 24px;
@@ -1431,7 +1431,7 @@ _UN_THEME_CSS = """
     /* いまいるセクションの行だけゴールドで示す */
     .st-key-un_menu [data-testid="stButton"] button[kind="primary"],
     .st-key-un_menu [data-testid="stBaseButton-primary"] {
-        background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
+        background: linear-gradient(180deg, #F2DBA3 0%, #C79E4E 100%) !important;
         background-color: var(--gold) !important;
         border-color: #C8A96B !important;
         color: #1A1408 !important;
@@ -1478,7 +1478,7 @@ _UN_THEME_CSS = """
         left: 0; right: 0; bottom: 0;
         z-index: 999970;
         /* 半透明だとスクロール中の本文が透けて重なって見えるため不透明に */
-        background: #0D1A26;
+        background: #0E1F44;
         border-top: 1px solid rgba(200, 169, 107, 0.35);
         box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
         padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
@@ -1494,7 +1494,7 @@ _UN_THEME_CSS = """
     }
     .st-key-un_bottom_nav [data-testid="stButton"] button[kind="primary"],
     .st-key-un_bottom_nav [data-testid="stBaseButton-primary"] {
-        background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%) !important;
+        background: linear-gradient(180deg, #F2DBA3 0%, #C79E4E 100%) !important;
         color: #1A1408 !important; font-weight: 700 !important;
     }
     /* 記録の上部3ボタン（撮影／スマート決済／手入力）はスマホでも横一列に並べる */
@@ -1537,6 +1537,66 @@ _UN_THEME_CSS = """
     @media (max-width: 370px) {
         .un-hero-value { font-size: calc(var(--un-fs-number) * 1.18); }
         .decision-value { font-size: 23px; }
+    }
+
+    /* ==========================================
+       トーン合わせ（2026-12-18 ONLEE 了承）
+       新しい体験画面（docs/trial/un）と同じ色・文字・ボタンの形にそろえる。
+       配置と機能は変えない。濃い面はネイビー寄りに、金は体験画面の金に。
+       ========================================== */
+    :root {
+        --bg-main: #0A1531;
+        --bg-card: #11264F;
+        --bg-soft: #0E1F44;
+        --text-main: #F3ECDA;
+        --text-muted: #B9AE94;
+        --gold: #D6B062;
+        --gold-bright: #F1D89C;
+        --gold-dim: rgba(214, 176, 98, 0.22);
+        --border: rgba(214, 176, 98, 0.28);
+    }
+    html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
+        background:
+            radial-gradient(ellipse 90% 60% at 50% 0, #1A3570 0, transparent 70%),
+            var(--bg-main) !important;
+        background-attachment: fixed !important;
+    }
+    [data-testid="stAppViewContainer"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stAppViewContainer"] [data-testid="stMarkdownContainer"] li {
+        font-weight: 300;
+        letter-spacing: 0.06em;
+    }
+    [data-testid="stAppViewContainer"] h1,
+    [data-testid="stAppViewContainer"] h2,
+    [data-testid="stAppViewContainer"] h3 {
+        font-weight: 400 !important;
+        letter-spacing: 0.12em;
+    }
+    [data-testid="stAppViewContainer"] :focus-visible {
+        outline: 2px solid var(--gold-bright) !important;
+        outline-offset: 2px !important;
+    }
+    /* ボタン：細めの文字。主ボタンは体験画面と同じ金（上の指定の色だけを置き換え済み）。
+       大きさ・余白・字間は変えない（下部バー・メニュー・記録の3ボタンの収まりを保つ）。 */
+    .stButton > button,
+    .stFormSubmitButton > button,
+    .stDownloadButton > button,
+    .stLinkButton > a {
+        background-color: var(--bg-soft) !important;
+        border-color: rgba(214, 176, 98, 0.5) !important;
+        font-weight: 400 !important;
+    }
+    .stButton > button[kind="primary"],
+    .stButton > button[data-testid="stBaseButton-primary"],
+    .stFormSubmitButton > button[kind="primary"],
+    .stFormSubmitButton > button[data-testid="stBaseButton-primaryFormSubmit"],
+    [data-testid="stBaseButton-primary"] {
+        background-color: var(--gold) !important;
+        box-shadow: 0 6px 20px rgba(214, 176, 98, 0.25), inset 0 1px 0 #FFF6D8 !important;
+    }
+    .stTabs [data-testid="stTab"][aria-selected="true"],
+    .stTabs [data-testid="stTab"][aria-selected="true"] p {
+        font-weight: 400 !important;
     }
     </style>
 """

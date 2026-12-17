@@ -99,7 +99,7 @@ class TypographyScaleTest(unittest.TestCase):
         self.assertIn('key="un_entry_open_signup"', un)
         self.assertIn(".un-entry-divider", un)
         self.assertIn('.stTabs [data-testid="stTab"][aria-selected="true"]', un)
-        self.assertIn("background: linear-gradient(180deg, #EBD5A6 0%, #C8A96B 100%)", un)
+        self.assertIn("background: linear-gradient(180deg, #F2DBA3 0%, #C79E4E 100%)", un)
 
     def test_no_font_below_minimum(self):
         offenders = []
