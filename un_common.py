@@ -1805,6 +1805,117 @@ def build_share_button(
 </script>"""
 
 
+def build_multi_share_button(
+    files,
+    label: str = "まとめて共有・保存",
+    primary: bool = False,
+    fallback_zip=None,
+) -> str:
+    """複数のファイルを1回の共有シートで渡すボタンの HTML を返す。
+
+    files は (bytes, ファイル名, MIME) の並び。iPhone の共有シートは
+    複数ファイルでも「"ファイル"に保存」で一度に保存できる。ZIP は
+    ブラウザによっては共有できない種類として扱われボタンごと隠れる
+    ことがあるため（2026-12-17 体験で写真が保存できなかった件）、
+    写真と CSV はそのままの形で渡す。Web Share 非対応のデスクトップは
+    fallback_zip=(bytes, ファイル名) があればその ZIP をダウンロードする。
+    合計が SHARE_BUTTON_MAX_BYTES を超える・空のときは空文字列を返す。
+    """
+    items = [(d, n, m) for d, n, m in (files or []) if d]
+    if not items:
+        return ""
+    if sum(len(d) for d, _n, _m in items) > SHARE_BUTTON_MAX_BYTES:
+        return ""
+    payload = [
+        {"b64": base64.b64encode(d).decode("ascii"), "name": n, "type": m}
+        for d, n, m in items
+    ]
+    fallback = None
+    if fallback_zip and fallback_zip[0] and len(fallback_zip[0]) <= SHARE_BUTTON_MAX_BYTES:
+        fallback = {
+            "b64": base64.b64encode(fallback_zip[0]).decode("ascii"),
+            "name": fallback_zip[1],
+            "type": "application/zip",
+        }
+    digest = hashlib.md5()
+    for d, n, _m in items:
+        digest.update(n.encode("utf-8"))
+        digest.update(d)
+    button_id = f"multi-share-btn-{digest.hexdigest()[:8]}"
+    if primary:
+        colors = "color: #ffffff; background: #1c1a17; border: 1.5px solid #1c1a17;"
+        hover = "background: #3a3631;"
+    else:
+        colors = "color: #1c1a17; background: #ffffff; border: 1.5px solid #8a8378;"
+        hover = "border-color: #5c564c; background: #f5f1ea;"
+    return f"""<style>
+  html, body {{ margin: 0; padding: 0; }}
+  #{button_id} {{
+    display: block; width: 100%; box-sizing: border-box;
+    padding: 0.6rem 1rem; min-height: 3rem;
+    font-size: 1.02rem; font-weight: 700; font-family: inherit; line-height: 1.4;
+    letter-spacing: 0.02em;
+    {colors}
+    border-radius: 0.85rem;
+    cursor: pointer;
+  }}
+  #{button_id}:hover {{ {hover} }}
+</style>
+<button id="{button_id}" type="button">{html.escape(label)}</button>
+<script>
+(function () {{
+  var btn = document.getElementById({json.dumps(button_id)});
+  function toFile(item) {{
+    var binary = atob(item.b64);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new File([bytes], item.name, {{ type: item.type }});
+  }}
+  var files = [];
+  var fallback = null;
+  try {{
+    files = {json.dumps(payload)}.map(toFile);
+    var fb = {json.dumps(fallback)};
+    if (fb) fallback = toFile(fb);
+  }} catch (e) {{ files = []; }}
+  var canShareFiles = !!(files.length && navigator.canShare
+    && navigator.canShare({{ files: files }}));
+  if (!canShareFiles) {{
+    var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent || "")
+      || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    var dl = fallback || (files.length === 1 ? files[0] : null);
+    if (dl && !isIOS) {{
+      btn.addEventListener("click", function () {{
+        var url = URL.createObjectURL(dl);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = dl.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () {{ URL.revokeObjectURL(url); }}, 4000);
+      }});
+      return;
+    }}
+    btn.style.display = "none";
+    try {{
+      var frame = window.frameElement;
+      if (frame) {{
+        var wrap = frame.closest('[data-testid="stElementContainer"]')
+          || frame.parentElement;
+        if (wrap) wrap.style.display = "none";
+        frame.style.height = "0";
+      }}
+    }} catch (e) {{}}
+    return;
+  }}
+  btn.addEventListener("click", function () {{
+    navigator.share({{ files: files }}).catch(function () {{}});
+  }});
+}})();
+</script>"""
+
+
 # --- 会員登録の同意（2026-12-14 発売前必須対応） -----------------------------
 # 1) 利用規約・プライバシーポリシー同意は必須（未同意は登録不可）。
 # 2) 案内メール（使い方・新機能等）は特定電子メール法に合わせ事前同意
