@@ -271,6 +271,17 @@ _PRO_THEME_CSS = """
     .block-container > div > [data-testid="stVerticalBlock"] {
         gap: 0.95rem !important;
     }
+    /* 登録なし体験の画面の上に空白を作らない（2026-12-18 ONLEE）。
+       体験の前にある高さ0の部品（Cookie・スクロール用）の間隔だけが
+       積み上がって、体験画面が下に押されていた。 */
+    [data-testid="stMainBlockContainer"]:has(iframe[title$="pro_trial"]),
+    [data-testid="stMainBlockContainer"]:has(iframe[src*="pro_trial"]) {
+        padding-top: 0 !important;
+    }
+    [data-testid="stVerticalBlock"]:has(iframe[title$="pro_trial"]),
+    [data-testid="stVerticalBlock"]:has(iframe[src*="pro_trial"]) {
+        gap: 0 !important;
+    }
     /* 文字サイズは共通変数を参照し、上の :root で一段階だけ落とす。
        タップ領域は共通基準の44px以上を維持する。 */
     /* --- アップローダは「日本語のボタン1つ」だけにする ---

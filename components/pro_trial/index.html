@@ -312,6 +312,14 @@ function fit() {
 if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
 window.addEventListener('load', fit);
 
+/* 使い方のカードは見えている画面の縦の真ん中に置く（2026-12-18 ONLEE） */
+function center(o) {
+  var s = o.firstElementChild, vh = 600, ft = 0;
+  try { vh = window.parent.innerHeight; ft = window.frameElement.getBoundingClientRect().top; } catch (e) {}
+  var avail = vh - Math.max(0, ft);
+  s.style.marginTop = (visibleTop() + Math.max(12, Math.round((avail - s.offsetHeight) / 2))) + 'px';
+  fit();
+}
 function toast(t) {
   var d = document.createElement('div');
   d.className = 'toast'; d.setAttribute('role', 'status'); d.textContent = t;
@@ -387,12 +395,14 @@ function closeIntro() { close('oIntro'); try { sessionStorage.setItem('reshi-int
 $('next').onclick = function () { var i = slideNo(); if (i >= 2) { closeIntro(); if (!S.pending) show('home'); return; } car.scrollTo({left: (i + 1) * car.clientWidth, behavior: 'smooth'}); };
 $('skip').onclick = closeIntro;
 $('openIntro').onclick = openIntro;
+$('oIntro').addEventListener('load', function () { var o = $('oIntro'); if (!o.classList.contains('hide')) center(o); }, true);
 
 /* 重ねる画面 */
 function open(id) {
   var o = $(id); o.classList.remove('hide');
   o.firstElementChild.style.marginTop = (visibleTop() + 12) + 'px';
   fit();
+  if (id === 'oIntro') center(o);
 }
 function close(id) { $(id).classList.add('hide'); fit(); }
 document.querySelectorAll('.ov').forEach(function (o) {
