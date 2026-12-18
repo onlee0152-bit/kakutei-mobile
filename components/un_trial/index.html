@@ -206,6 +206,13 @@ main{padding-bottom:28px}
 .ov{position:absolute;top:0;bottom:auto;align-items:flex-start}
 @media(min-width:700px){.ov{align-items:flex-start}}
 .sheet{max-height:none}
+/* 使い方：開いている間は体験の画面を隠し、上にタイトルを置く（2026-12-18 ONLEE） */
+body.intro>header,body.intro>nav,body.intro>main{display:none}
+#mIntro{background:transparent}
+.iwrap{width:100%;max-width:520px}
+.ititle{text-align:center;padding:6px 0 16px}
+.ititle b{display:block;font-family:Cinzel,serif;font-weight:700;font-size:30px;letter-spacing:.3em;color:var(--gold2);text-shadow:0 1px 0 #6d5320;padding-left:.3em}
+.ititle span{display:block;font-size:12px;letter-spacing:.14em;color:var(--mute)}
 .toast{position:absolute;bottom:auto}
 @media(min-width:900px){.toast{bottom:auto}}
 </style>
@@ -343,12 +350,15 @@ main{padding-bottom:28px}
 </div>
 
 <div class="ov" id="mIntro" role="dialog" aria-modal="true" aria-label="使い方">
+  <div class="iwrap">
+  <div class="ititle"><b>UN</b><span>金持ちのキャッシュフロー</span></div>
   <div class="sheet">
     <button class="x" data-close aria-label="閉じる">×</button>
     <div style="clear:both"></div>
     <div class="car" id="car" tabindex="-1"></div>
     <div class="dotsR" id="carDots"></div>
     <div class="duo"><button class="btn2" id="carSkip">スキップ</button><button class="btn" id="carNext">次へ</button></div>
+  </div>
   </div>
 </div>
 
@@ -502,8 +512,8 @@ document.addEventListener('click',()=>$('#tip').classList.remove('on'));
 let toT;
 const toast=t=>{const e=$('#toast'); e.textContent=t; e.style.top=toastTop()+'px'; e.classList.add('on'); clearTimeout(toT); toT=setTimeout(()=>e.classList.remove('on'),3200)};
 let lastFocus;
-function open(id){lastFocus=document.activeElement; $$('.ov.on').forEach(o=>o.classList.remove('on')); const o=$('#'+id); o.firstElementChild.style.marginTop=(visibleTop()+12)+'px'; o.classList.add('on'); fit(); if(id==='mIntro') center(o); setTimeout(()=>(o.querySelector('input')||o.querySelector('.btn')||o.querySelector('button'))?.focus(),50)}
-function close(o){o.classList.remove('on'); fit(); if(o.id==='mIntro') introDone(); lastFocus?.focus?.()}
+function open(id){lastFocus=document.activeElement; $$('.ov.on').forEach(o=>o.classList.remove('on')); const o=$('#'+id); document.body.classList.toggle('intro',id==='mIntro'); o.firstElementChild.style.marginTop=(visibleTop()+12)+'px'; o.classList.add('on'); fit(); if(id==='mIntro') center(o); setTimeout(()=>(o.querySelector('input')||o.querySelector('.btn')||o.querySelector('button'))?.focus(),50)}
+function close(o){o.classList.remove('on'); if(o.id==='mIntro') document.body.classList.remove('intro'); fit(); if(o.id==='mIntro') introDone(); lastFocus?.focus?.()}
 $$('.ov').forEach(o=>o.addEventListener('click',e=>{if(e.target===o||e.target.closest('[data-close]')) close(o)}));
 document.addEventListener('keydown',e=>{const o=$('.ov.on'); if(e.key==='Escape'&&o) close(o); if(o?.id==='mIntro'&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){e.preventDefault(); slideTo(cur+(e.key==='ArrowRight'?1:-1))}});
 
