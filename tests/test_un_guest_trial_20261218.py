@@ -146,3 +146,16 @@ def test_intro_card_is_centered_and_no_band_above_trial():
         src = (ROOT / app).read_text(encoding="utf-8")
         assert f'[data-testid="stVerticalBlock"]:has(iframe[title$="{comp}"])' in src
         assert f'[data-testid="stMainBlockContainer"]:has(iframe[title$="{comp}"])' in src
+
+
+def test_intro_hides_trial_behind_and_has_a_title():
+    # 2026-12-18 ONLEE：使い方の下に体験の画面が透けないように、上にタイトルを置く
+    pro = (ROOT / "components" / "pro_trial" / "index.html").read_text(encoding="utf-8")
+    assert "body.intro #app{display:none}" in pro and "#oIntro{background:var(--bg)}" in pro
+    assert '<div class="ititle"><img src="img/icon-192.png" alt=""><span>レシー撮る</span></div>' in pro
+    assert "if (id === 'oIntro') document.body.classList.add('intro');" in pro
+    assert "if (id === 'oIntro') document.body.classList.remove('intro');" in pro
+    assert "body.intro>header,body.intro>nav,body.intro>main{display:none}" in HTML
+    assert '<div class="ititle"><b>UN</b><span>金持ちのキャッシュフロー</span></div>' in HTML
+    assert "document.body.classList.toggle('intro',id==='mIntro')" in HTML
+    assert "if(o.id==='mIntro') document.body.classList.remove('intro');" in HTML

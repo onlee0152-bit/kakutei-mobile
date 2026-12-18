@@ -94,6 +94,14 @@ main{padding:20px 0 24px}
 /* 重ねる画面。iframe の中なので画面いっぱいには固定できない。
    いま見えている位置（親ページの表示範囲）にシートを置く。 */
 .ov{position:absolute;left:0;right:0;top:0;z-index:20;background:rgba(8,14,24,.55);display:flex;align-items:flex-start;justify-content:center;animation:fade .25s ease}
+/* 使い方：開いている間は体験の画面を隠し、上にタイトルを置く（2026-12-18 ONLEE） */
+body.intro #app{display:none}
+#oIntro{background:var(--bg)}
+.iwrap{width:100%}
+.iwrap .sheet{width:auto}
+.ititle{display:flex;align-items:center;justify-content:center;gap:10px;padding:6px 0 16px}
+.ititle img{width:34px;height:34px;border-radius:8px}
+.ititle span{font-size:20px;color:var(--navy);letter-spacing:.14em;font-weight:400}
 .sheet{background:var(--card);width:100%;border-radius:24px;padding:14px 20px 24px;display:grid;gap:16px;align-content:start;margin:0 8px}
 .sheet .hd{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .sheet h2{font-size:21px}
@@ -210,6 +218,8 @@ main{padding:20px 0 24px}
 </div>
 
 <div class="ov hide" id="oIntro" role="dialog" aria-modal="true" aria-label="使い方">
+  <div class="iwrap">
+  <div class="ititle"><img src="img/icon-192.png" alt=""><span>レシー撮る</span></div>
   <div class="sheet">
     <div class="car" id="car">
       <div class="slide"><img src="img/step1.jpg" alt="スマホでレシートを撮影している手元"><div><div class="st"><span class="n">1</span> / <span class="n">3</span></div><h3>撮るだけ</h3><p>レシートにカメラを向けてください</p></div></div>
@@ -221,6 +231,7 @@ main{padding:20px 0 24px}
       <button class="skip" id="skip">スキップ</button>
       <button class="btn pri" id="next">次へ</button>
     </div>
+  </div>
   </div>
 </div>
 
@@ -399,12 +410,12 @@ $('oIntro').addEventListener('load', function () { var o = $('oIntro'); if (!o.c
 
 /* 重ねる画面 */
 function open(id) {
-  var o = $(id); o.classList.remove('hide');
+  var o = $(id); if (id === 'oIntro') document.body.classList.add('intro'); o.classList.remove('hide');
   o.firstElementChild.style.marginTop = (visibleTop() + 12) + 'px';
   fit();
   if (id === 'oIntro') center(o);
 }
-function close(id) { $(id).classList.add('hide'); fit(); }
+function close(id) { $(id).classList.add('hide'); if (id === 'oIntro') document.body.classList.remove('intro'); fit(); }
 document.querySelectorAll('.ov').forEach(function (o) {
   o.addEventListener('click', function (e) {
     if (e.target === o || e.target.closest('[data-close]')) { if (o.id === 'oIntro') closeIntro(); else close(o.id); }
