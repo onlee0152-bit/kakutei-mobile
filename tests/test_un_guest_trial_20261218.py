@@ -13,6 +13,8 @@ UN = (ROOT / "un_cashflow.py").read_text(encoding="utf-8")
 COMP = ROOT / "components" / "un_trial"
 HTML = (COMP / "index.html").read_text(encoding="utf-8")
 PAGES = (ROOT / "docs" / "trial" / "un" / "index.html").read_text(encoding="utf-8")
+PAGES_PRO = (ROOT / "docs" / "trial" / "reshitoru" / "index.html").read_text(encoding="utf-8")
+PRO = (ROOT / "kakutei_pro.py").read_text(encoding="utf-8")
 
 
 def _fn(name, next_name):
@@ -55,13 +57,36 @@ def test_no_ai_reading_in_un_trial():
     assert "サンプルです。回数は使っていません" in s
 
 
-def test_same_flow_as_public_trial_page():
-    # 公開中の体験ページと同じ中身（計算・記録・給料日・ごほうび）
+def test_same_flow_inside_the_component():
+    # 計算・記録・給料日・ごほうびは、もとの体験ページの中身のまま
+    s = _script(HTML)
     for part in ("function calc()", "const GOALS=", "const CATS=", "/* ---------- payday ---------- */",
                  "/* ---------- record ---------- */", "const KEY='un.trial.v1';"):
-        assert part in _script(HTML) and part in _script(PAGES), part
+        assert part in s, part
     for view in ('id="v-home"', 'id="v-record"', 'id="v-payday"', 'id="mLimit"', 'id="mIntro"'):
         assert view in HTML
+
+
+def test_public_trial_pages_send_people_to_the_in_app_trial():
+    # 2026-12-18：体験はアプリの中に一本化。公開ページはアプリの体験へ送るだけ。
+    for page, url in ((PAGES, "https://un-cashflow.onrender.com/?trial=1"),
+                      (PAGES_PRO, "https://reshitoru.onrender.com/?trial=1")):
+        assert f'content="0; url={url}"' in page
+        assert f'location.replace("{url}")' in page
+        assert f'href="{url}"' in page
+        assert "<input" not in page
+    assert not (ROOT / "docs" / "trial" / "un" / "img").exists()
+    assert not (ROOT / "docs" / "trial" / "reshitoru" / "img").exists()
+
+
+def test_trial_link_opens_guest_view_once():
+    for src, done, view in ((UN, "_un_trial_link_done", "_un_entry_view"),
+                            (PRO, "_pro_trial_link_done", "_pro_entry_view")):
+        i = src.index('st.query_params.get("trial") == "1"')
+        block = src[i:i + 300]
+        assert f'not st.session_state.get("{done}")' in block
+        assert f'st.session_state["{done}"] = True' in block
+        assert f'st.session_state["{view}"] = "guest"' in block
 
 
 def test_app_only_receives_login_or_signup():

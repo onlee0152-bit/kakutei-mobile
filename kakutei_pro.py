@@ -4112,6 +4112,12 @@ def render_free_entry() -> None:
     写真ヒーローと詳しい注記は登録画面の中（2026-12-11 Kim 指示のまま）。
     """
     fix_auth_autocomplete()
+    # 「?trial=1」で開いたら、最初の1回だけ登録なし体験を直接開く
+    # （公開ページ docs/trial/reshitoru からの案内、2026-12-18）。
+    # 1回だけにしているので、体験から「ログイン」を押せばログインへ進める。
+    if st.query_params.get("trial") == "1" and not st.session_state.get("_pro_trial_link_done"):
+        st.session_state["_pro_trial_link_done"] = True
+        st.session_state["_pro_entry_view"] = "guest"
     # 入口は縦型メインロゴを大きく置く（スペース上きつければ横型へ）。
     # ロゴが読めない場合は文字タイトルをロゴの代わりに置く。
     _entry_logo = _pro_logo_html("vertical", "pro-logo-vertical", "")
