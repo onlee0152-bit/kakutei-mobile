@@ -382,6 +382,8 @@ function fit(){
   $$('.ov').forEach(o=>o.style.height=h+'px');
   if(Math.abs(h-lastH)>1){lastH=h; send('streamlit:setFrameHeight',{height:h})}
 }
+/* 使い方のカードは見えている画面の縦の真ん中に置く（2026-12-18 ONLEE） */
+function center(o){const s=o.firstElementChild; let vh=600,ft=0; try{vh=window.parent.innerHeight; ft=window.frameElement.getBoundingClientRect().top}catch(e){} const avail=vh-Math.max(0,ft); s.style.marginTop=(visibleTop()+Math.max(12,Math.round((avail-s.offsetHeight)/2)))+'px'; fit()}
 function toastTop(){let vh=600; try{vh=window.parent.innerHeight}catch(e){} return Math.max(12,Math.min(lastH-80,visibleTop()+vh-140))}
 if(window.ResizeObserver) new ResizeObserver(()=>fit()).observe(document.body);
 addEventListener('load',fit);
@@ -500,7 +502,7 @@ document.addEventListener('click',()=>$('#tip').classList.remove('on'));
 let toT;
 const toast=t=>{const e=$('#toast'); e.textContent=t; e.style.top=toastTop()+'px'; e.classList.add('on'); clearTimeout(toT); toT=setTimeout(()=>e.classList.remove('on'),3200)};
 let lastFocus;
-function open(id){lastFocus=document.activeElement; $$('.ov.on').forEach(o=>o.classList.remove('on')); const o=$('#'+id); o.firstElementChild.style.marginTop=(visibleTop()+12)+'px'; o.classList.add('on'); fit(); setTimeout(()=>(o.querySelector('input')||o.querySelector('.btn')||o.querySelector('button'))?.focus(),50)}
+function open(id){lastFocus=document.activeElement; $$('.ov.on').forEach(o=>o.classList.remove('on')); const o=$('#'+id); o.firstElementChild.style.marginTop=(visibleTop()+12)+'px'; o.classList.add('on'); fit(); if(id==='mIntro') center(o); setTimeout(()=>(o.querySelector('input')||o.querySelector('.btn')||o.querySelector('button'))?.focus(),50)}
 function close(o){o.classList.remove('on'); fit(); if(o.id==='mIntro') introDone(); lastFocus?.focus?.()}
 $$('.ov').forEach(o=>o.addEventListener('click',e=>{if(e.target===o||e.target.closest('[data-close]')) close(o)}));
 document.addEventListener('keydown',e=>{const o=$('.ov.on'); if(e.key==='Escape'&&o) close(o); if(o?.id==='mIntro'&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){e.preventDefault(); slideTo(cur+(e.key==='ArrowRight'?1:-1))}});
@@ -518,6 +520,7 @@ $$('#carDots button').forEach((b,i)=>b.addEventListener('click',()=>slideTo(i)))
 /* 最後の「はじめる」は、体験の最初の画面（給料日、配分を決めた後はホーム）へ（2026-12-18 ONLEE） */
 $('#carNext').addEventListener('click',()=>{ if(cur===STEPS.length-1){ close($('#mIntro')); go(S.saved?'home':'payday'); } else slideTo(cur+1); });
 $('#carSkip').addEventListener('click',()=>close($('#mIntro')));
+$('#mIntro').addEventListener('load',()=>{const o=$('#mIntro'); if(o.classList.contains('on')) center(o)},true);
 $('#helpBtn').addEventListener('click',()=>{open('mIntro'); car.scrollLeft=0; syncDots()});
 const ss={get(){try{return sessionStorage.getItem('un.intro')}catch(e){return null}},set(){try{sessionStorage.setItem('un.intro','1')}catch(e){}}};
 let introShown=!!ss.get();

@@ -133,3 +133,16 @@ def test_hajimeru_goes_to_the_first_screen():
     # スキップは今までどおり閉じるだけ
     assert "$('#carSkip').addEventListener('click',()=>close($('#mIntro')));" in HTML
     assert "$('skip').onclick = closeIntro;" in pro
+
+
+def test_intro_card_is_centered_and_no_band_above_trial():
+    # 2026-12-18 ONLEE：使い方のカードを画面の縦の真ん中へ、体験画面の上の空白をなくす
+    pro = (ROOT / "components" / "pro_trial" / "index.html").read_text(encoding="utf-8")
+    assert "function center(o)" in HTML and "if(id==='mIntro') center(o);" in HTML
+    assert "function center(o)" in pro and "if (id === 'oIntro') center(o);" in pro
+    # ほかのシートは今までどおり（見えている位置の上から12px）
+    assert "visibleTop()+12" in HTML
+    for app, comp in (("un_cashflow.py", "un_trial"), ("kakutei_pro.py", "pro_trial")):
+        src = (ROOT / app).read_text(encoding="utf-8")
+        assert f'[data-testid="stVerticalBlock"]:has(iframe[title$="{comp}"])' in src
+        assert f'[data-testid="stMainBlockContainer"]:has(iframe[title$="{comp}"])' in src
