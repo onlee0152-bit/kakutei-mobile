@@ -515,7 +515,8 @@ function slideTo(i){i=Math.max(0,Math.min(STEPS.length-1,i)); car.scrollTo({left
 function syncDots(){cur=Math.round(car.scrollLeft/Math.max(1,car.clientWidth)); $$('#carDots button').forEach((b,i)=>b.setAttribute('aria-current',i===cur)); $('#carNext').textContent=cur===STEPS.length-1?'はじめる':'次へ'}
 car.addEventListener('scroll',()=>requestAnimationFrame(syncDots));
 $$('#carDots button').forEach((b,i)=>b.addEventListener('click',()=>slideTo(i)));
-$('#carNext').addEventListener('click',()=>cur===STEPS.length-1?close($('#mIntro')):slideTo(cur+1));
+/* 最後の「はじめる」は、体験の最初の画面（給料日、配分を決めた後はホーム）へ（2026-12-18 ONLEE） */
+$('#carNext').addEventListener('click',()=>{ if(cur===STEPS.length-1){ close($('#mIntro')); go(S.saved?'home':'payday'); } else slideTo(cur+1); });
 $('#carSkip').addEventListener('click',()=>close($('#mIntro')));
 $('#helpBtn').addEventListener('click',()=>{open('mIntro'); car.scrollLeft=0; syncDots()});
 const ss={get(){try{return sessionStorage.getItem('un.intro')}catch(e){return null}},set(){try{sessionStorage.setItem('un.intro','1')}catch(e){}}};

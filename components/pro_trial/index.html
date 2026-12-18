@@ -383,7 +383,8 @@ function introUI() { var i = slideNo(); [].forEach.call($('pdots').children, fun
 car.addEventListener('scroll', introUI, {passive: true});
 function openIntro() { open('oIntro'); car.scrollTo({left: 0}); introUI(); }
 function closeIntro() { close('oIntro'); try { sessionStorage.setItem('reshi-intro', '1'); } catch (e) {} }
-$('next').onclick = function () { var i = slideNo(); if (i >= 2) return closeIntro(); car.scrollTo({left: (i + 1) * car.clientWidth, behavior: 'smooth'}); };
+/* 最後の「はじめる」は、体験の最初の画面（撮影・サンプル）へ戻す（2026-12-18 ONLEE） */
+$('next').onclick = function () { var i = slideNo(); if (i >= 2) { closeIntro(); if (!S.pending) show('home'); return; } car.scrollTo({left: (i + 1) * car.clientWidth, behavior: 'smooth'}); };
 $('skip').onclick = closeIntro;
 $('openIntro').onclick = openIntro;
 

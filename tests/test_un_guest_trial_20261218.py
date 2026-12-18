@@ -123,3 +123,13 @@ def test_entry_buttons_unchanged():
     fn = _fn("_un_newcomer_buttons", "_un_trial_component")
     assert 'key="un_entry_open_guest"' in fn
     assert 'st.session_state["_un_entry_view"] = "guest"' in fn
+
+
+def test_hajimeru_goes_to_the_first_screen():
+    # 2026-12-18 ONLEE：使い方の最後の「はじめる」で体験の最初の画面へ
+    assert "close($('#mIntro')); go(S.saved?'home':'payday');" in HTML
+    pro = (ROOT / "components" / "pro_trial" / "index.html").read_text(encoding="utf-8")
+    assert "if (i >= 2) { closeIntro(); if (!S.pending) show('home'); return; }" in pro
+    # スキップは今までどおり閉じるだけ
+    assert "$('#carSkip').addEventListener('click',()=>close($('#mIntro')));" in HTML
+    assert "$('skip').onclick = closeIntro;" in pro
