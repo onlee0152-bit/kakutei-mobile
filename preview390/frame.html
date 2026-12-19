@@ -1,0 +1,14 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>390px preview</title>
+<style>html,body{margin:0}body{width:390px;padding:0 12px;box-sizing:border-box}iframe{display:block;width:366px;border:0}</style></head>
+<body><iframe id="f"></iframe>
+<script>
+var q=new URLSearchParams(location.search), app=q.get('app')||'pro';
+document.body.style.background = app==='un' ? '#0A131C' : '#F7F4EE';
+var f=document.getElementById('f'); f.src='../components/'+(app==='un'?'un_trial':'pro_trial')+'/index.html';
+f.height=800;
+addEventListener('message',function(e){var d=e.data||{};
+ if(d.type==='streamlit:setFrameHeight') f.style.height=d.height+'px';
+ if(d.type==='streamlit:componentReady') f.contentWindow.postMessage({type:'streamlit:render',args:{limit:3,free_limit:30,reads:0,rows:[],rev:0,payments:[],categories:[]}},'*');
+});
+</script></body></html>
