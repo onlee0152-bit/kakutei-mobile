@@ -77,3 +77,10 @@ def test_boot_splash_is_added_once_per_app():
     assert "pointer-events:none" in un
     # 最初の中身が出たら消える
     assert re.search(r"stMainBlockContainer.*stElementContainer", un)
+
+
+def test_boot_splash_ignores_streamlit_skeleton():
+    # 本番で、Streamlit の骨組み（stAppSkeleton）が出た時点で消えていた（2026-12-19）
+    un = p.patch_html(FIXTURE, p.meta_for("un_cashflow.py"))
+    assert 'stAppSkeleton' in un and 'stSkeleton' in un
+    assert "!c[i].querySelector(sk)&&!c[i].closest(sk)" in un

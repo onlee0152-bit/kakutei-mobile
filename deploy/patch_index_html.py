@@ -13,7 +13,9 @@ OGP・Twitter カードを書き換える。文言はホーム画面シェル
 2026-12-19 ONLEE 指示：最初に開いたとき、Streamlit の骨組み（灰色の枠）や
 暗い画面だけが長く見えて、読み込み中だと分からなかった。同じ HTML の
 <body> の先頭に、アプリ名と「読み込み中」の画面（SPLASH）を入れる。
-アプリの最初の中身が出たら自動で消える。サーバーの起動に時間がかかって
+アプリの最初の中身が出たら自動で消える（Streamlit の骨組み
+stAppSkeleton・stSkeleton は中身に数えない。2026-12-19 本番で骨組みが
+出た時点で消えていたのを直した）。サーバーの起動に時間がかかって
 いるときは、その旨も出す。この画面は押せない（下の画面の操作を止めない）。
 
 何度実行しても同じ結果になる（目印コメントで二重挿入を防ぐ）。
@@ -114,7 +116,8 @@ def build_splash_block(meta: dict) -> str:
         + "</style>"
         + "<script>(function(){var b=document.getElementById('onlee-boot');if(!b)return;var t0=Date.now();"
         + "function ready(){var c=document.querySelectorAll('[data-testid=\"stMainBlockContainer\"] [data-testid=\"stElementContainer\"]');"
-        + "for(var i=0;i<c.length;i++){if(c[i].offsetHeight>0)return true}return false}"
+        + "var sk='[data-testid=\"stAppSkeleton\"],[data-testid=\"stSkeleton\"]';"
+        + "for(var i=0;i<c.length;i++){if(c[i].offsetHeight>0&&!c[i].querySelector(sk)&&!c[i].closest(sk))return true}return false}"
         + "var iv=setInterval(function(){if(ready()){clearInterval(iv);b.classList.add('ob-out');setTimeout(function(){b.remove()},350);return}"
         + "if(Date.now()-t0>8000){var s=b.querySelector('.ob-slow');if(s)s.hidden=false}},250)})();</script>"
         + SPLASH_MARKER_END
