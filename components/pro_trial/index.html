@@ -99,7 +99,8 @@ body.intro #app{display:none}
 #oIntro{background:var(--bg)}
 .iwrap{width:100%}
 .iwrap .sheet{width:auto}
-.ititle{display:flex;align-items:center;justify-content:center;gap:10px;padding:6px 0 16px}
+.ititle{position:relative;display:flex;align-items:center;justify-content:center;gap:10px;padding:6px 52px 16px}
+.ititle .x{position:absolute;right:8px;top:0;background:var(--card);border:1px solid var(--line)}
 .ititle img{width:34px;height:34px;border-radius:8px}
 .ititle span{font-size:20px;color:var(--navy);letter-spacing:.14em;font-weight:400}
 .sheet{background:var(--card);width:100%;border-radius:24px;padding:14px 20px 24px;display:grid;gap:16px;align-content:start;margin:0 8px}
@@ -118,7 +119,16 @@ body.intro #app{display:none}
 .ibar .pdots{display:flex;gap:6px;margin-inline-end:auto}
 .pdots i{width:8px;height:8px;border-radius:4px;background:var(--line);transition:width .3s}
 .pdots i.on{width:24px;background:var(--navy)}
-.skip{background:none;border:0;color:var(--sub);min-height:44px;padding:0 8px}
+/* 補助のボタンも押せる形に（2026-12-19 ONLEE） */
+.skip{min-height:48px;min-width:88px;padding:0 18px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.ibar .btn{min-width:104px}
+/* 体験のきまり（使い方の1枚目） */
+.rules{background:var(--tint);border-radius:20px;padding:18px 18px 16px;display:grid;gap:10px;align-content:start}
+.rules h3{font-size:21px;margin:0}
+.rules ul{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.rules li{position:relative;padding-left:18px;font-size:14px;line-height:1.7}
+.rules li::before{content:"";position:absolute;left:2px;top:.72em;width:7px;height:7px;border-radius:50%;background:var(--teal)}
+.rules b{font-weight:500;color:var(--navy)}
 
 .tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 @media(min-width:560px){.tabs{grid-template-columns:repeat(4,minmax(0,1fr))}}
@@ -219,15 +229,16 @@ body.intro #app{display:none}
 
 <div class="ov hide" id="oIntro" role="dialog" aria-modal="true" aria-label="使い方">
   <div class="iwrap">
-  <div class="ititle"><img src="img/icon-192.png" alt=""><span>レシー撮る</span></div>
+  <div class="ititle"><img src="img/icon-192.png" alt=""><span>レシー撮る</span><button class="x" data-close aria-label="使い方を閉じる"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="sheet">
     <div class="car" id="car">
-      <div class="slide"><img src="img/step1.jpg" alt="スマホでレシートを撮影している手元"><div><div class="st"><span class="n">1</span> / <span class="n">3</span></div><h3>撮るだけ</h3><p>レシートにカメラを向けてください</p></div></div>
-      <div class="slide"><img src="img/step2.svg" alt="読み取り結果の画面"><div><div class="st"><span class="n">2</span> / <span class="n">3</span></div><h3>自動で読み取り</h3><p>日付・店名・金額が入ります</p></div></div>
-      <div class="slide"><img src="img/step3.svg" alt="会計ソフト用の表"><div><div class="st"><span class="n">3</span> / <span class="n">3</span></div><h3>会計ソフトへ</h3><p>freee・マネーフォワード・弥生に対応</p></div></div>
+      <div class="slide"><div class="rules"><div class="st"><span class="n">1</span> / <span class="n">4</span></div><h3>登録なしの体験について</h3><ul><li>自分のレシートの読み取りは<b><span class="n" id="rLimit">3</span>回まで</b>です。撮影・写真・PDFの1枚で1回使います（読み取れなかったときも1回）</li><li>サンプルは何度でも試せて、回数を使いません</li><li>読み取った内容は<b>保存されません</b>。画面を閉じると消えます</li><li>CSV（明細・freee・マネーフォワード・弥生）は、体験でも書き出せます</li><li><span class="n" id="rLimit2">3</span>回を使ったら、続きは無料の会員登録（月<span class="n" id="rFree">30</span>件まで）で使えます</li></ul></div></div>
+      <div class="slide"><img src="img/step1.jpg" alt="スマホでレシートを撮影している手元"><div><div class="st"><span class="n">2</span> / <span class="n">4</span></div><h3>撮る・選ぶ</h3><p>カメラで撮るか、写真・PDFを選びます。撮影にはカメラの使用の許可が必要です</p></div></div>
+      <div class="slide"><img src="img/step2.svg" alt="読み取り結果の画面"><div><div class="st"><span class="n">3</span> / <span class="n">4</span></div><h3>読み取って、確かめる</h3><p>日付・店名・金額・消費税・勘定科目が自動で入ります。間違うことがあるので、結果の画面で確かめて直してください</p></div></div>
+      <div class="slide"><img src="img/step3.svg" alt="会計ソフト用の表"><div><div class="st"><span class="n">4</span> / <span class="n">4</span></div><h3>会計ソフトへ</h3><p>freee・マネーフォワード・弥生に対応</p></div></div>
     </div>
     <div class="ibar">
-      <div class="pdots" id="pdots" aria-hidden="true"><i class="on"></i><i></i><i></i></div>
+      <div class="pdots" id="pdots" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></div>
       <button class="skip" id="skip">スキップ</button>
       <button class="btn pri" id="next">次へ</button>
     </div>
@@ -398,13 +409,15 @@ $('fields').addEventListener('change', function () {
 /* 使い方 */
 var car = $('car');
 function slideNo() { return Math.round(car.scrollLeft / Math.max(1, car.clientWidth)); }
-function introUI() { var i = slideNo(); [].forEach.call($('pdots').children, function (d, k) { d.classList.toggle('on', k === i); }); $('next').textContent = i === 2 ? 'はじめる' : '次へ'; }
+var LAST = car.children.length - 1;
+/* 1枚目は「スキップ」、2枚目からは前の説明へ戻る「戻る」。最後は「戻る」と「はじめる」（2026-12-19 ONLEE） */
+function introUI() { var i = slideNo(); [].forEach.call($('pdots').children, function (d, k) { d.classList.toggle('on', k === i); }); $('next').textContent = i >= LAST ? 'はじめる' : '次へ'; $('skip').textContent = i === 0 ? 'スキップ' : '戻る'; }
 car.addEventListener('scroll', introUI, {passive: true});
 function openIntro() { open('oIntro'); car.scrollTo({left: 0}); introUI(); }
 function closeIntro() { close('oIntro'); try { sessionStorage.setItem('reshi-intro', '1'); } catch (e) {} }
 /* 最後の「はじめる」は、体験の最初の画面（撮影・サンプル）へ戻す（2026-12-18 ONLEE） */
-$('next').onclick = function () { var i = slideNo(); if (i >= 2) { closeIntro(); if (!S.pending) show('home'); return; } car.scrollTo({left: (i + 1) * car.clientWidth, behavior: 'smooth'}); };
-$('skip').onclick = closeIntro;
+$('next').onclick = function () { var i = slideNo(); if (i >= LAST) { closeIntro(); if (!S.pending) show('home'); return; } car.scrollTo({left: (i + 1) * car.clientWidth, behavior: 'smooth'}); };
+$('skip').onclick = function () { var i = slideNo(); if (i === 0) return closeIntro(); car.scrollTo({left: (i - 1) * car.clientWidth, behavior: 'smooth'}); };
 $('openIntro').onclick = openIntro;
 $('oIntro').addEventListener('load', function () { var o = $('oIntro'); if (!o.classList.contains('hide')) center(o); }, true);
 
@@ -436,6 +449,7 @@ function homeUI() {
   var signup = 'FREE 月' + (a.free_limit || 30) + '件まで 新規会員登録';
   $('toSignup').textContent = signup; $('limSignup').textContent = signup;
   $('ctaText').textContent = '自分のレシートを毎月まとめて記録するなら、無料の会員登録でどうぞ。';
+  $('rLimit').textContent = $('rLimit2').textContent = a.limit || 3; $('rFree').textContent = a.free_limit || 30;
   $('limText').textContent = '登録なしで読み取れるのは' + (a.limit || 3) + '回までです。続きは無料の会員登録（FREE 月' + (a.free_limit || 30) + '件まで）でどうぞ。';
 }
 function showError(msg) { $('err').textContent = msg; $('err').classList.toggle('hide', !msg); }

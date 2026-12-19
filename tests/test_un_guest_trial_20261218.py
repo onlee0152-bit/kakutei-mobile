@@ -129,10 +129,10 @@ def test_hajimeru_goes_to_the_first_screen():
     # 2026-12-18 ONLEE：使い方の最後の「はじめる」で体験の最初の画面へ
     assert "close($('#mIntro')); go(S.saved?'home':'payday');" in HTML
     pro = (ROOT / "components" / "pro_trial" / "index.html").read_text(encoding="utf-8")
-    assert "if (i >= 2) { closeIntro(); if (!S.pending) show('home'); return; }" in pro
-    # スキップは今までどおり閉じるだけ
-    assert "$('#carSkip').addEventListener('click',()=>close($('#mIntro')));" in HTML
-    assert "$('skip').onclick = closeIntro;" in pro
+    assert "if (i >= LAST) { closeIntro(); if (!S.pending) show('home'); return; }" in pro
+    # 1枚目のスキップは閉じるだけ（2枚目からは「戻る」。2026-12-19）
+    assert "if(cur===0) close($('#mIntro')); else slideTo(cur-1);" in HTML
+    assert "if (i === 0) return closeIntro();" in pro
 
 
 def test_intro_card_is_centered_and_no_band_above_trial():
@@ -152,7 +152,7 @@ def test_intro_hides_trial_behind_and_has_a_title():
     # 2026-12-18 ONLEE：使い方の下に体験の画面が透けないように、上にタイトルを置く
     pro = (ROOT / "components" / "pro_trial" / "index.html").read_text(encoding="utf-8")
     assert "body.intro #app{display:none}" in pro and "#oIntro{background:var(--bg)}" in pro
-    assert '<div class="ititle"><img src="img/icon-192.png" alt=""><span>レシー撮る</span></div>' in pro
+    assert '<div class="ititle"><img src="img/icon-192.png" alt=""><span>レシー撮る</span>' in pro
     assert "if (id === 'oIntro') document.body.classList.add('intro');" in pro
     assert "if (id === 'oIntro') document.body.classList.remove('intro');" in pro
     assert "body.intro>header,body.intro>nav,body.intro>main{display:none}" in HTML
