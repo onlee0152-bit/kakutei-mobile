@@ -225,6 +225,9 @@ body.intro>header,body.intro>nav,body.intro>main{display:none}
 .payNote b{font-weight:500;color:var(--gold2)}
 /* 回数の吹き出しは下のメニューに重なるため使わない（画面下のお知らせで出す） */
 .tip{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;opacity:0}
+/* 狭い画面（iPhone mini など）でもヘッダーのボタンが折り返さないように（2026-12-19 390px 確認） */
+.ctr,.ib{white-space:nowrap;flex:none}
+@media(max-width:400px){.hd{gap:6px;padding:8px 10px}.ctr{padding:0 10px}.ctr .dots{display:none}.ib{padding:0 12px}}
 .toast{position:absolute;bottom:auto}
 @media(min-width:900px){.toast{bottom:auto}}
 </style>
