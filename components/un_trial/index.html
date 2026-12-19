@@ -213,6 +213,21 @@ body.intro>header,body.intro>nav,body.intro>main{display:none}
 .ititle{text-align:center;padding:6px 0 16px}
 .ititle b{display:block;font-family:Cinzel,serif;font-weight:700;font-size:30px;letter-spacing:.3em;color:var(--gold2);text-shadow:0 1px 0 #6d5320;padding-left:.3em}
 .ititle span{display:block;font-size:12px;letter-spacing:.14em;color:var(--mute)}
+/* 体験のきまり（使い方の1枚目）・サンプル表示・回数の説明（2026-12-19 ONLEE） */
+.rules{border:1px solid var(--line);border-radius:14px;background:rgba(214,176,98,.06);padding:16px;display:grid;gap:8px;align-content:start}
+.rules ul{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.rules li{position:relative;padding-left:18px;font-size:14px;line-height:1.7}
+.rules li::before{content:"";position:absolute;left:2px;top:.72em;width:7px;height:7px;border-radius:50%;background:var(--gold)}
+.rules b{font-weight:500;color:var(--gold2)}
+.slide .pic.fit img{object-fit:contain;background:#f3e7c9}
+.stag{display:inline-block;margin-left:8px;padding:0 8px;border:1px dashed var(--line);border-radius:999px;font-size:11px;color:var(--mute);letter-spacing:.08em;vertical-align:1px}
+.payNote{margin:-4px 0 14px;font-size:13px;line-height:1.7;color:var(--mute)}
+.payNote b{font-weight:500;color:var(--gold2)}
+/* 回数の吹き出しは下のメニューに重なるため使わない（画面下のお知らせで出す） */
+.tip{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;opacity:0}
+/* 狭い画面（iPhone mini など）でもヘッダーのボタンが折り返さないように（2026-12-19 390px 確認） */
+.ctr,.ib{white-space:nowrap;flex:none}
+@media(max-width:400px){.hd{gap:6px;padding:8px 10px}.ctr{padding:0 10px}.ctr .dots{display:none}.ib{padding:0 12px}}
 .toast{position:absolute;bottom:auto}
 @media(min-width:900px){.toast{bottom:auto}}
 </style>
@@ -313,12 +328,13 @@ body.intro>header,body.intro>nav,body.intro>main{display:none}
   <div class="grid2">
     <div class="card">
       <div class="rule"><h2>給料日に分ける</h2></div>
+      <p class="payNote" id="payNote"></p>
       <form class="form" id="payForm">
-        <div class="fld"><label for="pTake">手取り月給</label><div class="amt"><span>¥</span><input id="pTake" inputmode="numeric" autocomplete="off"></div></div>
-        <div class="fld"><label for="pFix">固定費（家賃・通信・サブスクなど）</label><div class="amt"><span>¥</span><input id="pFix" inputmode="numeric" autocomplete="off"></div></div>
+        <div class="fld"><label for="pTake">手取り月給<span class="stag" data-sk="take">サンプル</span></label><div class="amt"><span>¥</span><input id="pTake" inputmode="numeric" autocomplete="off"></div></div>
+        <div class="fld"><label for="pFix">固定費（家賃・通信・サブスクなど）<span class="stag" data-sk="fixed">サンプル</span></label><div class="amt"><span>¥</span><input id="pFix" inputmode="numeric" autocomplete="off"></div></div>
         <div class="fld"><label for="pTax">税金の取り置き</label><div class="rng"><input type="range" id="pTax" min="0" max="30" step="1"><output class="num" id="oTax" for="pTax"></output></div></div>
         <div class="fld"><label for="pSave">先取り貯蓄</label><div class="rng"><input type="range" id="pSave" min="0" max="50" step="1"><output class="num" id="oSave" for="pSave"></output></div></div>
-        <div class="fld"><label for="pBank">今の貯金</label><div class="amt"><span>¥</span><input id="pBank" inputmode="numeric" autocomplete="off"></div></div>
+        <div class="fld"><label for="pBank">今の貯金<span class="stag" data-sk="bank">サンプル</span></label><div class="amt"><span>¥</span><input id="pBank" inputmode="numeric" autocomplete="off"></div></div>
       </form>
     </div>
     <div class="stack">
@@ -488,13 +504,18 @@ function render(){
   $('#pRes').textContent=yen(sv);
   const parts=[['t','税金の取り置き',tx,'#7a1e2c'],['s','先取り貯蓄',sv,'#1f5c3d'],['f','固定費',u.fixed,'#f3e7c9'],['l','生活費',lv,'#d6b062']];
   const tot=Math.max(1,tx+sv+u.fixed+lv);
-  parts.forEach(([k,,v])=>{const el=$('#split .'+k); el.style.flexGrow=v/tot; el.textContent=v/tot>.12?Math.round(v/tot*100)+'%':''});
-  $('#parts').innerHTML=parts.map(([k,l,v,col])=>`<div class="part"><i style="background:${col}"></i><span>${l}</span><b class="num">${yen(v)}</b></div>`).join('')+`<div class="part"><i style="border-color:transparent"></i><span class="mute">1日あたりの生活費</span><b class="num" style="color:var(--gold2)">${yen(lv/DIM)}</b></div>`;
+  const pct=pcts(parts.map(p=>p[2]));
+  parts.forEach(([k,,v],i)=>{const el=$('#split .'+k); el.style.flexGrow=v/tot; el.textContent=v>0&&pct[i]>=5?pct[i]+'%':''});
+  $('#parts').innerHTML=parts.map(([k,l,v,col],i)=>`<div class="part"><i style="background:${col}"></i><span>${l}<span class="mute num" style="margin-left:8px;font-size:13px">${pct[i]}%</span></span><b class="num">${yen(v)}</b></div>`).join('')+`<div class="part"><i style="border-color:transparent"></i><span class="mute">1日あたりの生活費</span><b class="num" style="color:var(--gold2)">${yen(lv/DIM)}</b></div>`;
   $('#payGo').disabled=u.take<=0;
   if(u.take>0&&u.take<tx+sv+u.fixed) $('#parts').insertAdjacentHTML('beforeend','<div class="small" style="color:#f0a7a7;margin-top:6px">固定費と貯蓄が手取りを超えています。割合を下げてください</div>');
+  $$('.stag').forEach(t=>t.hidden=S.saved||u[t.dataset.sk]!==DEF.setup[t.dataset.sk]);
+  $('#payNote').innerHTML=(S.saved?'':'<b>サンプルの数字</b>が入っています。自分の数字に変えて試せます。<br>')+`右上の「${S.used} / ${FREE}回」は、自分のレシートを撮った回数です。ここの入力・サンプル・手入力は回数を使いません。入力した内容は<b>このブラウザの中だけ</b>に残り、サーバーには送りません。`;
   renderCtr();
 }
 
+/* 割合は合計がちょうど100%になるように丸める（大きい端数から1%ずつ足す） */
+function pcts(vals){const t=vals.reduce((a,v)=>a+v,0); if(!t) return vals.map(()=>0); const raw=vals.map(v=>v/t*100), fl=raw.map(Math.floor); let rest=100-fl.reduce((a,v)=>a+v,0); raw.map((v,i)=>[v-fl[i],i]).sort((a,b)=>b[0]-a[0]||a[1]-b[1]).forEach(([,i])=>{if(rest>0){fl[i]++;rest--}}); return fl}
 /* ---------- counter ---------- */
 function renderCtr(){
   $('#ctrDots').innerHTML=Array.from({length:FREE},(_,i)=>`<i class="${i<FREE-S.used?'':'off'}"></i>`).join('');
@@ -502,11 +523,8 @@ function renderCtr(){
   $('#tip').textContent=`無料体験　残り${FREE-S.used}回`;
 }
 let tipT;
-const showTip=ms=>{$('#tip').classList.add('on'); clearTimeout(tipT); tipT=setTimeout(()=>$('#tip').classList.remove('on'),ms)};
-$('#ctr').addEventListener('click',e=>{e.stopPropagation();showTip(2500)});
-$('#ctr').addEventListener('mouseenter',()=>matchMedia('(hover:hover)').matches&&showTip(60000));
-$('#ctr').addEventListener('mouseleave',()=>$('#tip').classList.remove('on'));
-document.addEventListener('click',()=>$('#tip').classList.remove('on'));
+const showTip=()=>toast(`無料体験　残り${FREE-S.used}回（自分のレシートを撮ると1回使います）`);
+$('#ctr').addEventListener('click',e=>{e.stopPropagation();showTip()});
 
 /* ---------- toast & modals ---------- */
 let toT;
@@ -518,23 +536,30 @@ $$('.ov').forEach(o=>o.addEventListener('click',e=>{if(e.target===o||e.target.cl
 document.addEventListener('keydown',e=>{const o=$('.ov.on'); if(e.key==='Escape'&&o) close(o); if(o?.id==='mIntro'&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){e.preventDefault(); slideTo(cur+(e.key==='ArrowRight'?1:-1))}});
 
 /* ---------- intro ---------- */
-const STEPS=[['intro1.jpg','給料日に分ける','税金と貯蓄を先に取り分けます'],['receipt.svg','レシートを撮る','写真1枚で金額とお店を記録します'],['intro3.jpg','今日の分だけ使う','残りの生活費を1日ずつに分けて見せます']];
-$('#car').innerHTML=STEPS.map(([img,t,d],i)=>`<div class="slide"><div class="pic"><img src="img/${img}" alt=""></div><span class="stp">${i+1} / ${STEPS.length}</span><h3>${t}</h3><div class="mute">${d}</div></div>`).join('');
+const RULES=`<div class="rules"><h3>登録なしの体験について</h3><ul>`+
+ `<li>右上の「0 / ${FREE}回」は、自分のレシートを撮った回数です。<b>写真1枚で1回</b>使い、<b>${FREE}回まで</b>試せます</li>`+
+ `<li>サンプル・手入力・給料日の配分は、回数を使いません</li>`+
+ `<li>体験の自動読み取りはサンプルだけです。撮った写真は、見ながら金額を入れます</li>`+
+ `<li>入力した内容は<b>このブラウザの中だけ</b>に残り、サーバーには送りません。撮った写真は残りません</li>`+
+ `<li>${FREE}回を使ったら、続きはログインか新規会員登録で使えます</li></ul></div>`;
+const STEPS=[[null,'',''],['intro-split.svg','まず給料日に分ける','手取りと固定費を入れると、税金と貯蓄を先に取り分けます。「はじめる」を押すと、この配分から始まります'],['receipt.svg','レシートを記録する','使ったお金を、写真を見ながら記録します。サンプルでは自動の読み取りを試せます'],['intro3.jpg','今日の分だけ使う','残りの生活費を1日ずつに分けて見せます']];
+$('#car').innerHTML=STEPS.map(([img,t,d],i)=>i===0?`<div class="slide"><span class="stp">1 / ${STEPS.length}</span>${RULES}</div>`:`<div class="slide"><div class="pic${img==='receipt.svg'?' fit':''}"><img src="img/${img}" alt=""></div><span class="stp">${i+1} / ${STEPS.length}</span><h3>${t}</h3><div class="mute">${d}</div></div>`).join('');
 $('#carDots').innerHTML=STEPS.map((_,i)=>`<button aria-label="${i+1}枚目"></button>`).join('');
 let cur=0;
 const car=$('#car');
 function slideTo(i){i=Math.max(0,Math.min(STEPS.length-1,i)); car.scrollTo({left:i*car.clientWidth,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
-function syncDots(){cur=Math.round(car.scrollLeft/Math.max(1,car.clientWidth)); $$('#carDots button').forEach((b,i)=>b.setAttribute('aria-current',i===cur)); $('#carNext').textContent=cur===STEPS.length-1?'はじめる':'次へ'}
+function syncDots(){cur=Math.round(car.scrollLeft/Math.max(1,car.clientWidth)); $$('#carDots button').forEach((b,i)=>b.setAttribute('aria-current',i===cur)); $('#carNext').textContent=cur===STEPS.length-1?'はじめる':'次へ'; $('#carSkip').textContent=cur===0?'スキップ':'戻る'}
 car.addEventListener('scroll',()=>requestAnimationFrame(syncDots));
 $$('#carDots button').forEach((b,i)=>b.addEventListener('click',()=>slideTo(i)));
 /* 最後の「はじめる」は、体験の最初の画面（給料日、配分を決めた後はホーム）へ（2026-12-18 ONLEE） */
 $('#carNext').addEventListener('click',()=>{ if(cur===STEPS.length-1){ close($('#mIntro')); go(S.saved?'home':'payday'); } else slideTo(cur+1); });
-$('#carSkip').addEventListener('click',()=>close($('#mIntro')));
+/* 1枚目は「スキップ」、2枚目からは前の説明へ戻る「戻る」（2026-12-19 ONLEE） */
+$('#carSkip').addEventListener('click',()=>{ if(cur===0) close($('#mIntro')); else slideTo(cur-1); });
 $('#mIntro').addEventListener('load',()=>{const o=$('#mIntro'); if(o.classList.contains('on')) center(o)},true);
 $('#helpBtn').addEventListener('click',()=>{open('mIntro'); car.scrollLeft=0; syncDots()});
 const ss={get(){try{return sessionStorage.getItem('un.intro')}catch(e){return null}},set(){try{sessionStorage.setItem('un.intro','1')}catch(e){}}};
 let introShown=!!ss.get();
-function introDone(){ if(!introShown){introShown=true; ss.set(); setTimeout(()=>showTip(5000),400)} }
+function introDone(){ if(!introShown){introShown=true; ss.set(); setTimeout(showTip,400)} }
 
 /* ---------- payday ---------- */
 const bindAmt=(id,k)=>$(id).addEventListener('input',e=>{const v=num(e.target.value); S.setup[k]=v; e.target.value=v?v.toLocaleString('ja-JP'):''; save(); render()});
