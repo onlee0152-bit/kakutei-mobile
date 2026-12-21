@@ -262,7 +262,9 @@ _PRO_THEME_CSS = """
        そのまま置くと要素間の gap だけが積み上がり、上部や
        トグルと撮影ボタンの間に理由のない空白ができる。 */
     [data-testid="stElementContainer"]:has(style),
-    [data-testid="stElementContainer"]:has(iframe[height="0"]) {
+    [data-testid="stElementContainer"]:has(iframe[height="0"]),
+    [data-testid="stElementContainer"]:has(iframe[title$="un_session_storage"]),
+    [data-testid="stElementContainer"]:has(iframe[src*="un_session_storage"]) {
         display: none !important;
     }
     /* 縦のリズム：主要ブロックの間隔は均一に保ちつつ、1画面に収まる
