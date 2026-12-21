@@ -18,13 +18,22 @@ sys.path.insert(0, str(ROOT / "deploy"))
 import patch_index_html as p  # noqa: E402
 
 
-def test_pro_rules_come_first():
+def test_pro_rules_come_last():
+    # 2026-12-21 ONLEE：1枚目は写真、体験のきまりは短くして最後に
     first = PRO.index('<div class="slide">')
+    assert PRO.index('src="img/intro1.jpg"', first) < PRO.index('<div class="rules">')
     rules = PRO.index('<div class="rules">')
-    assert rules > first and rules < PRO.index("img/step1.jpg")
-    for words in ("回まで", "読み取れなかったときも1回", "回数を使いません", "保存されません", "体験でも書き出せます", "無料の会員登録"):
+    assert PRO.index('src="img/intro3.jpg"') < rules
+    for words in ("回まで", "読み取れなかったときも1回", "サンプルは何度でも", "保存されません", "CSVは書き出せます", "無料の会員登録"):
         assert words in PRO
     assert "$('rLimit').textContent = $('rLimit2').textContent = a.limit || 3;" in PRO
+
+
+def test_pro_intro_photos():
+    for i in (1, 2, 3):
+        assert (ROOT / "components" / "pro_trial" / "img" / f"intro{i}.jpg").is_file()
+        assert f'<img class="photo" src="img/intro{i}.jpg"' in PRO
+    assert ".slide img.photo{aspect-ratio:1082/917}" in PRO
 
 
 def test_pro_steps_match_the_screen():
