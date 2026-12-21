@@ -117,7 +117,11 @@ def build_splash_block(meta: dict) -> str:
         + "<script>(function(){var b=document.getElementById('onlee-boot');if(!b)return;var t0=Date.now();"
         + "function ready(){var c=document.querySelectorAll('[data-testid=\"stMainBlockContainer\"] [data-testid=\"stElementContainer\"]');"
         + "var sk='[data-testid=\"stAppSkeleton\"],[data-testid=\"stSkeleton\"]';"
-        + "for(var i=0;i<c.length;i++){if(c[i].offsetHeight>0&&!c[i].querySelector(sk)&&!c[i].closest(sk))return true}return false}"
+        + "var any=false;for(var i=0;i<c.length;i++){if(c[i].offsetHeight>0&&!c[i].querySelector(sk)&&!c[i].closest(sk)&&!c[i].querySelector('[data-testid=\"stSpinner\"]')){any=true;break}}"
+        # 体験の画面（un_trial / pro_trial）があるときは、その画面が描けて高さが付くまで待つ
+        # （先に下の「利用規約」などが出た時点で消すと、体験の画面が出るまで暗い空白が見えた。2026-12-21）
+        + "var tr=document.querySelector('iframe[title$=\"un_trial\"],iframe[title$=\"pro_trial\"],iframe[src*=\"un_trial\"],iframe[src*=\"pro_trial\"]');"
+        + "if(tr)return tr.offsetHeight>40||(any&&Date.now()-t0>20000);return any}"
         + "var iv=setInterval(function(){if(ready()){clearInterval(iv);b.classList.add('ob-out');setTimeout(function(){b.remove()},350);return}"
         + "if(Date.now()-t0>8000){var s=b.querySelector('.ob-slow');if(s)s.hidden=false}},250)})();</script>"
         + SPLASH_MARKER_END
