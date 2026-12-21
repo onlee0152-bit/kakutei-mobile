@@ -207,7 +207,10 @@ main{padding-bottom:28px}
 @media(min-width:700px){.ov{align-items:flex-start}}
 .sheet{max-height:none}
 /* 使い方：開いている間は体験の画面を隠し、上にタイトルを置く（2026-12-18 ONLEE） */
-body.intro>header,body.intro>nav,body.intro>main{display:none}
+body.intro>header,body.intro>nav,body.intro>main,body.intro>.cntBar{display:none}
+/* 残りの回数のお知らせ：重ねずに、メニューのすぐ下へ約3秒だけ差し込む（2026-12-21 ONLEE） */
+.cntBar{max-width:1240px;margin:10px auto 0;padding:0 16px}
+.cntBar div{border:1px solid var(--line);border-radius:12px;background:#050b1c;padding:10px 14px;font-size:14px;line-height:1.6;text-align:center;animation:fade .25s}
 #mIntro{background:transparent}
 .iwrap{width:100%;max-width:520px}
 .ititle{text-align:center;padding:6px 0 16px}
@@ -244,6 +247,7 @@ body.intro>header,body.intro>nav,body.intro>main{display:none}
   </div>
 </header>
 <nav class="bottom" aria-label="メニュー"><div class="tabs"></div></nav>
+<div class="cntBar" id="cntBar" role="status" aria-live="polite" hidden><div id="cntMsg"></div></div>
 
 <main>
 
@@ -523,7 +527,8 @@ function renderCtr(){
   $('#tip').textContent=`無料体験　残り${FREE-S.used}回`;
 }
 let tipT;
-const showTip=()=>toast(`無料体験　残り${FREE-S.used}回（自分のレシートを撮ると1回使います）`);
+let cbT;
+const showTip=()=>{$('#cntMsg').textContent=`無料体験　残り${FREE-S.used}回（自分のレシートを撮ると1回使います）`; $('#cntBar').hidden=false; fit(); clearTimeout(cbT); cbT=setTimeout(()=>{$('#cntBar').hidden=true; fit()},3200)};
 $('#ctr').addEventListener('click',e=>{e.stopPropagation();showTip()});
 
 /* ---------- toast & modals ---------- */
@@ -542,7 +547,7 @@ const RULES=`<div class="rules"><h3>登録なしの体験について</h3><ul>`+
  `<li>体験の自動読み取りはサンプルだけです。撮った写真は、見ながら金額を入れます</li>`+
  `<li>入力した内容は<b>このブラウザの中だけ</b>に残り、サーバーには送りません。撮った写真は残りません</li>`+
  `<li>${FREE}回を使ったら、続きはログインか新規会員登録で使えます</li></ul></div>`;
-const STEPS=[[null,'',''],['intro-split.svg','まず給料日に分ける','手取りと固定費を入れると、税金と貯蓄を先に取り分けます。「はじめる」を押すと、この配分から始まります'],['receipt.svg','レシートを記録する','使ったお金を、写真を見ながら記録します。サンプルでは自動の読み取りを試せます'],['intro3.jpg','今日の分だけ使う','残りの生活費を1日ずつに分けて見せます']];
+const STEPS=[[null,'',''],['intro-envelopes.svg','まず給料日に分ける','手取りと固定費を入れると、税金と貯蓄を先に取り分けます。「はじめる」を押すと、この配分から始まります'],['intro-receipt.svg','レシートを記録する','使ったお金を、写真を見ながら記録します。サンプルでは自動の読み取りを試せます'],['intro3.jpg','今日の分だけ使う','残りの生活費を1日ずつに分けて見せます']];
 $('#car').innerHTML=STEPS.map(([img,t,d],i)=>i===0?`<div class="slide"><span class="stp">1 / ${STEPS.length}</span>${RULES}</div>`:`<div class="slide"><div class="pic${img==='receipt.svg'?' fit':''}"><img src="img/${img}" alt=""></div><span class="stp">${i+1} / ${STEPS.length}</span><h3>${t}</h3><div class="mute">${d}</div></div>`).join('');
 $('#carDots').innerHTML=STEPS.map((_,i)=>`<button aria-label="${i+1}枚目"></button>`).join('');
 let cur=0;
@@ -613,6 +618,9 @@ $('#file').addEventListener('change',e=>{
 /* ---------- boot ---------- */
 go(S.saved?'home':'payday',true);
 if(!introShown){open('mIntro'); car.scrollLeft=0; syncDots()}
+/* 体験を開くたびに、残りの回数を画面の下に約3秒出す（2026-12-21 ONLEE）。
+   使い方を出すときは、閉じたあとに出す（introDone）。 */
+else setTimeout(showTip,1200);
 }
 </script>
 </body>
