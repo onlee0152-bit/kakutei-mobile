@@ -44,6 +44,26 @@
     } catch (e) { /* Cookie を読めない環境では空を返す */ }
     return out;
   }
+  // Cookie もこの iframe で書く（以前は CookieManager の部品を 2 つ置いていた。
+  // 部品は描かれるたびに値を返し、そのたびに画面全体が描き直されていた）。
+  // iframe はアプリと同じオリジンなので、ここで書いた Cookie はアプリの Cookie になる。
+  function writeCookies(cookies) {
+    for (var name in cookies) {
+      var c = cookies[name] || {};
+      try {
+        var parts = [name + "=" + encodeURIComponent(String(c.value || ""))];
+        parts.push("Path=" + (c.path || "/"));
+        if (c.max_age !== undefined && c.max_age !== null) parts.push("Max-Age=" + c.max_age);
+        if (c.expires) {
+          var d = new Date(c.expires);
+          if (!isNaN(d.getTime())) parts.push("Expires=" + d.toUTCString());
+        }
+        parts.push("SameSite=None");
+        parts.push("Secure");
+        document.cookie = parts.join("; ");
+      } catch (e) { /* Cookie が書けない環境では localStorage 側に任せる */ }
+    }
+  }
   window.addEventListener("message", function (event) {
     var data = event.data || {};
     if (data.type !== "streamlit:render") return;
@@ -52,9 +72,14 @@
       if (args.action === "write") {
         var entries = args.entries || {};
         for (var name in entries) {
-          window.localStorage.setItem(PREFIX + name, String(entries[name]));
+          try {
+            window.localStorage.setItem(PREFIX + name, String(entries[name]));
+          } catch (e) { /* 保存できない環境では Cookie 側に任せる */ }
         }
-        setValue("ok");
+        writeCookies(args.cookies || {});
+        // 書くだけで値は返さない。値を返すと Streamlit がそのたびに
+        // 画面全体を描き直し、ログイン直後にメイン画面が数回ちらついていた
+        // （2026-12-21 ONLEE「ログインのとき 3 回ほど画面が跳ねる」）。
       } else if (args.action === "delete") {
         (args.names || []).forEach(function (name) {
           window.localStorage.removeItem(PREFIX + name);
@@ -66,7 +91,7 @@
         setValue(readAll());
       }
     } catch (e) {
-      setValue(args.action === "snapshot" ? { storage: {}, cookies: {} }
+      if (args.action !== "write") setValue(args.action === "snapshot" ? { storage: {}, cookies: {} }
         : (args.action === "read" ? {} : "error"));
     }
     send("streamlit:setFrameHeight", { height: 0 });

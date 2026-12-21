@@ -141,18 +141,26 @@ def _storage_component():
     return _STORAGE_COMPONENT
 
 
-def _storage_call(action: str, key: str, entries=None, names=None):
-    """localStorage コンポーネントを 1 回描く。応答前は None。"""
+def _storage_call(action: str, key: str, entries=None, names=None, cookies=None):
+    """localStorage コンポーネントを 1 回描く。応答前は None。
+
+    action="write" は値を返さない（書くだけ。返すと画面全体が描き直される）。
+    cookies を渡すと、同じ iframe で Cookie も書く。
+    """
     component = _storage_component()
     if component is None:
         return {} if action == "read" else "error"
     try:
+        kwargs = {}
+        if cookies:
+            kwargs["cookies"] = cookies
         return component(
             action=action,
             entries=entries or {},
             names=names or [],
             key=key,
             default=None,
+            **kwargs,
         )
     except Exception:
         return {} if action == "read" else "error"
@@ -331,8 +339,28 @@ def _write_cookie_value(
         suffix = cookie_component_suffix(cookie_name, occurrence)
     else:
         suffix = cookie_component_suffix(cookie_name) + f"_{_next_operation_id()}"
-    # Cookie が保存できないシェル iframe でも戻れるよう localStorage にも置く
-    _write_storage_value(cookie_name, value, f"{manager_prefix}_storage{suffix}")
+    # Cookie と localStorage を自前の部品 1 つでまとめて書く。
+    # 以前は CookieManager の部品（読み取り＋書き込みの 2 つ）も置いていたが、
+    # 部品は描かれるたびに値を返し、そのたびに画面全体が描き直されるため、
+    # ログイン直後にメイン画面が 3 回ほどちらついていた（2026-12-21 ONLEE）。
+    # 自前の部品は書くだけで値を返さないので、描き直しが起きない。
+    if _storage_component() is not None:
+        _storage_call(
+            "write",
+            f"{manager_prefix}_storage{suffix}",
+            # Cookie が保存できないシェル iframe でも戻れるよう localStorage にも置く
+            entries={cookie_name: value},
+            cookies={
+                cookie_name: {
+                    "value": value,
+                    "path": "/",
+                    "expires": _stable_expires(COOKIE_MAX_AGE_DAYS).isoformat(),
+                    "max_age": COOKIE_MAX_AGE_DAYS * 24 * 60 * 60,
+                }
+            },
+        )
+        return True
+    # 自前の部品が無い環境だけ、従来どおり CookieManager で書く
     try:
         manager = _manager(f"{manager_prefix}_get{suffix}")
     except Exception:

@@ -304,7 +304,9 @@ _UN_THEME_CSS = """
     [data-testid="stElementContainer"]:has(style),
     [data-testid="stElementContainer"]:has(> iframe[height="0"]),
     [data-testid="stElementContainer"]:has(iframe[style*="height: 0px"]),
-    [data-testid="stCustomComponentV1"]:has(> iframe[height="0"]) {
+    [data-testid="stCustomComponentV1"]:has(> iframe[height="0"]),
+    [data-testid="stElementContainer"]:has(iframe[title$="un_session_storage"]),
+    [data-testid="stElementContainer"]:has(iframe[src*="un_session_storage"]) {
         display: none !important;
         height: 0 !important;
         margin: 0 !important;
