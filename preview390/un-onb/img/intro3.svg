@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" font-family="'Hiragino Sans','Noto Sans JP',system-ui,sans-serif">
+  <!-- 3枚目：今日使っていいお金が大きく見える画面の例（数字はサンプル） -->
+  <rect width="400" height="300" fill="#0d1d42"/>
+  <rect x="112" y="44" width="176" height="270" rx="26" fill="#050b1c" stroke="#d6b062" stroke-width="1.4"/>
+  <rect x="122" y="56" width="156" height="250" rx="18" fill="#11264f"/>
+  <rect x="180" y="62" width="40" height="5" rx="2.5" fill="#050b1c"/>
+  <text x="200" y="102" text-anchor="middle" font-size="11" fill="#f1d89c" letter-spacing="2">今日使っていいお金</text>
+  <text x="200" y="142" text-anchor="middle" font-size="34" fill="#fff7e2" font-family="Inter,system-ui,sans-serif" font-weight="600">¥2,516</text>
+  <rect x="140" y="156" width="120" height="6" rx="3" fill="#24396a"/>
+  <rect x="140" y="156" width="120" height="6" rx="3" fill="#d6b062"/>
+  <text x="200" y="182" text-anchor="middle" font-size="9" fill="#b9ae94">今日の予算 ¥2,516・使った ¥0</text>
+  <path d="M138 198h124" stroke="#2f4678"/>
+  <g font-size="9.5" fill="#f3ecda">
+    <text x="140" y="218">先取り貯蓄</text><text x="260" y="218" text-anchor="end" font-family="Inter,system-ui,sans-serif" font-weight="600" fill="#f1d89c">¥48,000</text>
+    <text x="140" y="238">税金の取り置き</text><text x="260" y="238" text-anchor="end" font-family="Inter,system-ui,sans-serif" font-weight="600" fill="#f1d89c">¥24,000</text>
+    <text x="140" y="258">固定費</text><text x="260" y="258" text-anchor="end" font-family="Inter,system-ui,sans-serif" font-weight="600" fill="#f1d89c">¥90,000</text>
+  </g>
+  <text x="200" y="288" text-anchor="middle" font-size="8.5" fill="#8c8471">サンプルの数字です</text>
+</svg>

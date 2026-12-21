@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UN オンボーディング画像の修正案</title>
+<meta name="claude:search" content="A preview of the three onboarding cards of the UN cashflow app prototype with calmer illustrations. The cards show splitting take-home pay into three envelopes, a plain receipt, and a phone screen with today's spending money. Navy and gold, swipe or tap Next to move through the cards.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Inter:wght@500;600;700&family=Noto+Sans+JP:wght@300;400;500&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0a1531;--card:#11264f;--card2:#0e1f44;--line:rgba(214,176,98,.5);--gold:#d6b062;--gold2:#f1d89c;--ink:#f3ecda;--mute:#b9ae94;--r:16px}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:radial-gradient(ellipse 90% 60% at 50% 0,#1a3570 0,transparent 70%),var(--bg);color:var(--ink);font:300 16px/1.8 "Noto Sans JP",system-ui,sans-serif;letter-spacing:.06em;overflow-x:clip;min-height:100vh}
+h3{font-weight:400;letter-spacing:.12em;margin:0;line-height:1.5}
+button{font:inherit;color:inherit;letter-spacing:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--gold2);outline-offset:2px}
+.mute{color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header{position:sticky;top:0;z-index:20;background:rgba(9,19,45,.92);border-bottom:1px solid var(--line)}
+.hd{max-width:1240px;margin:auto;display:flex;align-items:center;gap:8px;padding:8px 12px}
+.logo{margin-right:auto;font-family:Cinzel,serif;font-weight:700;font-size:22px;letter-spacing:.3em;color:var(--gold2)}
+.ib{min-height:44px;border-radius:999px;border:1px solid var(--line);background:var(--card2);padding:0 14px;letter-spacing:.12em}
+main{max-width:520px;margin:auto;padding:24px 16px;color:var(--mute);font-size:14px}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:54px;border-radius:14px;border:0;background:linear-gradient(180deg,#f2dba3,#c79e4e);color:#1c1508;letter-spacing:.14em;box-shadow:0 6px 20px rgba(214,176,98,.25),inset 0 1px 0 #fff6d8}
+.btn2{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:14px;border:1px solid var(--line);background:var(--card2);letter-spacing:.12em;padding:0 16px}
+.ov{position:fixed;inset:0;z-index:50;background:rgba(3,7,20,.7);display:none;align-items:flex-end;justify-content:center}
+.ov.on{display:flex}
+.sheet{width:100%;max-width:520px;max-height:92vh;overflow:auto;background:linear-gradient(180deg,#132b59,#0c1a3d);border:1px solid var(--line);border-radius:22px 22px 0 0;padding:22px 20px calc(22px + env(safe-area-inset-bottom));box-shadow:inset 0 0 0 4px #0f2149,inset 0 0 0 5px rgba(214,176,98,.22)}
+@media(min-width:700px){.ov{align-items:center}.sheet{border-radius:22px}}
+.sheet .x{float:right;background:none;border:0;min-width:44px;min-height:44px;font-size:22px;color:var(--mute);margin:-10px -10px 0 0}
+.sheet h3{font-size:19px;color:var(--gold2);margin-bottom:6px}
+.car{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin:0 -20px}
+.car::-webkit-scrollbar{display:none}
+.slide{flex:0 0 100%;scroll-snap-align:center;padding:0 20px;display:grid;gap:10px}
+.slide .pic{aspect-ratio:4/3;border-radius:999px 999px 14px 14px;padding:4px;background:linear-gradient(180deg,var(--gold2),#9c7630)}
+.slide .pic img{width:100%;height:100%;object-fit:cover;border-radius:999px 999px 11px 11px;display:block}
+.slide .stp{font-family:Inter;font-size:13px;color:var(--gold)}
+.dotsR{display:flex;justify-content:center;gap:8px;margin:14px 0}
+.dotsR button{width:10px;height:10px;border-radius:50%;border:1px solid var(--gold);background:none;padding:0}
+.dotsR button[aria-current=true]{background:var(--gold)}
+.duo{display:grid;grid-template-columns:1fr 1.4fr;gap:10px}
+</style>
+</head>
+<body>
+<header><div class="hd"><span class="logo">UN</span><button class="ib" id="helpBtn">使い方</button></div></header>
+<main>オンボーディング画像の修正案です。「使い方」を押すと、もう一度ひらきます。</main>
+
+<div class="ov" id="mIntro" role="dialog" aria-modal="true" aria-label="使い方">
+  <div class="sheet">
+    <button class="x" data-close aria-label="閉じる">×</button>
+    <div style="clear:both"></div>
+    <div class="car" id="car" tabindex="-1"></div>
+    <div class="dotsR" id="carDots"></div>
+    <div class="duo"><button class="btn2" id="carSkip">スキップ</button><button class="btn" id="carNext">次へ</button></div>
+  </div>
+</div>
+
+<script>
+{
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const STEPS=[['intro1.svg','給料日に分ける','税金と貯蓄を先に取り分けます','手取りを3つの封筒に分けた図'],['receipt.svg','レシートを撮る','写真1枚で金額とお店を読み取ります','レシート'],['intro3.svg','今日の分だけ使う','残りの生活費を1日ずつに分けて見せます','今日使っていいお金が大きく出ている画面']];
+const car=$('#car');
+car.innerHTML=STEPS.map(([img,t,d,alt],i)=>`<div class="slide"><div class="pic"><img src="img/${img}" alt="${alt}"></div><span class="stp">${i+1} / ${STEPS.length}</span><h3>${t}</h3><div class="mute">${d}</div></div>`).join('');
+$('#carDots').innerHTML=STEPS.map((_,i)=>`<button aria-label="${i+1}枚目"></button>`).join('');
+let cur=0;
+const ov=$('#mIntro');
+function slideTo(i){i=Math.max(0,Math.min(STEPS.length-1,i)); car.scrollTo({left:i*car.clientWidth,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
+function syncDots(){cur=Math.round(car.scrollLeft/Math.max(1,car.clientWidth)); $$('#carDots button').forEach((b,i)=>b.setAttribute('aria-current',i===cur)); $('#carNext').textContent=cur===STEPS.length-1?'はじめる':'次へ'}
+function open(){ov.classList.add('on'); car.scrollLeft=0; syncDots(); setTimeout(()=>$('#carNext').focus(),50)}
+function close(){ov.classList.remove('on')}
+car.addEventListener('scroll',()=>requestAnimationFrame(syncDots));
+$$('#carDots button').forEach((b,i)=>b.addEventListener('click',()=>slideTo(i)));
+$('#carNext').addEventListener('click',()=>cur===STEPS.length-1?close():slideTo(cur+1));
+$('#carSkip').addEventListener('click',close);
+ov.addEventListener('click',e=>{if(e.target===ov||e.target.closest('[data-close]')) close()});
+document.addEventListener('keydown',e=>{if(!ov.classList.contains('on'))return; if(e.key==='Escape')close(); if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault(); slideTo(cur+(e.key==='ArrowRight'?1:-1))}});
+$('#helpBtn').addEventListener('click',open);
+open();
+}
+</script>
+</body>
+</html>
