@@ -971,8 +971,13 @@ _PRO_THEME_CSS = """
     /* メニューボタンはSVG背景の細い2本線だけ。疑似要素で描くと
        残留スタイルの回転で×に見える事故があったため、疑似要素は
        content:none で完全に消し、回転し得ない背景画像で描く。
-       ラベル文字は読み上げ用に残し、画面には出さない。 */
-    .st-key-pro_topbar .st-key-pro_menu_toggle button {
+       ラベル文字は読み上げ用に残し、画面には出さない。
+       ボタン共通の白い背景（.stButton > button[kind="secondary"] の
+       background 一括指定、同じ詳細度で後に書かれている）に 2本線の
+       background-image が消され、白い空のボタンになっていたため、
+       [kind] を足して詳細度を上げる（2026-12-21 ONLEE 実機）。 */
+    .st-key-pro_topbar .st-key-pro_menu_toggle button,
+    .st-key-pro_topbar .st-key-pro_menu_toggle button[kind] {
         min-height: 44px !important;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='14' viewBox='0 0 24 14'%3E%3Crect y='2' width='24' height='2' rx='1' fill='%23221E19'/%3E%3Crect y='10' width='24' height='2' rx='1' fill='%23221E19'/%3E%3C/svg%3E") !important;
         background-repeat: no-repeat !important;
