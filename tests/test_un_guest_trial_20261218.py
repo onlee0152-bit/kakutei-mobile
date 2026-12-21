@@ -155,7 +155,7 @@ def test_intro_hides_trial_behind_and_has_a_title():
     assert '<div class="ititle"><img src="img/icon-192.png" alt=""><span>レシー撮る</span>' in pro
     assert "if (id === 'oIntro') document.body.classList.add('intro');" in pro
     assert "if (id === 'oIntro') document.body.classList.remove('intro');" in pro
-    assert "body.intro>header,body.intro>nav,body.intro>main{display:none}" in HTML
+    assert "body.intro>header,body.intro>nav,body.intro>main,body.intro>.cntBar{display:none}" in HTML
     assert '<div class="ititle"><b>UN</b><span>金持ちのキャッシュフロー</span></div>' in HTML
     assert "document.body.classList.toggle('intro',id==='mIntro')" in HTML
     assert "if(o.id==='mIntro') document.body.classList.remove('intro');" in HTML

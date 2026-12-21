@@ -121,8 +121,14 @@ def build_splash_block(meta: dict) -> str:
         # 体験の画面（un_trial / pro_trial）があるときは、その画面が描けて高さが付くまで待つ
         # （先に下の「利用規約」などが出た時点で消すと、体験の画面が出るまで暗い空白が見えた。2026-12-21）
         + "var tr=document.querySelector('iframe[title$=\"un_trial\"],iframe[title$=\"pro_trial\"],iframe[src*=\"un_trial\"],iframe[src*=\"pro_trial\"]');"
-        + "if(tr)return tr.offsetHeight>40||(any&&Date.now()-t0>20000);return any}"
-        + "var iv=setInterval(function(){if(ready()){clearInterval(iv);b.classList.add('ob-out');setTimeout(function(){b.remove()},350);return}"
+        # iframe は中身が高さを知らせるまで、ブラウザ既定の高さ（150px）で描かれる。
+        # その間は暗い空白なので、高さが既定より大きくなり、中の画面の読み込みが
+        # 終わるまで待つ（2026-12-21 ONLEE：読み込み中のあとに暗い空白が一瞬はさまった）。
+        + "if(tr){var ok=false;try{var dd=tr.contentDocument;ok=!dd||dd.readyState==='complete'}catch(e){ok=true}"
+        + "return (tr.offsetHeight>160&&ok)||(any&&Date.now()-t0>20000)}return any}"
+        + "var seen=0;"
+        + "var iv=setInterval(function(){if(ready()){if(!seen){seen=Date.now();return}if(Date.now()-seen<300)return;"
+        + "clearInterval(iv);b.classList.add('ob-out');setTimeout(function(){b.remove()},350);return}seen=0;"
         + "if(Date.now()-t0>8000){var s=b.querySelector('.ob-slow');if(s)s.hidden=false}},250)})();</script>"
         + SPLASH_MARKER_END
     )
