@@ -57,7 +57,8 @@ def test_un_payday_sample_and_count():
 
 def test_un_split_adds_up_and_tip_does_not_cover_menu():
     assert "function pcts(vals)" in UN and "pct[i]>=5" in UN
-    assert "const showTip=()=>toast(" in UN
+    assert "const showTip=()=>{$('#cntMsg').textContent=" in UN
+    assert 'id="cntBar"' in UN and UN.index('<nav class="bottom"') < UN.index('id="cntBar"') < UN.index("<main>")
     assert "$('#tip').classList.add('on')" not in UN
 
 
@@ -91,6 +92,14 @@ def test_boot_splash_waits_for_trial_screen():
     # 体験の画面より先に下の「利用規約」が出た時点で消えていたため、体験の画面に高さが付くまで待つ。
     un = p.patch_html(FIXTURE, p.meta_for("un_cashflow.py"))
     assert 'iframe[src*=\\"un_trial\\"]' in un or 'iframe[src*="un_trial"]' in un
-    assert "tr.offsetHeight>40" in un
+    assert "tr.offsetHeight>160" in un  # iframe の既定の高さ（150px）では消さない
+    assert "readyState==='complete'" in un
     assert "Date.now()-t0>20000" in un  # 体験の画面が出ないときも20秒で消して、下の画面を隠し続けない
     assert 'stSpinner' in un
+
+
+def test_un_remaining_count_shows_every_open():
+    # 2026-12-21 ONLEE：体験を開くたびに残りの回数を約3秒出す（使い方が出るときは閉じたあと）
+    assert "else setTimeout(showTip,1200);" in UN
+    assert "function introDone(){ if(!introShown){introShown=true; ss.set(); setTimeout(showTip,400)} }" in UN
+    assert "cbT=setTimeout(()=>{$('#cntBar').hidden=true; fit()},3200)" in UN
