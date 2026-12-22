@@ -51,7 +51,7 @@ def test_pro_back_and_close():
 
 def test_un_rules_and_order():
     assert "const RULES=" in UN and "写真1枚で1回" in UN and "このブラウザの中だけ" in UN
-    assert "サンプル・手入力・給料日の配分は、回数を使いません" in UN
+    assert "サンプル・手入力・給料日の配分は何度でも" in UN
     assert UN.index("'intro-envelopes.svg','まず給料日に分ける'") < UN.index("'intro-receipt.svg','レシートを記録する'")
     assert "「はじめる」を押すと、この配分から始まります" in UN
     assert (ROOT / "components" / "un_trial" / "img" / "intro-envelopes.svg").exists()

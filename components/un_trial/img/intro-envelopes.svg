@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" font-family="'Hiragino Sans','Noto Sans JP',system-ui,sans-serif">
   <!-- 1枚目：給料日に、手取りを3つの封筒に分ける（数字はサンプル） -->
   <rect width="400" height="300" fill="#0d1d42"/>
-  <text x="200" y="62" text-anchor="middle" font-size="12" fill="#b9ae94" letter-spacing="2">手取り</text>
+  <text x="200" y="62" text-anchor="middle" font-size="13" fill="#ddd3bd" letter-spacing="2">手取り</text>
   <text x="200" y="88" text-anchor="middle" font-size="24" fill="#f3ecda" font-family="Inter,system-ui,sans-serif" font-weight="600">¥240,000</text>
   <g fill="none" stroke="#d6b062" stroke-width="1.4" stroke-linecap="round" opacity=".8">
     <path d="M200 98v14M78 112h244M78 112v14M200 112v14M322 112v14"/>
@@ -30,5 +30,5 @@
       <text x="322" y="246">¥78,000</text>
     </g>
   </g>
-  <text x="200" y="278" text-anchor="middle" font-size="11" fill="#8c8471">サンプルの数字です</text>
+  <text x="200" y="278" text-anchor="middle" font-size="13" fill="#d9cfb8">サンプルの数字です</text>
 </svg>
