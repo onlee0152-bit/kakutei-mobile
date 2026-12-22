@@ -4024,6 +4024,18 @@ def _guest_trial_edit(idx, record) -> None:
             target[col] = str(value or "")[:200]
 
 
+def _pro_trial_start_guide() -> None:
+    """体験に入るたびに、使い方を 1/4 から開かせる（2026-12-23 ONLEE）。
+
+    ?trial=1 で入ったときと、入口の「登録なしでまず体験する」を押したときに
+    数を 1 つ進める。画面はこの数が変わったら、前にどこまで見たかに関係なく
+    使い方を 1 枚目から開く。
+    """
+    st.session_state["_pro_trial_guide_open"] = (
+        int(st.session_state.get("_pro_trial_guide_open", 0)) + 1
+    )
+
+
 def _guest_trial_apply_browser_reads(value) -> None:
     """ブラウザに残っている体験の読み取り回数を、この画面の回数に反映する。
 
@@ -4188,6 +4200,7 @@ def _render_pro_guest_demo() -> None:
         rows=_guest_trial_rows_for_screen(rows),
         rev=int(st.session_state.get("_pro_trial_rev", 0)),
         reads=int(st.session_state.get("_pro_guest_reads", 0)),
+        guide=int(st.session_state.get("_pro_trial_guide_open", 0)),
         limit=GUEST_OWN_READ_LIMIT,
         free_limit=FREE_MONTHLY_LIMIT,
         categories=list(ACCOUNT_CATEGORIES),
@@ -4215,6 +4228,7 @@ def render_free_entry() -> None:
     if st.query_params.get("trial") == "1" and not st.session_state.get("_pro_trial_link_done"):
         st.session_state["_pro_trial_link_done"] = True
         st.session_state["_pro_entry_view"] = "guest"
+        _pro_trial_start_guide()
     # 入口は縦型メインロゴを大きく置く（スペース上きつければ横型へ）。
     # ロゴが読めない場合は文字タイトルをロゴの代わりに置く。
     _entry_logo = _pro_logo_html("vertical", "pro-logo-vertical", "")
@@ -4362,6 +4376,7 @@ def render_free_entry() -> None:
             ):
                 st.session_state.pop("pro_gate_login_form_reset_toggle", None)
                 st.session_state["_pro_entry_view"] = "guest"
+                _pro_trial_start_guide()
                 st.session_state["_pro_guest_clicks"] = 0
                 st.session_state.pop("_pro_guest_record", None)
                 st.session_state.pop("_pro_guest_source", None)
