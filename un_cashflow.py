@@ -1441,6 +1441,23 @@ _UN_THEME_CSS = """
         color: var(--text-main) !important;
         box-shadow: none !important;
     }
+    /* お問い合わせ行は、ほかのメニュー行と同じ見た目にする */
+    .st-key-un_menu .st-key-un_menu_contact [data-testid="stLinkButton"] a {
+        min-height: 3.35rem !important;
+        border-radius: 14px !important;
+        font-size: 1rem !important;
+        justify-content: flex-start;
+        text-align: left;
+        margin-bottom: 0.35rem;
+        background: var(--bg-card) !important;
+        border: 1px solid rgba(200, 169, 107, 0.30) !important;
+        color: var(--text-main) !important;
+        box-shadow: none !important;
+        text-decoration: none !important;
+    }
+    .st-key-un_menu .st-key-un_menu_contact [data-testid="stLinkButton"] a p {
+        color: var(--text-main) !important;
+    }
     /* いまいるセクションの行だけゴールドで示す */
     .st-key-un_menu [data-testid="stButton"] button[kind="primary"],
     .st-key-un_menu [data-testid="stBaseButton-primary"] {
@@ -1614,6 +1631,9 @@ st.markdown(
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
 # 単体版のレシー撮る（無料 10 件）。Secrets の PRO_APP_URL で差し替え可。
 DEFAULT_PRO_APP_URL = "https://reshitoru.onrender.com/"
+# お問い合わせ先（2026-12-22 ONLEE）。メニュー・最初の画面・体験の最後のカードに出す。
+UN_CONTACT_EMAIL = "un@onleeone.com"
+UN_CONTACT_MAILTO = "mailto:" + UN_CONTACT_EMAIL + "?subject=" + urllib.parse.quote("UN お問い合わせ")
 # 明細の「出所」表示。どこから入ったお金・経費かを一目で分かるようにする。
 SOURCE_LABELS = {
     "kakutei_pro": "レシー撮る",
@@ -4297,6 +4317,7 @@ if not st.session_state["user_email"] or not st.session_state["access_token"]:
                   except Exception as exc:
                       st.error(f"送信できませんでした：{auth_error_hint(exc)}")
     # 規約だけはログイン前でも開けるよう最小限残す。
+    st.caption(f"お問い合わせ：[{UN_CONTACT_EMAIL}]({UN_CONTACT_MAILTO})")
     with st.expander("利用規約・プライバシー・解約条件"):
         st.markdown(legal_markdown())
     st.stop()
@@ -4915,6 +4936,9 @@ if st.session_state.get("un_menu_open"):
                 on_click=_un_nav_to,
                 args=(_label,),
             )
+        # お問い合わせ（2026-12-22 ONLEE）：押すとメールが開く。
+        with st.container(key="un_menu_contact"):
+            st.link_button("お問い合わせ", UN_CONTACT_MAILTO, width="stretch")
 
 
 # 下部メニューボタン（旧・下タブ）：ドロワーと併存。4つを常時置く。

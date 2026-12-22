@@ -809,6 +809,17 @@ _PRO_THEME_CSS = """
         color: #221E19 !important;
         box-shadow: none;
     }
+    /* お問い合わせ行は、ほかのメニュー行（ボタン）と同じ見た目にする */
+    .st-key-pro_menu .st-key-pro_menu_contact [data-testid="stLinkButton"] a {
+        font-size: 1rem;
+        font-weight: 400;
+        margin-bottom: 0.35rem;
+        border: 1px solid #E3DCCE !important;
+    }
+    .st-key-pro_menu .st-key-pro_menu_contact [data-testid="stLinkButton"] a p,
+    .st-key-pro_menu .st-key-pro_menu_contact [data-testid="stLinkButton"] a span {
+        font-weight: 400;
+    }
     .st-key-pro_menu [data-testid="stLinkButton"] a p,
     .st-key-pro_menu [data-testid="stLinkButton"] a span {
         color: #221E19 !important;
@@ -1488,6 +1499,9 @@ WARN_LIMIT_WITH_IMAGES = 150
 DEFAULT_UN_APP_URL = "https://un-cashflow.onrender.com/"
 # このアプリ自身の URL（確認メールの戻り先）。Secrets の PRO_APP_URL で差し替え可。
 DEFAULT_PRO_APP_URL = "https://reshitoru.onrender.com"
+# お問い合わせ先（2026-12-22 ONLEE）。メニュー・最初の画面・体験の最後のカードに出す。
+PRO_CONTACT_EMAIL = "reshitoru@onleeone.com"
+PRO_CONTACT_MAILTO = "mailto:" + PRO_CONTACT_EMAIL + "?subject=" + urllib.parse.quote("レシー撮る お問い合わせ")
 # 無料お試しで登録したメールアドレスを覚えておく Cookie（30日）。
 # これがないと、画面を更新するたびに登録をやり直すことになる。
 FREE_COOKIE = "pro_free"
@@ -4315,6 +4329,7 @@ def render_free_entry() -> None:
             render_member_login_form("pro_gate_login_form", prefill_email=saved_free_email)
 
     # 最初の画面はここまで。規約だけはログイン前でも開けるよう最小限残す。
+    st.caption(f"お問い合わせ：[{PRO_CONTACT_EMAIL}]({PRO_CONTACT_MAILTO})")
     render_legal_toggle("pro_legal_entry")
 
 
@@ -5160,6 +5175,9 @@ if st.session_state.get("pro_menu_open"):
             st.session_state["pro_section"] = "account"
             st.session_state["pro_menu_open"] = False
             st.rerun()
+        # お問い合わせ（2026-12-22 ONLEE）：押すとメールが開く。
+        with st.container(key="pro_menu_contact"):
+            st.link_button("お問い合わせ", PRO_CONTACT_MAILTO, width="stretch")
         # UN（金持ちのキャッシュフロー）の案内はアカウント設定画面ではなく、
         # ドロワーの一番下に置く（margin-top:auto で最下部に寄せる）。
         with st.container(key="pro_menu_un"):
