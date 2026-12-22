@@ -126,11 +126,15 @@ body.intro #app{display:none}
 .rules{background:var(--tint);border-radius:20px;padding:18px 18px 16px;display:grid;gap:10px;align-content:center}
 /* 表や画面の図は切らずに全体を見せる（2026-12-19 ONLEE：390px で表の右端が切れていた） */
 .slide img.fit{object-fit:contain;background:var(--warm)}
+/* 使い方の写真（2026-12-21 ONLEE：1月の本アプリ用に用意した写真を前の3枚に） */
+.slide img.photo{aspect-ratio:1082/917}
 .rules h3{font-size:21px;margin:0}
 .rules ul{margin:0;padding:0;list-style:none;display:grid;gap:8px}
 .rules li{position:relative;padding-left:18px;font-size:14px;line-height:1.7}
 .rules li::before{content:"";position:absolute;left:2px;top:.72em;width:7px;height:7px;border-radius:50%;background:var(--teal)}
 .rules b{font-weight:500;color:var(--navy)}
+.rules .contact{margin:2px 0 0;font-size:13px;color:var(--sub)}
+.rules .contact .addr{color:var(--navy);user-select:all;-webkit-user-select:all}
 
 .tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 @media(min-width:560px){.tabs{grid-template-columns:repeat(4,minmax(0,1fr))}}
@@ -234,10 +238,10 @@ body.intro #app{display:none}
   <div class="ititle"><img src="img/icon-192.png" alt=""><span>レシー撮る</span><button class="x" data-close aria-label="使い方を閉じる"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="sheet">
     <div class="car" id="car">
-      <div class="slide"><div class="rules"><div class="st"><span class="n">1</span> / <span class="n">4</span></div><h3>登録なしの体験について</h3><ul><li>自分のレシートの読み取りは<b><span class="n" id="rLimit">3</span>回まで</b>です。撮影・写真・PDFの1枚で1回使います（読み取れなかったときも1回）</li><li>サンプルは何度でも試せて、回数を使いません</li><li>読み取った内容は<b>保存されません</b>。画面を閉じると消えます</li><li>CSV（明細・freee・マネーフォワード・弥生）は、体験でも書き出せます</li><li><span class="n" id="rLimit2">3</span>回を使ったら、続きは無料の会員登録（月<span class="n" id="rFree">30</span>件まで）で使えます</li></ul></div></div>
-      <div class="slide"><img src="img/step1.jpg" alt="スマホでレシートを撮影している手元"><div><div class="st"><span class="n">2</span> / <span class="n">4</span></div><h3>撮る・選ぶ</h3><p>カメラで撮るか、写真・PDFを選びます。撮影にはカメラの使用の許可が必要です</p></div></div>
-      <div class="slide"><img class="fit" src="img/step2.svg" alt="読み取り結果の画面"><div><div class="st"><span class="n">3</span> / <span class="n">4</span></div><h3>読み取って、確かめる</h3><p>日付・店名・金額・消費税・勘定科目が自動で入ります。間違うことがあるので、結果の画面で確かめて直してください</p></div></div>
-      <div class="slide"><img class="fit" src="img/step3.svg" alt="会計ソフト用の表"><div><div class="st"><span class="n">4</span> / <span class="n">4</span></div><h3>会計ソフトへ</h3><p>freee・マネーフォワード・弥生に対応</p></div></div>
+      <div class="slide"><img class="photo" src="img/intro1.jpg" alt="スマホでレシートを撮影している手元"><div><div class="st"><span class="n">1</span> / <span class="n">4</span></div><h3>撮る・選ぶ</h3><p>カメラで撮るか、写真・PDFを選びます。撮影にはカメラの使用の許可が必要です</p></div></div>
+      <div class="slide"><img class="photo" src="img/intro2.jpg" alt="スマホで読み取り結果を見ている人"><div><div class="st"><span class="n">2</span> / <span class="n">4</span></div><h3>読み取って、確かめる</h3><p>日付・店名・金額・消費税・勘定科目が自動で入ります。間違うことがあるので、結果の画面で確かめて直してください</p></div></div>
+      <div class="slide"><img class="photo" src="img/intro3.jpg" alt="ノートパソコンで経費の表を見ている人とレシート"><div><div class="st"><span class="n">3</span> / <span class="n">4</span></div><h3>会計ソフトへ</h3><p>freee・マネーフォワード・弥生に対応</p></div></div>
+      <div class="slide"><div class="rules"><div class="st"><span class="n">4</span> / <span class="n">4</span></div><h3>体験について</h3><ul><li>自分のレシートは<b><span class="n" id="rLimit">3</span>回まで</b>（1枚で1回。読み取れなかったときも1回）。サンプルは何度でも</li><li>読み取った内容は<b>保存されません</b>。CSVは書き出せます</li><li><span class="n" id="rLimit2">3</span>回のあとは、無料の会員登録で月<span class="n" id="rFree">30</span>件まで</li></ul><p class="contact">お問い合わせ：<span class="addr">reshitoru@onleeone.com</span></p></div></div>
     </div>
     <div class="ibar">
       <div class="pdots" id="pdots" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></div>
