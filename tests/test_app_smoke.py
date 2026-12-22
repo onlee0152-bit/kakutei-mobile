@@ -696,12 +696,13 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         self.assertNotIn(
             "アカウント管理・プラン変更 / ログアウト", [e.label for e in at.expander]
         )
-        # UN案内はドロワー（アカウント・設定ボタンの下）にあり、
-        # アカウント・設定セクション自体には置かない
+        # UN案内はレシー撮るを関係者へ先に配る間は出さない（2026-12-22 ONLEE、
+        # SHOW_UN_IN_RESHITORU）。ドロワーにはお問い合わせだけが出る
         next(b for b in at.button if b.label == "メニュー").click().run()
-        self.assertIn(
+        self.assertNotIn(
             "UN | 金持ちのキャッシュフローを開く", [b.label for b in at.link_button]
         )
+        self.assertIn("お問い合わせ", [b.label for b in at.link_button])
         next(b for b in at.button if b.label == "アカウント・設定").click().run()
         self.assertEqual([], list(at.exception))
         self.assertNotIn(
@@ -752,12 +753,12 @@ class KakuteiProSmokeTest(_AppSmokeBase):
         )
         self.assertGreater(toggle_index, topbar_index)
 
-        # UN案内はドロワー（アカウント・設定ボタンの下）にあり、
-        # アカウント・設定セクションはすぐ設定内容が見える
+        # UN案内はレシー撮るを関係者へ先に配る間は出さない（2026-12-22 ONLEE、
+        # SHOW_UN_IN_RESHITORU）。アカウント・設定セクションはすぐ設定内容が見える
         next(b for b in at.button if b.label == "メニュー").click().run()
         text = _ui_text(at)
-        self.assertIn("撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わります", text)
-        self.assertIn("UN | 金持ちのキャッシュフローを開く", [b.label for b in at.link_button])
+        self.assertNotIn("撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わります", text)
+        self.assertNotIn("UN | 金持ちのキャッシュフローを開く", [b.label for b in at.link_button])
         next(b for b in at.button if b.label == "アカウント・設定").click().run()
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
@@ -1747,9 +1748,14 @@ class UploaderLabelCleanupTest(unittest.TestCase):
         for label in (
             "明細（ZIP）を共有・保存",
             "明細CSVを共有・保存",
-            "会計ソフト用CSVを共有・保存",
         ):
             self.assertIn(f'label="{label}"', pro_src, label)
+        # 会計ソフト用は画像同梱に合わせて CSV／ZIP を出し分ける（2026-12-22 ONLEE）
+        for label in (
+            "会計ソフト用CSVを共有・保存",
+            "会計ソフト用CSV（ZIP）を共有・保存",
+        ):
+            self.assertIn(f'"label": "{label}"', pro_src, label)
         un_src = self._source("un_cashflow.py")
         for label in (
             "経費Excelを共有・保存",
@@ -2298,7 +2304,8 @@ class UnReferralTrialTest(_AppSmokeBase):
         )
         self.assertEqual([], list(at.exception))
         self.assertIn("un-hero-score-value", _ui_text(at))
-        _open_un_section(at, "友達紹介")
+        # 友達紹介はドロワーの独立行から「アカウント・設定」の中へ移った（#45）
+        _open_un_section(at, "アカウント・設定")
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
         self.assertIn("無料体験中：残り", text)
@@ -2359,7 +2366,8 @@ class UnReferralTrialTest(_AppSmokeBase):
             [{"p_code": "K7QM2345", "p_app": "un"}], _STATE["claims"]
         )
         self.assertEqual([], _STATE["confirms"])
-        _open_un_section(at, "友達紹介")
+        # 友達紹介はドロワーの独立行から「アカウント・設定」の中へ移った（#45）
+        _open_un_section(at, "アカウント・設定")
         self.assertIn("お支払い方法の登録で", _ui_text(at))
 
 
@@ -2588,3 +2596,273 @@ class EmailConfirmationGateTest(_AppSmokeBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProJournalZipTest(_AppSmokeBase):
+    """会計ソフト用CSVも「画像同梱」に従う（2026-12-22 ONLEE）。
+
+    オン：会計ソフト用CSV＋receipts/ の画像を1つの ZIP。オフ：CSV 1つ。
+    freee・マネーフォワード・弥生、画像あり・なし、0件・1件・複数件で
+    実際の出力画面を動かし、出来たファイルを開いて中身を確かめる。
+    """
+
+    FORMATS = ("freee", "mf", "yayoi")
+
+    @staticmethod
+    def _rec(day, store, amount, image=""):
+        return {
+            "日付": f"2026-12-{day:02d}", "取引先・店名": store, "勘定科目": "消耗品費",
+            "税込金額": amount, "税率(%)": "10", "消費税額": "", "インボイス番号": "",
+            "支払方法": "現金", "摘要・品目": "", "画像ファイル名": image,
+        }
+
+    def _export(self, records, keep_images, saved_images, fmt):
+        at = self.run_app(
+            "kakutei_pro.py",
+            {
+                "records": copy.deepcopy(records),
+                **CONFIRMED_FREE_PRO_SESSION,
+                "keep_images": keep_images,
+                "saved_images": dict(saved_images),
+            },
+        )
+        self.assertEqual([], list(at.exception))
+        next(b for b in at.button if b.label == "出力").click().run()
+        self.assertEqual([], list(at.exception))
+        if fmt != at.session_state["journal_csv_format"]:
+            at.radio(key="journal_csv_format").set_value(fmt).run()
+            self.assertEqual([], list(at.exception))
+        return at, at.session_state["_journal_export_cache"]
+
+    def _check(self, records, keep_images, saved_images, fmt, want_zip, want_images):
+        from un_receipt import build_journal_csv, JOURNAL_CSV_FORMATS
+        at, exp = self._export(records, keep_images, saved_images, fmt)
+        suffix = JOURNAL_CSV_FORMATS[fmt][1]
+        expected_csv = build_journal_csv(copy.deepcopy(records), fmt)
+        self.assertEqual(want_zip, exp["is_zip"])
+        if want_zip:
+            self.assertEqual("application/zip", exp["mime"])
+            self.assertTrue(exp["name"].startswith(f"shiwake_{suffix}_") and exp["name"].endswith(".zip"))
+            self.assertEqual("会計ソフト用CSV（ZIP）を共有・保存", exp["label"])
+            with zipfile.ZipFile(io.BytesIO(exp["bytes"])) as zf:
+                names = zf.namelist()
+                csvs = [n for n in names if n.endswith(".csv")]
+                self.assertEqual(1, len(csvs), names)
+                self.assertTrue(csvs[0].startswith(f"shiwake_{suffix}_"))
+                self.assertEqual(expected_csv, zf.read(csvs[0]))
+                imgs = sorted(n[len("receipts/"):] for n in names if n.startswith("receipts/"))
+                self.assertEqual(sorted(want_images), imgs)
+                for n in imgs:
+                    self.assertEqual(saved_images[n], zf.read("receipts/" + n))
+                self.assertEqual(1 + len(want_images), len(names))
+        else:
+            self.assertEqual("text/csv", exp["mime"])
+            self.assertTrue(exp["name"].startswith(f"shiwake_{suffix}_") and exp["name"].endswith(".csv"))
+            self.assertEqual("会計ソフト用CSVを共有・保存", exp["label"])
+            self.assertEqual(expected_csv, exp["bytes"])
+        # 行の数と列の数（freee・MF は見出し1行、弥生は見出しなし25項目）
+        text = expected_csv.decode("cp932")
+        rows = [r for r in csv.reader(io.StringIO(text)) if r]
+        n = len(records)
+        if fmt == "yayoi":
+            self.assertEqual(n, len(rows))
+            self.assertTrue(all(len(r) == 25 for r in rows))
+        else:
+            self.assertEqual(n + 1, len(rows))
+            self.assertTrue(all(len(r) == len(rows[0]) for r in rows))
+        if fmt == "freee":
+            self.assertEqual("[表題行]", rows[0][0])
+            self.assertTrue(all(r[0] == "[明細行]" for r in rows[1:]))
+        # 明細の ZIP（上のボタン）は今までどおり
+        if want_zip:
+            self.assertTrue(at.session_state["zip_bytes"])
+        return exp
+
+    # --- PDF は画像同梱の対象外（2026-12-22 ONLEE） ---------------------
+
+    @staticmethod
+    def _load_pro_functions(*names):
+        """kakutei_pro.py から関数だけを取り出して、偽の画面状態で動かす。"""
+        import ast
+        import types
+        import un_common
+        import un_receipt
+        src = (REPO / "kakutei_pro.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+        assert len(nodes) == len(names), [n.name for n in nodes]
+        ns = {}
+        ns.update(vars(un_common))
+        ns.update(vars(un_receipt))
+        state = {}
+        calls = {"monthly": 0}
+        ns.update({
+            "st": types.SimpleNamespace(session_state=state),
+            "datetime": __import__("datetime").datetime,
+            "timezone": __import__("datetime").timezone,
+            "remember_monthly_use": lambda n: calls.__setitem__("monthly", calls["monthly"] + n),
+            "maybe_confirm_referral": lambda: None,
+        })
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), "kakutei_pro.py", "exec"), ns)
+        return ns, state, calls
+
+    def _register(self, keep_images, preps):
+        ns, state, calls = self._load_pro_functions("_register_prepared", "_is_pdf_name")
+        state.update({
+            "records": [], "processed_hashes": set(), "saved_images": {},
+            "keep_images": keep_images, "export_dirty": False,
+        })
+        rows = []
+        for i, (ext, payload) in enumerate(preps, start=1):
+            parsed = {"date": f"2026-12-{i:02d}", "store": f"店{i}", "amount": 100 * i}
+            prep = {"ext": ext, "payload_bytes": payload, "digest": f"d{i}"}
+            rows.append(ns["_register_prepared"](prep, parsed))
+        return state, rows, calls
+
+    def test_pdf_receipt_is_registered_but_not_bundled(self):
+        state, rows, calls = self._register(True, [("pdf", b"%PDF-1.4 a"), ("jpg", b"\xff\xd8jpg")])
+        self.assertEqual(2, len(state["records"]))
+        self.assertEqual(2, calls["monthly"])
+        self.assertEqual("", state["records"][0]["画像ファイル名"])
+        self.assertTrue(state["records"][1]["画像ファイル名"].endswith("_002.jpg"))
+        self.assertEqual([state["records"][1]["画像ファイル名"]], list(state["saved_images"]))
+        self.assertFalse(any(n.endswith(".pdf") for n in state["saved_images"]))
+
+    def test_pdf_only_with_bundle_on_saves_no_image(self):
+        state, rows, _calls = self._register(True, [("pdf", b"%PDF a"), ("pdf", b"%PDF b")])
+        self.assertEqual(2, len(state["records"]))
+        self.assertEqual({}, state["saved_images"])
+        self.assertTrue(all(r["画像ファイル名"] == "" for r in state["records"]))
+
+    def test_photos_still_bundled_heic_png_jpg(self):
+        state, _rows, _calls = self._register(
+            True, [("jpg", b"j"), ("png", b"p"), ("heic", b"h")]
+        )
+        self.assertEqual(3, len(state["saved_images"]))
+        self.assertEqual(
+            ["jpg", "png", "heic"],
+            [r["画像ファイル名"].rsplit(".", 1)[1] for r in state["records"]],
+        )
+
+    def test_bundle_off_saves_nothing_for_pdf_or_photo(self):
+        state, _rows, _calls = self._register(False, [("pdf", b"%PDF"), ("jpg", b"j")])
+        self.assertEqual({}, state["saved_images"])
+        self.assertTrue(all(r["画像ファイル名"] == "" for r in state["records"]))
+
+    def test_old_pdf_entry_is_left_out_of_both_zips(self):
+        # 以前の画面状態に PDF が残っていても、どちらの ZIP にも入れない
+        recs = [self._rec(1, "PDF店", "1000", "20261201_001.pdf"),
+                self._rec(2, "写真店", "2000", "20261202_002.jpg")]
+        imgs = {"20261201_001.pdf": b"%PDF-1.4", "20261202_002.jpg": b"\xff\xd8jpg"}
+        for fmt in self.FORMATS:
+            with self.subTest(fmt=fmt):
+                at = self._check(recs, True, imgs, fmt, True, ["20261202_002.jpg"])
+        at, _exp = self._export(recs, True, imgs, "freee")
+        with zipfile.ZipFile(io.BytesIO(at.session_state["zip_bytes"])) as zf:
+            names = zf.namelist()
+        self.assertIn("receipts/20261202_002.jpg", names)
+        self.assertFalse(any(n.endswith(".pdf") for n in names), names)
+
+    def test_old_pdf_only_gives_plain_csv(self):
+        recs = [self._rec(1, "PDF店", "1000", "20261201_001.pdf")]
+        imgs = {"20261201_001.pdf": b"%PDF-1.4"}
+        for fmt in self.FORMATS:
+            with self.subTest(fmt=fmt):
+                self._check(recs, True, imgs, fmt, False, [])
+        at, _exp = self._export(recs, True, imgs, "mf")
+        self.assertFalse(at.session_state["zip_bytes"])
+
+    def test_pdf_note_is_shown_next_to_bundle_toggle(self):
+        at = self.run_app("kakutei_pro.py", {**CONFIRMED_FREE_PRO_SESSION})
+        self.assertEqual([], list(at.exception))
+        toggles = [t for t in at.toggle if t.label.startswith("画像もZIPに同梱する")]
+        if not toggles:
+            self.skipTest("画像同梱の切り替えはこの画面に出ていない")
+        self.assertIn("PDFで選んだレシートはZIPに入りません", toggles[0].help)
+        self.assertTrue(any("PDFで選んだレシートは画像同梱の対象外です" in c.value for c in at.caption))
+
+    def test_trial_zip_leaves_out_pdf(self):
+        ns, _state, _calls = self._load_pro_functions(
+            "_guest_trial_exports", "_guest_trial_file", "_guest_image_name"
+        )
+        ns.update({"io": io, "csv": csv, "zipfile": zipfile, "base64": __import__("base64")})
+        rec = self._rec(3, "体験店", "500")
+        pdf_row = {"record": dict(rec), "image": {"bytes": b"%PDF", "ext": "pdf", "mime": "application/pdf"}}
+        jpg_row = {"record": dict(rec), "image": {"bytes": b"\xff\xd8", "ext": "jpg", "mime": "image/jpeg"}}
+        only_pdf = ns["_guest_trial_exports"]([pdf_row])
+        self.assertNotIn("zip", only_pdf)
+        mixed = ns["_guest_trial_exports"]([pdf_row, jpg_row])
+        data = __import__("base64").b64decode(mixed["zip"]["b64"])
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            imgs = [n for n in zf.namelist() if n.startswith("receipts/")]
+        self.assertEqual(["receipts/20261203_002.jpg"], imgs)
+
+    def test_on_one_receipt_with_photo_each_format(self):
+        recs = [self._rec(1, "文具店", 1200, "20261201_001.jpg")]
+        imgs = {"20261201_001.jpg": b"img-1"}
+        for fmt in self.FORMATS:  # 3回
+            with self.subTest(fmt=fmt):
+                self._check(recs, True, imgs, fmt, True, ["20261201_001.jpg"])
+
+    def test_off_gives_single_csv_each_format(self):
+        recs = [self._rec(1, "文具店", 1200, "")]
+        for fmt in self.FORMATS:  # 3回
+            with self.subTest(fmt=fmt):
+                self._check(recs, False, {}, fmt, False, [])
+
+    def test_on_many_receipts_mixed_photos(self):
+        recs = [
+            self._rec(1, "文具店", 1200, "20261201_001.jpg"),
+            self._rec(2, "タクシー", 3000, ""),
+            self._rec(3, "カフェ", 680, "20261203_003.png"),
+            self._rec(4, "書店", 2420, "20261204_004.jpg"),
+            self._rec(5, "駐車場", 500, ""),
+        ]
+        imgs = {
+            "20261201_001.jpg": b"img-1",
+            "20261203_003.png": b"img-3",
+            "20261204_004.jpg": b"img-4",
+        }
+        for fmt in self.FORMATS:  # 3回
+            with self.subTest(fmt=fmt):
+                self._check(recs, True, imgs, fmt, True,
+                            ["20261201_001.jpg", "20261203_003.png", "20261204_004.jpg"])
+
+    def test_on_but_no_photos_gives_csv(self):
+        recs = [self._rec(1, "文具店", 1200, ""), self._rec(2, "タクシー", 3000, "")]
+        self._check(recs, True, {}, "freee", False, [])
+
+    def test_photo_of_deleted_row_is_left_out(self):
+        recs = [self._rec(1, "文具店", 1200, "20261201_001.jpg")]
+        imgs = {"20261201_001.jpg": b"img-1", "20261202_002.jpg": b"old"}
+        self._check(recs, True, imgs, "mf", True, ["20261201_001.jpg"])
+
+    def test_off_many_receipts_yayoi(self):
+        recs = [self._rec(d, f"店{d}", 100 * d) for d in range(1, 8)]
+        self._check(recs, False, {}, "yayoi", False, [])
+
+    def test_switching_format_rebuilds(self):
+        recs = [self._rec(1, "文具店", 1200, "20261201_001.jpg")]
+        imgs = {"20261201_001.jpg": b"img-1"}
+        at, exp = self._export(recs, True, imgs, "freee")
+        self.assertTrue(exp["name"].startswith("shiwake_freee_"))
+        at.radio(key="journal_csv_format").set_value("yayoi").run()
+        self.assertEqual([], list(at.exception))
+        exp2 = at.session_state["_journal_export_cache"]
+        self.assertTrue(exp2["name"].startswith("shiwake_yayoi_") and exp2["is_zip"])
+
+    def test_zero_receipts(self):
+        at = self.run_app(
+            "kakutei_pro.py",
+            {"records": [], **CONFIRMED_FREE_PRO_SESSION, "keep_images": True,
+             "saved_images": {"20261202_002.jpg": b"old"}},
+        )
+        self.assertEqual([], list(at.exception))
+        export = [b for b in at.button if b.label == "出力"]
+        if export:
+            export[0].click().run()
+            self.assertEqual([], list(at.exception))
+        exp = at.session_state["_journal_export_cache"] if "_journal_export_cache" in at.session_state else None
+        if exp is not None:
+            # 明細が0件なら、残っていた画像は入れず CSV 1つ
+            self.assertFalse(exp["is_zip"])
