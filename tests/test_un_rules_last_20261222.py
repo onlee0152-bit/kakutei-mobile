@@ -27,3 +27,11 @@ def test_rules_are_three_short_lines():
     assert rules.count("<li>") == 3
     assert "写真1枚で1回" in rules and "このブラウザの中だけ" in rules and "写真は残りません" in rules
     assert "ログインか新規会員登録" in rules
+
+
+def test_fonts_for_hidden_screen_load_while_guide_is_open():
+    boot = UN[UN.index("/* ---------- boot ---------- */"):]
+    load = boot.index("document.fonts.load(")
+    assert load < boot.index("if(!introShown){open('mIntro')")
+    assert "document.body.textContent" in boot
+    assert "['300','400','500']" in boot and '"Noto Sans JP"' in boot
