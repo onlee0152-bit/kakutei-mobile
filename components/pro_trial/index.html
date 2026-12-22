@@ -439,11 +439,25 @@ var LAST = car.children.length - 1;
 /* 1枚目は「スキップ」、2枚目からは前の説明へ戻る「戻る」。最後は「戻る」と「はじめる」（2026-12-19 ONLEE） */
 function introUI() { var i = slideNo(); [].forEach.call($('pdots').children, function (d, k) { d.classList.toggle('on', k === i); }); $('next').textContent = i >= LAST ? 'はじめる' : '次へ'; $('skip').textContent = i === 0 ? 'スキップ' : '戻る'; }
 car.addEventListener('scroll', introUI, {passive: true});
-function openIntro() { open('oIntro'); car.scrollTo({left: 0}); introUI(); }
-function closeIntro() { close('oIntro'); try { sessionStorage.setItem('reshi-intro', '1'); } catch (e) {} }
+/* 使い方はいつも 1/4 から（2026-12-23 ONLEE：入り直しても 3/4 から開くことがあった）。
+   開いた直後は画面の幅が決まっていないことがあり、ブラウザが前の位置や別のカードに
+   合わせ直すため、さわるまでは 1 枚目に戻し続ける。 */
+var introHold = false;
+function toFirst() { car.style.scrollBehavior = 'auto'; car.scrollLeft = 0; car.style.scrollBehavior = ''; introUI(); }
+function holdFirst() {
+  introHold = true; toFirst();
+  var n = 0;
+  (function again() { if (!introHold || n++ > 40) return; if (car.scrollLeft !== 0) toFirst(); requestAnimationFrame(again); })();
+  [80, 200, 400, 800, 1500].forEach(function (ms) { setTimeout(function () { if (introHold && car.scrollLeft !== 0) toFirst(); }, ms); });
+}
+function releaseFirst() { introHold = false; }
+['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach(function (t) { car.addEventListener(t, releaseFirst, {passive: true}); });
+if (window.ResizeObserver) new ResizeObserver(function () { if (introHold) toFirst(); }).observe(car);
+function openIntro() { open('oIntro'); holdFirst(); }
+function closeIntro() { releaseFirst(); close('oIntro'); }
 /* 最後の「はじめる」は、体験の最初の画面（撮影・サンプル）へ戻す（2026-12-18 ONLEE） */
-$('next').onclick = function () { var i = slideNo(); if (i >= LAST) { closeIntro(); if (!S.pending) show('home'); return; } car.scrollTo({left: (i + 1) * car.clientWidth, behavior: 'smooth'}); };
-$('skip').onclick = function () { var i = slideNo(); if (i === 0) return closeIntro(); car.scrollTo({left: (i - 1) * car.clientWidth, behavior: 'smooth'}); };
+$('next').onclick = function () { releaseFirst(); var i = slideNo(); if (i >= LAST) { closeIntro(); if (!S.pending) show('home'); return; } car.scrollTo({left: (i + 1) * car.clientWidth, behavior: 'smooth'}); };
+$('skip').onclick = function () { releaseFirst(); var i = slideNo(); if (i === 0) return closeIntro(); car.scrollTo({left: (i - 1) * car.clientWidth, behavior: 'smooth'}); };
 $('openIntro').onclick = openIntro;
 $('oIntro').addEventListener('load', function () { var o = $('oIntro'); if (!o.classList.contains('hide')) center(o); }, true);
 
@@ -637,7 +651,11 @@ $('copy').onclick = function () {
 };
 
 /* Python から描画の指示が届いたとき */
+var guideSeen = null;
 function onRender(args) {
+  /* 体験に入り直したら（?trial=1・入口の体験ボタン）使い方を 1/4 から開く */
+  if (guideSeen !== null && args.guide !== guideSeen) openIntro();
+  guideSeen = args.guide;
   gotRender = true;
   /* 届くたびに高さも送り直す（先の知らせを取りこぼしても、空白のまま残らないように） */
   lastH = -1;
@@ -685,8 +703,8 @@ function hello() {
 hello();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { lastH = -1; fit(); });
 show('home', true);
-var seen = false; try { seen = sessionStorage.getItem('reshi-intro') === '1'; } catch (e) {}
-if (!seen) openIntro();
+/* 体験の画面を開くたびに、使い方を 1/4 から開く（2026-12-23 ONLEE） */
+openIntro();
 fit();
 })();
 </script>
