@@ -4067,7 +4067,8 @@ def _guest_trial_exports(rows: list) -> dict:
     for num, row in enumerate(rows, start=1):
         record = dict(row["record"])
         image = row.get("image") or {}
-        if image.get("bytes"):
+        # PDF で選んだレシートは画像同梱の対象外（本番と同じ。2026-12-22 ONLEE）。
+        if image.get("bytes") and image.get("ext") != "pdf":
             image_name = _guest_image_name(record, num, image.get("ext") or "jpg")
             record["画像ファイル名"] = image_name
             images.append((image_name, image["bytes"]))
@@ -4598,6 +4599,59 @@ def build_excel_bytes(records: list) -> bytes:
     return out.getvalue()
 
 
+def _is_pdf_name(name: str) -> bool:
+    """PDF のファイル名か（PDF は画像同梱の対象外）。"""
+    return str(name or "").lower().endswith(".pdf")
+
+
+def build_journal_export(
+    records: list, format_key: str, keep_images: bool, saved_images: dict, stamp: str
+) -> dict:
+    """会計ソフト用CSVの保存ファイルを作る（2026-12-22 ONLEE）。
+
+    画像同梱がオンで、明細に紐づく画像があるときは、CSV と receipts/ の
+    レシート画像を1つの ZIP にまとめる（明細の ZIP と同じ考え方）。
+    画像は今の明細の「画像ファイル名」にある分だけ入れる（削除した行の画像は入れない）。
+    それ以外は、これまでどおり CSV 1つ。
+    返り値：bytes / name / mime / label / is_zip
+    """
+    _label, suffix, _builder = JOURNAL_CSV_FORMATS.get(
+        format_key, JOURNAL_CSV_FORMATS["freee"]
+    )
+    csv_bytes = build_journal_csv(records or [], format_key)
+    csv_name = f"shiwake_{suffix}_{stamp}.csv"
+    wanted = [
+        str(rec.get("画像ファイル名") or "")
+        for rec in records or []
+        if isinstance(rec, dict)
+    ]
+    images = [
+        (name, saved_images[name])
+        for name in dict.fromkeys(n for n in wanted if n)
+        if name in (saved_images or {}) and not _is_pdf_name(name)
+    ]
+    if keep_images and images:
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_STORED) as zf:
+            zf.writestr(csv_name, csv_bytes)
+            for name, data in images:
+                zf.writestr(f"receipts/{name}", data)
+        return {
+            "bytes": zbuf.getvalue(),
+            "name": f"shiwake_{suffix}_{stamp}.zip",
+            "mime": "application/zip",
+            "label": "会計ソフト用CSV（ZIP）を共有・保存",
+            "is_zip": True,
+        }
+    return {
+        "bytes": csv_bytes,
+        "name": csv_name,
+        "mime": "text/csv",
+        "label": "会計ソフト用CSVを共有・保存",
+        "is_zip": False,
+    }
+
+
 def rebuild_export_files():
     records = st.session_state["records"]
     signature = records_signature(records)
@@ -4620,7 +4674,9 @@ def rebuild_export_files():
     st.session_state["detail_csv_bytes"] = build_detail_csv(records)
     st.session_state["detail_csv_name"] = f"kakutei_meisai_{stamp}.csv"
 
-    if st.session_state["keep_images"] and st.session_state["saved_images"]:
+    if st.session_state["keep_images"] and any(
+        not _is_pdf_name(name) for name in st.session_state["saved_images"]
+    ):
         zbuf = io.BytesIO()
         with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_STORED) as zf:
             # ZIP の中も CSV に統一（明細＋勘定科目別集計＋画像）。
@@ -4632,6 +4688,8 @@ def rebuild_export_files():
                 f"kakutei_shuukei_{stamp}.csv", build_summary_csv(records)
             )
             for fname, img_bytes in st.session_state["saved_images"].items():
+                if _is_pdf_name(fname):
+                    continue
                 zf.writestr(f"receipts/{fname}", img_bytes)
         st.session_state["zip_bytes"] = zbuf.getvalue()
         st.session_state["zip_name"] = f"kakutei_set_{stamp}.zip"
@@ -4653,8 +4711,9 @@ def render_keep_images_toggle():
         "画像もZIPに同梱する（撮影前にオン）",
         value=st.session_state["keep_images"],
         key="pro_keep_images",
-        help="撮影・選択した画像を ZIP にまとめて保存します。画像は撮影した時点で保持されるため、必要なときは撮影前にオンにしてください。画像はこの画面にだけ保持されます。",
+        help="撮影・選択した画像を、明細と会計ソフト用CSVのそれぞれの ZIP にまとめて保存します。画像は撮影した時点で保持されるため、必要なときは撮影前にオンにしてください。画像はこの画面にだけ保持されます。PDFで選んだレシートはZIPに入りません。",
     )
+    st.caption("PDFで選んだレシートは画像同梱の対象外です（明細とCSVには入ります）。")
     if keep_val != st.session_state["keep_images"]:
         st.session_state["keep_images"] = keep_val
         if not keep_val:
@@ -4740,9 +4799,11 @@ def _register_prepared(prep: dict, parsed: dict) -> dict:
     item = normalize_receipt(parsed)
 
     seq = len(st.session_state["records"]) + 1
+    # PDF で選んだレシートは画像同梱の対象外（ZIP には入れない。2026-12-22 ONLEE）。
+    bundle_image = bool(st.session_state["keep_images"]) and prep["ext"] != "pdf"
     img_filename = (
         f"{item['date'].replace('-', '')}_{seq:03d}.{prep['ext']}"
-        if st.session_state["keep_images"]
+        if bundle_image
         else ""
     )
 
@@ -4780,7 +4841,7 @@ def _register_prepared(prep: dict, parsed: dict) -> dict:
 
     st.session_state["records"].append(row)
     st.session_state["processed_hashes"].add(prep["digest"])
-    if st.session_state["keep_images"]:
+    if bundle_image:
         st.session_state["saved_images"][img_filename] = prep["payload_bytes"]
 
     st.session_state["export_dirty"] = True
@@ -5568,7 +5629,9 @@ if _section == "export":
             "会計ソフト用CSVについて",
             "お使いの会計ソフトを選ぶと、そのソフトの仕訳インポート形式で"
             "「会計ソフト用CSVを共有・保存」から保存できます。相手勘定科目は支払方法から自動で入れています"
-            "（現金→現金／クレジットカード→未払金／振込→普通預金など）。",
+            "（現金→現金／クレジットカード→未払金／振込→普通預金など）。"
+            "画像同梱がオンのときは、CSVとレシート画像（receipts フォルダ）を1つのZIPにまとめます。"
+            "会計ソフトへはZIPの中のCSVを取り込んでください。",
         )
         journal_format = st.radio(
             "会計ソフト",
@@ -5577,19 +5640,31 @@ if _section == "export":
             horizontal=True,
             key="journal_csv_format",
         )
-        journal_label, journal_suffix, _builder = JOURNAL_CSV_FORMATS[journal_format]
-        journal_csv_bytes = build_journal_csv(
-            st.session_state["records"], journal_format
+        # 画像同梱がオンなら、明細と同じく会計ソフト用CSVもレシート画像と
+        # ZIP にまとめる（レシートの保存を基本にする。2026-12-22 ONLEE）。
+        # 画像は大きいので、明細・形式・画像が変わったときだけ作り直す。
+        _journal_cache_key = (
+            records_signature(st.session_state["records"]),
+            journal_format,
+            bool(st.session_state["keep_images"]),
+            tuple(sorted((st.session_state["saved_images"] or {}).keys())),
         )
-        journal_file_name = (
-            f"shiwake_{journal_suffix}_"
-            f"{datetime.now().strftime('%Y%m%d_%H%M')}.csv"
-        )
+        _journal_export = st.session_state.get("_journal_export_cache") or {}
+        if _journal_export.get("key") != _journal_cache_key:
+            _journal_export = build_journal_export(
+                st.session_state["records"],
+                journal_format,
+                bool(st.session_state["keep_images"]),
+                st.session_state["saved_images"] or {},
+                datetime.now().strftime("%Y%m%d_%H%M"),
+            )
+            _journal_export["key"] = _journal_cache_key
+            st.session_state["_journal_export_cache"] = _journal_export
         _csv_share_html = build_share_button(
-            journal_csv_bytes,
-            journal_file_name,
-            "text/csv",
-            label="会計ソフト用CSVを共有・保存",
+            _journal_export["bytes"],
+            _journal_export["name"],
+            _journal_export["mime"],
+            label=_journal_export["label"],
         )
         # 「保存方法について」は上の保存ブロックに1つだけ置く（重複させない）
         if _csv_share_html:
