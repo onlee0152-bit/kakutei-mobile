@@ -59,8 +59,8 @@ class LegalDisclosureTest(unittest.TestCase):
     def test_tokushoho_has_representative_and_contact_email(self):
         for text in (legal_markdown(), _read("docs", "legal.html")):
             self.assertIn("代表者：李粲淑", text)
-            self.assertIn("お問い合わせ：「レシー撮る」reshitoru@onleeone.com／「UN｜金持ちのキャッシュフロー」un@onleeone.com（メール）", text)
-            self.assertNotIn("onleeone.con", text)
+            self.assertIn("info@onleeone.com", text)
+            self.assertNotIn("info@onleeone.con", text.replace("info@onleeone.com", ""))
             self.assertIn("同意いただいた方にのみ送信", text)
 
 

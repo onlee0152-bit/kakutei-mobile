@@ -40,8 +40,9 @@ def test_trial_last_cards():
     assert "<a " not in un and "mailto:" not in un and "mailto:" not in pro
 
 
-def test_legal_contact_per_app():
+def test_legal_contact_unchanged():
+    # 規約・特商法の会社の問い合わせ先は info@ のまま（2026-12-22 ONLEE）
     from un_common import legal_markdown
     for text in (legal_markdown(), _r("docs", "legal.html")):
-        assert "「レシー撮る」は reshitoru@onleeone.com、「UN｜金持ちのキャッシュフロー」は un@onleeone.com（メール）までご連絡ください" in text
-        assert "info@onleeone.com（メール）" not in text
+        assert "お問い合わせ：info@onleeone.com（メール）" in text
+        assert "reshitoru@onleeone.com" not in text and "un@onleeone.com" not in text

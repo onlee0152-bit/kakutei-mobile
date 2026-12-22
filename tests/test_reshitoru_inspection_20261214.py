@@ -32,8 +32,8 @@ class InspectionFixesTest(unittest.TestCase):
         self.assertNotIn("「利用規約・プライバシー・特商法」", self.pro)
 
     def test_privacy_contact_email(self):
-        self.assertIn("reshitoru@onleeone.com", legal_markdown())
-        self.assertIn("reshitoru@onleeone.com", _read("docs", "legal.html"))
+        self.assertIn("info@onleeone.com", legal_markdown())
+        self.assertIn("info@onleeone.com", _read("docs", "legal.html"))
 
     def test_entry_explanation_and_softened_copy(self):
         self.assertIn("撮影 → 読み取り → 出力（CSV）", self.pro)
