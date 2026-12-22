@@ -1497,9 +1497,12 @@ WARN_LIMIT_WITH_IMAGES = 150
 # UN（金持ちのキャッシュフロー）。メンバーは UN の中で撮影できるので、このアプリへの
 # ログインは「単体で使う人の任意の連携」に下げられる。Secrets の UN_APP_URL で差し替え可。
 DEFAULT_UN_APP_URL = "https://un-cashflow.onrender.com/"
-# メニュー（ドロワー）最下部の UN 案内を出すか。レシー撮るを関係者へ先に配る間は出さない
-# （2026-12-22 ONLEE）。UN を公開するときは True に戻すだけでよい。
-SHOW_UN_PROMO_IN_MENU = False
+# レシー撮るの中で UN（金持ちのキャッシュフロー）に触れるか。レシー撮るを関係者へ
+# 先に配る間は出さない（2026-12-22 ONLEE）。メニュー最下部の UN 案内、ログイン前の
+# 「確定申告 × UN」、Standard 説明の「UN は別プラン」の一文がこれに従う。
+# UN を公開するときは True に戻すだけでよい。
+SHOW_UN_IN_RESHITORU = False
+PRO_BRAND_KICKER = "確定申告 × UN" if SHOW_UN_IN_RESHITORU else "確定申告"
 # このアプリ自身の URL（確認メールの戻り先）。Secrets の PRO_APP_URL で差し替え可。
 DEFAULT_PRO_APP_URL = "https://reshitoru.onrender.com"
 # お問い合わせ先（2026-12-22 ONLEE）。メニュー・最初の画面・体験の最後のカードに出す。
@@ -4159,7 +4162,7 @@ def render_free_entry() -> None:
     _entry_title = (
         ""
         if _entry_logo
-        else '<div class="pro-photo-brand">確定申告 × UN</div>'
+        else f'<div class="pro-photo-brand">{PRO_BRAND_KICKER}</div>'
         '<div class="pro-photo-title">レシー撮る</div>'
     )
     # 登録なし体験は画面の上に自前のロゴ・ログインがあるので、大きいロゴは出さない。
@@ -4169,7 +4172,7 @@ def render_free_entry() -> None:
         st.markdown(_entry_logo, unsafe_allow_html=True)
     else:
         st.markdown(
-            '<div class="pro-entry-brand">確定申告 × UN</div>'
+            f'<div class="pro-entry-brand">{PRO_BRAND_KICKER}</div>'
             '<div class="pro-entry-title">レシー撮る</div>',
             unsafe_allow_html=True,
         )
@@ -4266,7 +4269,7 @@ def render_free_entry() -> None:
             "新規登録時にStandardを選ぶと、メール確認とログインのあとに"
             "お申し込み前の最終確認へ進みます。FREEで登録した方も、"
             "アカウント・設定からいつでもお申し込みいただけます。"
-            "「UN | 金持ちのキャッシュフロー」は別プランです。",
+            + ("「UN | 金持ちのキャッシュフロー」は別プランです。" if SHOW_UN_IN_RESHITORU else ""),
         )
         valid_codes = get_valid_passcodes()
         if valid_codes:
@@ -5183,7 +5186,7 @@ if st.session_state.get("pro_menu_open"):
             st.link_button("お問い合わせ", PRO_CONTACT_MAILTO, width="stretch")
         # UN（金持ちのキャッシュフロー）の案内はアカウント設定画面ではなく、
         # ドロワーの一番下に置く（margin-top:auto で最下部に寄せる）。
-        if SHOW_UN_PROMO_IN_MENU:
+        if SHOW_UN_IN_RESHITORU:
             with st.container(key="pro_menu_un"):
                 st.markdown(
                     """
@@ -5217,7 +5220,7 @@ else:
     st.markdown(
         f"""
         <div class="pro-hero">
-          {_pro_logo_html("horizontal", "pro-logo-horizontal", '<div class="pro-brand">確定申告 × UN</div><div class="pro-title">レシー撮る</div>')}
+          {_pro_logo_html("horizontal", "pro-logo-horizontal", f'<div class="pro-brand">{PRO_BRAND_KICKER}</div><div class="pro-title">レシー撮る</div>')}
           <div class="pro-sub">レシートを撮るだけで経費データに。確定申告の準備がぐっとラクに。</div>
           <div class="pro-status">{status_badge}<span class="pro-status-text">{html.escape(status_text)}</span></div>
         </div>
