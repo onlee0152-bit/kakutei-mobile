@@ -113,6 +113,8 @@ def _exports_fn():
         "base64": base64, "csv": csv, "io": io, "zipfile": zipfile, "datetime": datetime,
         "build_detail_csv": build_detail_csv, "build_summary_csv": build_summary_csv,
         "build_journal_csv": build_journal_csv, "JOURNAL_CSV_FORMATS": JOURNAL_CSV_FORMATS,
+        # 保存ファイル名は日本時間（2026-12-22）
+        "_file_stamp": lambda: "20261222_1934",
     }
     exec(_fn("_guest_image_name", "_guest_trial_rows_for_screen"), ns)
     return ns["_guest_trial_exports"]
@@ -154,7 +156,8 @@ def test_export_sheet_mirrors_the_app_and_has_a_way_back():
     assert '<button class="btn back" data-close>戻る</button>' in exp
     # iPhone はダウンロードで戻れなくなるので共有シートだけ（build_share_button と同じ）
     assert "navigator.share({files: [file]})" in TRIAL
-    assert "if (IOS) return;" in TRIAL
+    # 2026-12-22：理由を出して止める（保存できたか分からない、への対応）
+    assert "if (IOS) return saveDone(" in TRIAL
 
 
 def test_edits_are_kept_to_known_fields_and_numbers():

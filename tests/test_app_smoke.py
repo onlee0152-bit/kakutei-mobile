@@ -2785,7 +2785,8 @@ class ProJournalZipTest(_AppSmokeBase):
         ns, _state, _calls = self._load_pro_functions(
             "_guest_trial_exports", "_guest_trial_file", "_guest_image_name"
         )
-        ns.update({"io": io, "csv": csv, "zipfile": zipfile, "base64": __import__("base64")})
+        ns.update({"io": io, "csv": csv, "zipfile": zipfile, "base64": __import__("base64"),
+                   "_file_stamp": lambda: "20261222_1934"})
         rec = self._rec(3, "体験店", "500")
         pdf_row = {"record": dict(rec), "image": {"bytes": b"%PDF", "ext": "pdf", "mime": "application/pdf"}}
         jpg_row = {"record": dict(rec), "image": {"bytes": b"\xff\xd8", "ext": "jpg", "mime": "image/jpeg"}}

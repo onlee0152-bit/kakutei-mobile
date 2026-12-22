@@ -45,6 +45,12 @@ button:disabled{opacity:.55;cursor:default}
 @media(max-width:600px){.howto span,.trial{display:none}}
 
 main{padding:20px 0 24px}
+/* ベータの表示と、体験の残り回数（どの画面でも見えるのはここ1か所。2026-12-22 検収） */
+.tbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;padding:8px 4px;border-bottom:1px solid var(--line);font-size:12px;line-height:1.6;color:var(--sub)}
+.tbar .beta b{font-weight:500;color:var(--navy)}
+.tbar .cl{font-size:13px;color:var(--ink);white-space:nowrap}
+.tbar .cl.out{color:var(--warn)}
+.slide .lim{margin:8px 0 0;padding:8px 12px;border-radius:10px;background:var(--tint);font-size:13px}
 .view{animation:fade .35s ease}
 @keyframes fade{from{opacity:0;transform:translateY(6px)}}
 .home{display:grid;gap:20px}
@@ -157,6 +163,8 @@ body.intro #app{display:none}
 .back{justify-self:center;min-width:12em}
 
 .small p{margin:0;color:var(--sub)}
+.save{margin:0;padding:10px 14px;border-radius:12px;background:var(--tint);font-size:14px;line-height:1.7}
+.save.ng{background:#fbeaea;color:#8a1f1f}
 .toast{position:absolute;left:50%;transform:translateX(-50%);z-index:40;background:var(--black);color:#fff;padding:12px 20px;border-radius:14px;font-size:14px;max-width:calc(100% - 32px);animation:fade .25s ease}
 </style>
 </head>
@@ -168,6 +176,7 @@ body.intro #app{display:none}
   <button class="howto" id="openIntro" aria-label="使い方"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .8c0 1.7-2.5 2.2-2.5 3.8"/><circle cx="12" cy="17.2" r=".6" fill="currentColor"/></svg><span>使い方</span></button>
   <button class="btn pri" id="toLogin">ログイン</button>
 </div></header>
+<div class="tbar"><span class="beta"><b>ベータ版（先行公開）</b>・正式版は2027年1月</span><span class="cl" id="cntLeft">体験の読み取り あと<span class="n">3</span>回</span></div>
 
 <main>
 <section class="view" id="vHome">
@@ -238,7 +247,7 @@ body.intro #app{display:none}
   <div class="ititle"><img src="img/icon-192.png" alt=""><span>レシー撮る</span><button class="x" data-close aria-label="使い方を閉じる"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="sheet">
     <div class="car" id="car">
-      <div class="slide"><img class="photo" src="img/intro1.jpg" alt="スマホでレシートを撮影している手元"><div><div class="st"><span class="n">1</span> / <span class="n">4</span></div><h3>撮る・選ぶ</h3><p>カメラで撮るか、写真・PDFを選びます。撮影にはカメラの使用の許可が必要です</p></div></div>
+      <div class="slide"><img class="photo" src="img/intro1.jpg" alt="スマホでレシートを撮影している手元"><div><div class="st"><span class="n">1</span> / <span class="n">4</span></div><h3>撮る・選ぶ</h3><p>カメラで撮るか、写真・PDFを選びます。撮影にはカメラの使用の許可が必要です</p><p class="lim">登録なしの体験は、自分のレシート<span class="n" id="rLimit0">3</span>回まで。読み取った内容は保存されません</p></div></div>
       <div class="slide"><img class="photo" src="img/intro2.jpg" alt="スマホで読み取り結果を見ている人"><div><div class="st"><span class="n">2</span> / <span class="n">4</span></div><h3>読み取って、確かめる</h3><p>日付・店名・金額・消費税・勘定科目が自動で入ります。間違うことがあるので、結果の画面で確かめて直してください</p></div></div>
       <div class="slide"><img class="photo" src="img/intro3.jpg" alt="ノートパソコンで経費の表を見ている人とレシート"><div><div class="st"><span class="n">3</span> / <span class="n">4</span></div><h3>会計ソフトへ</h3><p>freee・マネーフォワード・弥生に対応</p></div></div>
       <div class="slide"><div class="rules"><div class="st"><span class="n">4</span> / <span class="n">4</span></div><h3>体験について</h3><ul><li>自分のレシートは<b><span class="n" id="rLimit">3</span>回まで</b>（1枚で1回。読み取れなかったときも1回）。サンプルは何度でも</li><li>読み取った内容は<b>保存されません</b>。CSVは書き出せます</li><li><span class="n" id="rLimit2">3</span>回のあとは、無料の会員登録で月<span class="n" id="rFree">30</span>件まで</li></ul><p class="contact">お問い合わせ：<span class="addr">reshitoru@onleeone.com</span></p></div></div>
@@ -264,6 +273,7 @@ body.intro #app{display:none}
       <button class="btn pri big" id="dl"></button>
       <button class="btn big" id="copy">CSVをコピー</button>
     </div>
+    <p class="save hide" id="saveMsg" role="status" aria-live="polite"></p>
     <p class="note hide" id="iosNote">iPhone・iPadでは「保存・共有」から共有シートが開きます。ボタンが使えないときは、CSVをコピーしてください。</p>
     <button class="btn back" data-close>戻る</button>
   </div>
@@ -285,6 +295,9 @@ var $ = function (id) { return document.getElementById(id); };
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
 var yen = function (v) { return '¥' + (Number(v) || 0).toLocaleString('ja-JP'); };
 var IOS = /iPhone|iPad|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+/* 共有シートで保存するのはスマホだけ。パソコンはダウンロードにする
+   （2026-12-22 検収：パソコンで共有シートが開かず、保存されたか分からなかった） */
+var MOBILE = IOS || /Android/i.test(navigator.userAgent || '');
 
 /* Streamlit とのやりとり */
 function send(type, data) {
@@ -449,13 +462,17 @@ function readsLeft() { var a = S.args || {}; return Math.max(0, (a.limit || 0) -
 function homeUI() {
   var left = readsLeft(), a = S.args || {};
   $('left').innerHTML = left > 0
-    ? '登録なしで、本物の読み取りを試せます（あと<span class="n">' + left + '</span>回）'
+    ? '登録なしで、自分のレシートを<span class="n">' + (a.limit || 3) + '</span>回まで読み取れます'
     : '登録なしで読み取れる回数を使い切りました';
+  $('cntLeft').innerHTML = left > 0
+    ? '体験の読み取り あと<span class="n">' + left + '</span>回'
+    : '体験の読み取りは終わりました';
+  $('cntLeft').classList.toggle('out', left <= 0);
   $('pick').classList.toggle('hide', left <= 0);
   var signup = 'FREE 月' + (a.free_limit || 30) + '件まで 新規会員登録';
   $('toSignup').textContent = signup; $('limSignup').textContent = signup;
   $('ctaText').textContent = '自分のレシートを毎月まとめて記録するなら、無料の会員登録でどうぞ。';
-  $('rLimit').textContent = $('rLimit2').textContent = a.limit || 3; $('rFree').textContent = a.free_limit || 30;
+  $('rLimit0').textContent = $('rLimit').textContent = $('rLimit2').textContent = a.limit || 3; $('rFree').textContent = a.free_limit || 30;
   $('limText').textContent = '登録なしで読み取れるのは' + (a.limit || 3) + '回までです。続きは無料の会員登録（FREE 月' + (a.free_limit || 30) + '件まで）でどうぞ。';
 }
 function showError(msg) { $('err').textContent = msg; $('err').classList.toggle('hide', !msg); }
@@ -549,9 +566,9 @@ function exportState() {
   var file = fileOf(), waiting = !!S.sync;
   $('fname').textContent = waiting ? '直した内容を反映しています…' : (file ? file.name : '');
   var canShare = false;
-  if (file && navigator.canShare) { try { canShare = navigator.canShare({files: [makeFile(file)]}); } catch (e) {} }
+  if (file && MOBILE && navigator.canShare) { try { canShare = navigator.canShare({files: [makeFile(file)]}); } catch (e) {} }
   $('dl').innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>' + (canShare ? '保存・共有' : 'ダウンロード');
-  $('dl').disabled = waiting || !file || (!canShare && IOS);
+  $('dl').disabled = saving || waiting || !file || (!canShare && IOS);
   $('copy').disabled = waiting || !((S.args || {}).exports || {})[S.tab];
   $('iosNote').classList.toggle('hide', !(IOS && !canShare));
   fit();
@@ -565,23 +582,41 @@ function makeFile(f) {
   fileCache = {key: key, file: new File([bytes], f.name, {type: f.mime})};
   return fileCache.file;
 }
-$('tabs').addEventListener('click', function (e) { var b = e.target.closest('.tab'); if (!b) return; S.tab = b.dataset.k; grid(); });
-$('zipOn').addEventListener('change', exportState);
-$('openExport').onclick = function () { open('oExp'); grid(); };
+$('tabs').addEventListener('click', function (e) { var b = e.target.closest('.tab'); if (!b) return; S.tab = b.dataset.k; saveMsg(''); grid(); });
+$('zipOn').addEventListener('change', function () { saveMsg(''); exportState(); });
+$('openExport').onclick = function () { saveMsg(''); open('oExp'); grid(); };
+/* 保存：保存中・完了・失敗をボタンの下に出す（2026-12-22 検収） */
+function saveMsg(text, ng) {
+  var m = $('saveMsg'); m.textContent = text || ''; m.classList.toggle('hide', !text); m.classList.toggle('ng', !!ng); fit();
+}
+function download(file, name) {
+  var url = URL.createObjectURL(file), a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+}
+var saving = false;
+function saveDone(text, ng) { saving = false; exportState(); saveMsg(text, ng); }
 $('dl').onclick = function () {
-  var f = fileOf(); if (!f || S.sync) return;
-  var file = makeFile(f);
-  if (navigator.canShare && navigator.canShare({files: [file]})) {
-    navigator.share({files: [file]}).catch(function () {});
+  var f = fileOf(); if (!f || S.sync || saving) return;
+  saving = true; $('dl').disabled = true; saveMsg('保存しています…');
+  var file;
+  try { file = makeFile(f); } catch (e) { return saveDone('保存できませんでした。「CSVをコピー」をお使いください。', true); }
+  if (MOBILE && navigator.canShare && navigator.canShare({files: [file]})) {
+    navigator.share({files: [file]}).then(function () {
+      saveDone('「' + f.name + '」を共有しました。保存先を選んだ場合は、そこに入っています。');
+    }).catch(function (e) {
+      if (e && e.name === 'AbortError') return saveDone('保存をやめました。');
+      if (IOS) return saveDone('保存できませんでした。「CSVをコピー」をお使いください。', true);
+      try { download(file, f.name); saveDone('「' + f.name + '」をダウンロードしました。ダウンロードフォルダを確かめてください。'); }
+      catch (e2) { saveDone('保存できませんでした。「CSVをコピー」をお使いください。', true); }
+    });
     return;
   }
-  if (IOS) return;
+  if (IOS) return saveDone('この画面では保存できません。「CSVをコピー」をお使いください。', true);
   try {
-    var url = URL.createObjectURL(file), a = document.createElement('a');
-    a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-    toast('ダウンロードしました');
-  } catch (e) { toast('保存できませんでした。CSVをコピーしてください'); }
+    download(file, f.name);
+    saveDone('「' + f.name + '」をダウンロードしました。ダウンロードフォルダを確かめてください。');
+  } catch (e) { saveDone('保存できませんでした。「CSVをコピー」をお使いください。', true); }
 };
 $('copy').onclick = function () {
   var f = ((S.args || {}).exports || {})[S.tab]; if (!f) return;
@@ -592,6 +627,9 @@ $('copy').onclick = function () {
 
 /* Python から描画の指示が届いたとき */
 function onRender(args) {
+  gotRender = true;
+  /* 届くたびに高さも送り直す（先の知らせを取りこぼしても、空白のまま残らないように） */
+  lastH = 0;
   S.args = args;
   homeUI();
   if (args.rev !== S.rev) { S.rows = args.rows || []; S.rev = args.rev; if (S.cur >= S.rows.length) S.cur = S.rows.length - 1; }
@@ -618,7 +656,20 @@ window.addEventListener('message', function (event) {
 });
 
 /* はじめ */
-send('streamlit:componentReady', {apiVersion: 1});
+/* 2026-12-22 検収：同じタブで再読み込みすると、空白のまま戻らなかった。
+   使い方を一度閉じたタブでは使い方が開かないので、高さの知らせが最初の1回だけになり、
+   それを取りこぼすと高さ 0 のまま残っていた。最初の描画の指示が届くまで、
+   準備ができた知らせと高さを少しずつ間をあけて送り直す。 */
+var gotRender = false, helloTries = 0;
+function hello() {
+  if (gotRender || helloTries >= 40) return;
+  helloTries++;
+  send('streamlit:componentReady', {apiVersion: 1});
+  lastH = 0; fit();
+  setTimeout(hello, helloTries < 10 ? 500 : 1500);
+}
+hello();
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { lastH = 0; fit(); });
 show('home', true);
 var seen = false; try { seen = sessionStorage.getItem('reshi-intro') === '1'; } catch (e) {}
 if (!seen) openIntro();
