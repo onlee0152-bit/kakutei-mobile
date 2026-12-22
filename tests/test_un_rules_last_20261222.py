@@ -18,6 +18,7 @@ def test_pictures_first_rules_last():
     assert steps.endswith("[null,'','']]")
     assert steps.index("intro-envelopes.svg") < steps.index("intro-receipt.svg") < steps.index("intro3.jpg") < steps.index("null")
     assert "img===null?" in UN
+    assert ".slide.sr{align-content:start}" in UN
 
 
 def test_rules_are_three_short_lines():

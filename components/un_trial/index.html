@@ -223,6 +223,7 @@ body.intro>header,body.intro>nav,body.intro>main,body.intro>.cntBar{display:none
 .rules li::before{content:"";position:absolute;left:2px;top:.72em;width:7px;height:7px;border-radius:50%;background:var(--gold)}
 .rules b{font-weight:500;color:var(--gold2)}
 .slide .pic.fit img{object-fit:contain;background:#f3e7c9}
+.slide.sr{align-content:start}
 .stag{display:inline-block;margin-left:8px;padding:0 8px;border:1px dashed var(--line);border-radius:999px;font-size:11px;color:var(--mute);letter-spacing:.08em;vertical-align:1px}
 .payNote{margin:-4px 0 14px;font-size:13px;line-height:1.7;color:var(--mute)}
 .payNote b{font-weight:500;color:var(--gold2)}
@@ -546,7 +547,7 @@ const RULES=`<div class="rules"><h3>体験について</h3><ul>`+
  `<li>入力した内容は<b>このブラウザの中だけ</b>に残ります。写真は残りません</li>`+
  `<li>${FREE}回のあとは、ログインか新規会員登録で続けられます</li></ul></div>`;
 const STEPS=[['intro-envelopes.svg','まず給料日に分ける','手取りと固定費を入れると、税金と貯蓄を先に取り分けます。「はじめる」を押すと、この配分から始まります'],['intro-receipt.svg','レシートを記録する','使ったお金を、写真を見ながら記録します。サンプルでは自動の読み取りを試せます'],['intro3.jpg','今日の分だけ使う','残りの生活費を1日ずつに分けて見せます'],[null,'','']];
-$('#car').innerHTML=STEPS.map(([img,t,d],i)=>img===null?`<div class="slide"><span class="stp">${i+1} / ${STEPS.length}</span>${RULES}</div>`:`<div class="slide"><div class="pic${img==='receipt.svg'?' fit':''}"><img src="img/${img}" alt=""></div><span class="stp">${i+1} / ${STEPS.length}</span><h3>${t}</h3><div class="mute">${d}</div></div>`).join('');
+$('#car').innerHTML=STEPS.map(([img,t,d],i)=>img===null?`<div class="slide sr"><span class="stp">${i+1} / ${STEPS.length}</span>${RULES}</div>`:`<div class="slide"><div class="pic${img==='receipt.svg'?' fit':''}"><img src="img/${img}" alt=""></div><span class="stp">${i+1} / ${STEPS.length}</span><h3>${t}</h3><div class="mute">${d}</div></div>`).join('');
 $('#carDots').innerHTML=STEPS.map((_,i)=>`<button aria-label="${i+1}枚目"></button>`).join('');
 let cur=0;
 const car=$('#car');
