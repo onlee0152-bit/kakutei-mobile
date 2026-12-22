@@ -334,7 +334,7 @@ var S = {view: 'home', rows: [], rev: -1, cur: -1, tab: 'std', pending: null, pe
 var lastAck = '';
 
 /* 高さ：中身とシートの両方が収まるように iframe の高さを決める */
-var lastH = 0;
+var lastH = -1;
 function visibleTop() {
   try {
     var r = window.frameElement.getBoundingClientRect();
@@ -342,7 +342,9 @@ function visibleTop() {
   } catch (e) { return 0; }
 }
 function fit() {
-  var h = $('app').offsetHeight;
+  /* 0 は送らない。親の画面で高さ 0 の部品として隠されると、中身も 0 と測られて
+     戻れなくなる（2026-12-22 再検収）。 */
+  var h = Math.max($('app').offsetHeight, 120);
   document.querySelectorAll('.ov:not(.hide)').forEach(function (o) {
     var s = o.firstElementChild;
     h = Math.max(h, s.offsetTop + s.offsetHeight + 24);
@@ -629,7 +631,7 @@ $('copy').onclick = function () {
 function onRender(args) {
   gotRender = true;
   /* 届くたびに高さも送り直す（先の知らせを取りこぼしても、空白のまま残らないように） */
-  lastH = 0;
+  lastH = -1;
   S.args = args;
   homeUI();
   if (args.rev !== S.rev) { S.rows = args.rows || []; S.rev = args.rev; if (S.cur >= S.rows.length) S.cur = S.rows.length - 1; }
@@ -665,11 +667,11 @@ function hello() {
   if (gotRender || helloTries >= 40) return;
   helloTries++;
   send('streamlit:componentReady', {apiVersion: 1});
-  lastH = 0; fit();
+  lastH = -1; fit();
   setTimeout(hello, helloTries < 10 ? 500 : 1500);
 }
 hello();
-if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { lastH = 0; fit(); });
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { lastH = -1; fit(); });
 show('home', true);
 var seen = false; try { seen = sessionStorage.getItem('reshi-intro') === '1'; } catch (e) {}
 if (!seen) openIntro();
