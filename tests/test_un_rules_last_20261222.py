@@ -35,3 +35,14 @@ def test_fonts_for_hidden_screen_load_while_guide_is_open():
     assert load < boot.index("if(!introShown){open('mIntro')")
     assert "document.body.textContent" in boot
     assert "['300','400','500']" in boot and '"Noto Sans JP"' in boot
+
+
+def test_readability_brighter_text_and_less_gold():
+    assert "--mute:#ddd3bd;" in UN and "#b9ae94" not in UN
+    assert ".small{font-size:14px}" in UN
+    assert ".sheet h3{font-size:19px;color:var(--ink);" in UN
+    assert ".slide .stp{font-family:Inter;font-size:13px;color:var(--mute)}" in UN
+    assert ".rule h2{font-size:16px;color:var(--ink)}" in UN
+    assert ".btn{" in UN and "linear-gradient(180deg,#f2dba3,#c79e4e)" in UN  # 押すボタンは金のまま
+    env = (ROOT / "components" / "un_trial" / "img" / "intro-envelopes.svg").read_text(encoding="utf-8")
+    assert 'font-size="13" fill="#d9cfb8">サンプルの数字です' in env
