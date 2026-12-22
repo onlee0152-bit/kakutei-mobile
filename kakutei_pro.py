@@ -271,7 +271,10 @@ _PRO_THEME_CSS = """
        そのまま置くと要素間の gap だけが積み上がり、上部や
        トグルと撮影ボタンの間に理由のない空白ができる。 */
     [data-testid="stElementContainer"]:has(style),
-    [data-testid="stElementContainer"]:has(iframe[height="0"]),
+    /* 体験の画面（pro_trial）は外す。Streamlit は部品の高さが届くまで iframe を
+       height="0" で置くため、ここで隠すと中の画面の高さが 0 と測られ、高さ 0 の
+       まま隠れ続けていた（2026-12-22 再検収：同じタブの再読み込みで戻らない）。 */
+    [data-testid="stElementContainer"]:has(iframe[height="0"]:not([title$="pro_trial"]):not([src*="pro_trial"])),
     [data-testid="stElementContainer"]:has(iframe[title$="un_session_storage"]),
     [data-testid="stElementContainer"]:has(iframe[src*="un_session_storage"]) {
         display: none !important;

@@ -36,7 +36,7 @@ def test_trial_retries_handshake_until_first_render():
 def test_trial_resends_height_on_every_render():
     body = TRIAL[TRIAL.index("function onRender(args) {"):]
     head = body[: body.index("S.args = args;")]
-    assert "gotRender = true;" in head and "lastH = 0;" in head
+    assert "gotRender = true;" in head and "lastH = -1;" in head
 
 
 def test_splash_keeps_covering_and_offers_retry_instead_of_blank():
@@ -105,3 +105,21 @@ def test_file_names_use_japan_time():
     exec(compile(ast.Module(body=[fn], type_ignores=[]), "k", "exec"), ns)
     want = datetime.now(timezone(timedelta(hours=9))).strftime("%Y%m%d_%H")
     assert ns["_file_stamp"]().startswith(want)
+
+
+# --- 再検収（2026-12-22 20:03）：同じタブの再読み込みで戻らない、の本当の原因 ---------
+# Streamlit は部品の高さが届くまで iframe を height="0" で置く。アプリの CSS が
+# 「高さ 0 の iframe を含む枠」を隠していたため、体験の画面の中身が 0 と測られ、
+# 0 は送られず（前回と同じ値）、隠れたまま戻らなかった。新しいタブでは使い方の
+# カード（+24px）が先に高さを送るので出ていた。実際の Chrome で、隠すと中身が 0、
+# 外すと 900 と測れることを確かめた。
+
+def test_zero_height_hide_rule_skips_trial_frame():
+    assert '[data-testid="stElementContainer"]:has(iframe[height="0"]),' not in PRO
+    assert ':has(iframe[height="0"]:not([title$="pro_trial"]):not([src*="pro_trial"]))' in PRO
+
+
+def test_trial_never_reports_zero_height():
+    assert "var h = Math.max($('app').offsetHeight, 120);" in TRIAL
+    assert "var lastH = -1;" in TRIAL
+    assert "lastH = 0;" not in TRIAL
