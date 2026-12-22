@@ -616,6 +616,10 @@ $('#file').addEventListener('change',e=>{
 
 /* ---------- boot ---------- */
 go(S.saved?'home':'payday',true);
+/* 使い方を出しているあいだは、後ろの画面が隠れていて、その文字の形（Noto Sans JP）がまだ読み込まれない。
+   閉じた瞬間に仮の字から本来の字に替わり、「この配分で今月を始める」などが大きく見えてから縮んでいた。
+   画面の文字の形を先に読み込んでおく（2026-12-22 ONLEE） */
+try{ if(document.fonts&&document.fonts.load){ const tx=document.body.textContent||''; ['300','400','500'].forEach(w=>document.fonts.load(`${w} 16px "Noto Sans JP"`,tx).catch(()=>{})) } }catch(e){}
 if(!introShown){open('mIntro'); car.scrollLeft=0; syncDots()}
 /* 体験を開くたびに、残りの回数を画面の下に約3秒出す（2026-12-21 ONLEE）。
    使い方を出すときは、閉じたあとに出す（introDone）。 */
