@@ -308,8 +308,13 @@ function send(type, data) {
 /* 操作は 1 つずつ送る（続けて送ると前の操作が読まれないことがあるため）。
    アプリが処理した操作の id は args.ack で返ってくる。 */
 var seq = 0, Q = [], inflight = null, inflightAt = 0;
+/* 体験の読み取り回数はブラウザに残す（新しいタブや再読み込みで戻らないように。
+   2026-12-22 ONLEE：体験はサーバーで数えず、ブラウザに記録する） */
+var READS_KEY = 'reshi-trial-reads';
+function storedReads() { try { return Math.max(0, parseInt(localStorage.getItem(READS_KEY) || '0', 10) || 0); } catch (e) { return 0; } }
+function storeReads(n) { try { if (n > storedReads()) localStorage.setItem(READS_KEY, String(n)); } catch (e) {} }
 function emit(kind, extra) {
-  var ev = {id: Date.now().toString(36) + '-' + (++seq) + '-' + Math.random().toString(36).slice(2, 8), kind: kind};
+  var ev = {id: Date.now().toString(36) + '-' + (++seq) + '-' + Math.random().toString(36).slice(2, 8), kind: kind, known: storedReads()};
   for (var k in extra) ev[k] = extra[k];
   if (kind === 'edit') Q = Q.filter(function (e) { return !(e.kind === 'edit' && e.idx === ev.idx); });
   Q.push(ev);
@@ -460,7 +465,8 @@ document.addEventListener('keydown', function (e) {
 });
 
 /* はじめの画面 */
-function readsLeft() { var a = S.args || {}; return Math.max(0, (a.limit || 0) - (a.reads || 0)); }
+function readsUsed() { var a = S.args || {}; return Math.max(a.reads || 0, storedReads()); }
+function readsLeft() { var a = S.args || {}; return Math.max(0, (a.limit || 0) - readsUsed()); }
 function homeUI() {
   var left = readsLeft(), a = S.args || {};
   $('left').innerHTML = left > 0
@@ -492,7 +498,10 @@ function waitFor(kind, extra, preview, isDoc) {
   show('read');
   S.minUntil = Date.now() + 1700;
   S.pendingKind = kind;
+  var before = readsUsed();
   S.pending = emit(kind, extra);
+  /* 自分のレシートは送った時点で1回に数える（アプリと同じ。途中で閉じても戻らないように） */
+  if (kind === 'read') storeReads(before + 1);
 }
 $('trySample').onclick = function () { waitFor('sample', {}, 'img/receipt.svg', false); };
 
@@ -633,6 +642,9 @@ function onRender(args) {
   /* 届くたびに高さも送り直す（先の知らせを取りこぼしても、空白のまま残らないように） */
   lastH = -1;
   S.args = args;
+  /* アプリの回数が多ければブラウザに残し、ブラウザの方が多ければアプリに知らせる */
+  storeReads(args.reads || 0);
+  if (!readsSynced && storedReads() > (args.reads || 0)) { readsSynced = true; emit('reads', {}); }
   homeUI();
   if (args.rev !== S.rev) { S.rows = args.rows || []; S.rev = args.rev; if (S.cur >= S.rows.length) S.cur = S.rows.length - 1; }
   var ack = args.ack || {};
@@ -662,7 +674,7 @@ window.addEventListener('message', function (event) {
    使い方を一度閉じたタブでは使い方が開かないので、高さの知らせが最初の1回だけになり、
    それを取りこぼすと高さ 0 のまま残っていた。最初の描画の指示が届くまで、
    準備ができた知らせと高さを少しずつ間をあけて送り直す。 */
-var gotRender = false, helloTries = 0;
+var gotRender = false, helloTries = 0, readsSynced = false;
 function hello() {
   if (gotRender || helloTries >= 40) return;
   helloTries++;

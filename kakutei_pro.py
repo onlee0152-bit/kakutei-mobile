@@ -4024,6 +4024,23 @@ def _guest_trial_edit(idx, record) -> None:
             target[col] = str(value or "")[:200]
 
 
+def _guest_trial_apply_browser_reads(value) -> None:
+    """ブラウザに残っている体験の読み取り回数を、この画面の回数に反映する。
+
+    回数はこの画面（Streamlit のつながり）で数えていたため、新しいタブや
+    再読み込みで「あと3回」に戻っていた（2026-12-22 再検収）。ONLEE 指示：
+    体験はサーバーで数えず、ブラウザに記録する。少ない方へは戻さない
+    （大きい方を採る）。ブラウザの記録を消すと戻るのは、了解済み。
+    """
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return
+    n = max(0, min(n, GUEST_OWN_READ_LIMIT))
+    if n > int(st.session_state.get("_pro_guest_reads", 0)):
+        st.session_state["_pro_guest_reads"] = n
+
+
 def _guest_trial_handle(event) -> None:
     """画面からの操作を 1 回だけ処理する（同じ id は二度処理しない）。"""
     if not isinstance(event, dict):
@@ -4034,7 +4051,11 @@ def _guest_trial_handle(event) -> None:
     st.session_state["_pro_trial_done"] = event_id
     ack = {"id": event_id, "error": ""}
     kind = event.get("kind")
-    if kind == "sample":
+    # どの操作にも、ブラウザに残っている読み取り回数が付いてくる
+    _guest_trial_apply_browser_reads(event.get("known"))
+    if kind == "reads":
+        pass  # 回数を合わせるだけ（上で反映済み）
+    elif kind == "sample":
         _guest_trial_add(receipt_to_record(GUEST_SAMPLE_RECEIPT), None, "sample")
         st.session_state["_pro_guest_clicks"] = (
             int(st.session_state.get("_pro_guest_clicks", 0)) + 1
