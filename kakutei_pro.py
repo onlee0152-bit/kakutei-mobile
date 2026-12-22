@@ -1497,6 +1497,9 @@ WARN_LIMIT_WITH_IMAGES = 150
 # UN（金持ちのキャッシュフロー）。メンバーは UN の中で撮影できるので、このアプリへの
 # ログインは「単体で使う人の任意の連携」に下げられる。Secrets の UN_APP_URL で差し替え可。
 DEFAULT_UN_APP_URL = "https://un-cashflow.onrender.com/"
+# メニュー（ドロワー）最下部の UN 案内を出すか。レシー撮るを関係者へ先に配る間は出さない
+# （2026-12-22 ONLEE）。UN を公開するときは True に戻すだけでよい。
+SHOW_UN_PROMO_IN_MENU = False
 # このアプリ自身の URL（確認メールの戻り先）。Secrets の PRO_APP_URL で差し替え可。
 DEFAULT_PRO_APP_URL = "https://reshitoru.onrender.com"
 # お問い合わせ先（2026-12-22 ONLEE）。メニュー・最初の画面・体験の最後のカードに出す。
@@ -5180,21 +5183,22 @@ if st.session_state.get("pro_menu_open"):
             st.link_button("お問い合わせ", PRO_CONTACT_MAILTO, width="stretch")
         # UN（金持ちのキャッシュフロー）の案内はアカウント設定画面ではなく、
         # ドロワーの一番下に置く（margin-top:auto で最下部に寄せる）。
-        with st.container(key="pro_menu_un"):
-            st.markdown(
-                """
-                <div class="pro-spotlight">
-                  <div class="pro-spotlight-kicker">UN | 金持ちのキャッシュフロー</div>
-                  <div class="pro-spotlight-copy">撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わります。</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            st.link_button(
-                "UN | 金持ちのキャッシュフローを開く",
-                get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL,
-                width="stretch",
-            )
+        if SHOW_UN_PROMO_IN_MENU:
+            with st.container(key="pro_menu_un"):
+                st.markdown(
+                    """
+                    <div class="pro-spotlight">
+                      <div class="pro-spotlight-kicker">UN | 金持ちのキャッシュフロー</div>
+                      <div class="pro-spotlight-copy">撮った経費がそのまま手残り・納税リザーブ・資産スコア（UN）に変わります。</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                st.link_button(
+                    "UN | 金持ちのキャッシュフローを開く",
+                    get_secret("UN_APP_URL") or DEFAULT_UN_APP_URL,
+                    width="stretch",
+                )
 
 if logged_in:
     if st.session_state.get("pro_section", "input") != "account":
