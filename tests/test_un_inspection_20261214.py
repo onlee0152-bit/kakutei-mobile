@@ -172,7 +172,7 @@ class UiFixesTest(unittest.TestCase):
         # 同意・特商法・OGP・パスワード8文字は反映済み（確認のみ）
         self.assertIn("TERMS_CONSENT_LABEL", UN)
         self.assertIn("代表者：李粲淑", legal_markdown())
-        self.assertIn("info@onleeone.com", legal_markdown())
+        self.assertIn("un@onleeone.com", legal_markdown())
         self.assertIn('property="og:title"', SHELL)
         self.assertIn('name="twitter:card"', SHELL)
         self.assertIn("パスワード（8文字以上）", UN)
