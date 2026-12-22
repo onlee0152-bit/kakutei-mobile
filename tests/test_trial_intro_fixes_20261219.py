@@ -103,7 +103,9 @@ def test_boot_splash_waits_for_trial_screen():
     assert 'iframe[src*=\\"un_trial\\"]' in un or 'iframe[src*="un_trial"]' in un
     assert "tr.offsetHeight>160" in un  # iframe の既定の高さ（150px）では消さない
     assert "readyState==='complete'" in un
-    assert "Date.now()-t0>20000" in un  # 体験の画面が出ないときも20秒で消して、下の画面を隠し続けない
+    # 2026-12-22 検収：20秒で消すと、体験の画面が出ないまま「利用規約」だけの空白になった。
+    # 消さずに「再接続しています」と「再試行」を出す（tests/test_reshitoru_beta_20261222.py）。
+    assert "Date.now()-t0>20000" not in un
     assert 'stSpinner' in un
 
 

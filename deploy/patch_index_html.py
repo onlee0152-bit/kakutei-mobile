@@ -101,6 +101,7 @@ def build_splash_block(meta: dict) -> str:
         + '<div class="ob-dots" aria-hidden="true"><i></i><i></i><i></i></div>'
         + '<div class="ob-msg">読み込み中…</div>'
         + '<div class="ob-slow" hidden>サーバーを起動しています。少し時間がかかることがあります</div>'
+        + '<button type="button" class="ob-retry" hidden>再試行</button>'
         + "</div>"
         + "<style>"
         + f"#onlee-boot{{position:fixed;inset:0;z-index:999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:{bg};color:{fg};font-family:'Noto Sans JP',-apple-system,BlinkMacSystemFont,'Hiragino Sans',sans-serif;text-align:center;padding:24px;pointer-events:none;transition:opacity .3s}}"
@@ -112,6 +113,7 @@ def build_splash_block(meta: dict) -> str:
         + "#onlee-boot .ob-dots i:nth-child(2){animation-delay:.2s}#onlee-boot .ob-dots i:nth-child(3){animation-delay:.4s}"
         + "@keyframes obp{0%,80%,100%{opacity:.25}40%{opacity:1}}"
         + f"#onlee-boot .ob-msg{{font-size:15px;letter-spacing:.12em}}#onlee-boot .ob-slow{{font-size:13px;color:{mute};max-width:22em;line-height:1.7}}"
+        + f"#onlee-boot .ob-retry{{pointer-events:auto;margin-top:6px;min-height:44px;padding:0 28px;border-radius:999px;border:1px solid {accent};background:transparent;color:{fg};font:inherit;font-size:15px;letter-spacing:.12em;cursor:pointer}}"
         + "@media (prefers-reduced-motion:reduce){#onlee-boot .ob-dots i{animation:none;opacity:.7}}"
         + "</style>"
         + "<script>(function(){var b=document.getElementById('onlee-boot');if(!b)return;var t0=Date.now();"
@@ -125,11 +127,21 @@ def build_splash_block(meta: dict) -> str:
         # その間は暗い空白なので、高さが既定より大きくなり、中の画面の読み込みが
         # 終わるまで待つ（2026-12-21 ONLEE：読み込み中のあとに暗い空白が一瞬はさまった）。
         + "if(tr){var ok=false;try{var dd=tr.contentDocument;ok=!dd||dd.readyState==='complete'}catch(e){ok=true}"
-        + "return (tr.offsetHeight>160&&ok)||(any&&Date.now()-t0>20000)}return any}"
+        # 体験の画面に高さが付かないまま消すと、下の「利用規約」だけの空白になる
+        # （2026-12-22 検収：同じタブで再読み込みすると、空白のまま 90 秒以上）。
+        # 消さずに「再接続しています」と「再試行」を出して、押せばもう一度読み込む。
+        + "return tr.offsetHeight>160&&ok}return any}"
+        + "function slow(){var s=b.querySelector('.ob-slow');if(s)s.hidden=false;"
+        + "var el=Date.now()-t0;if(el>15000){var m=b.querySelector('.ob-msg');if(m)m.textContent='再接続しています…';"
+        + "if(s)s.textContent='時間がかかっています。「再試行」を押すと、もう一度読み込みます';"
+        + "var r=b.querySelector('.ob-retry');if(r&&r.hidden){r.hidden=false;r.onclick=function(){r.disabled=true;r.textContent='読み込み中…';location.reload()}}}}"
         + "var seen=0;"
         + "var iv=setInterval(function(){if(ready()){if(!seen){seen=Date.now();return}if(Date.now()-seen<300)return;"
         + "clearInterval(iv);b.classList.add('ob-out');setTimeout(function(){b.remove()},350);return}seen=0;"
-        + "if(Date.now()-t0>8000){var s=b.querySelector('.ob-slow');if(s)s.hidden=false}},250)})();</script>"
+        + "if(Date.now()-t0>8000)slow()},250);"
+        # 「戻る」でページが保存された状態から戻ったとき（bfcache）は、サーバーとのつながりが
+        # 切れているので、読み込み直して最新の画面にする。
+        + "window.addEventListener('pageshow',function(e){if(e.persisted)location.reload()})})();</script>"
         + SPLASH_MARKER_END
     )
 

@@ -11,7 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -141,6 +141,15 @@ try:
     import stripe
 except ImportError:
     stripe = None
+
+_JST = timezone(timedelta(hours=9))
+
+
+def _file_stamp() -> str:
+    """保存ファイル名の日時（日本時間）。サーバーは UTC なので、そのままだと
+    日本時間 19:34 が「1034」になっていた（2026-12-22 検収）。"""
+    return datetime.now(_JST).strftime("%Y%m%d_%H%M")
+
 
 def _page_icon():
     """レシー撮るのアイコン画像。読めなければ文字アイコンにフォールバック。"""
@@ -740,6 +749,18 @@ _PRO_THEME_CSS = """
     }
     /* 登録画面の下部に置く説明ブロックとの間隔 */
     .pro-signup-intro { margin-top: 26px; }
+    /* ベータ先行公開の一行（入口） */
+    .pro-beta-note {
+        text-align: center;
+        font-size: var(--un-fs-note, 0.85rem);
+        color: #5F5850;
+        background: #F3EDE2;
+        border-radius: 999px;
+        padding: 6px 14px;
+        margin: 0 auto 14px;
+        width: fit-content;
+        max-width: 100%;
+    }
 
     /* --- 新規登録時の FREE / Standard 比較カード（選択中を強調） --- */
     .pro-plan-grid {
@@ -2549,6 +2570,18 @@ def un_set_marketing_opt_in(access_token: str, opt_in: bool) -> dict:
     )
 
 
+# ベータ先行公開の表示（2026-12-22 検収：ベータであることがどこにも書かれていなかった）。
+PRO_BETA_NOTE = "ベータ版（先行公開）です。正式版は2027年1月に公開予定です。"
+
+
+def render_pro_beta_note() -> None:
+    """入口（ログイン・新規会員登録）に出す、ベータ先行公開の一行。"""
+    st.markdown(
+        f'<p class="pro-beta-note">{PRO_BETA_NOTE}</p>',
+        unsafe_allow_html=True,
+    )
+
+
 def render_legal_toggle(key: str) -> None:
     """利用規約・プライバシー・解約条件の表示（C4）。
 
@@ -2556,6 +2589,7 @@ def render_legal_toggle(key: str) -> None:
     チェックボックスで開閉する。
     """
     if st.checkbox("利用規約・プライバシー・解約条件を表示", key=key):
+        st.caption(f"「レシー撮る」は{PRO_BETA_NOTE}")
         st.caption(
             "独立ページでも確認できます："
             "[利用規約・プライバシーポリシー・特商法表記]"
@@ -4061,7 +4095,7 @@ def _guest_trial_exports(rows: list) -> dict:
     """
     if not rows:
         return {}
-    stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    stamp = _file_stamp()
     records = []
     images = []
     for num, row in enumerate(rows, start=1):
@@ -4177,6 +4211,9 @@ def render_free_entry() -> None:
             '<div class="pro-entry-title">レシー撮る</div>',
             unsafe_allow_html=True,
         )
+
+    if st.session_state.get("_pro_entry_view") != "guest":
+        render_pro_beta_note()
 
     if pending_referral_code():
         st.info(
@@ -4666,7 +4703,7 @@ def rebuild_export_files():
         st.session_state["export_signature"] = signature
         return
 
-    stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    stamp = _file_stamp()
     # 書き出しは CSV に統一したため、Excel はもう作らない
     # （build_excel_bytes は互換のため関数だけ残す）。
     st.session_state["excel_bytes"] = None
@@ -5656,7 +5693,7 @@ if _section == "export":
                 journal_format,
                 bool(st.session_state["keep_images"]),
                 st.session_state["saved_images"] or {},
-                datetime.now().strftime("%Y%m%d_%H%M"),
+                _file_stamp(),
             )
             _journal_export["key"] = _journal_cache_key
             st.session_state["_journal_export_cache"] = _journal_export
