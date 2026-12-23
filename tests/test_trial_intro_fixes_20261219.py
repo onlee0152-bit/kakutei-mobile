@@ -113,4 +113,14 @@ def test_un_remaining_count_shows_every_open():
     # 2026-12-21 ONLEE：体験を開くたびに残りの回数を約3秒出す（使い方が出るときは閉じたあと）
     assert "else setTimeout(showTip,1200);" in UN
     assert "function introDone(){ if(!introShown){introShown=true; ss.set(); setTimeout(showTip,400)} }" in UN
-    assert "cbT=setTimeout(()=>{$('#cntBar').hidden=true; fit()},3200)" in UN
+    # 2026-12-23：帯の場所は取ったまま、見せる・隠すだけ（本文が上下しないように）
+    assert "cbT=setTimeout(()=>{$('#cntBar').classList.remove('on')},3200)" in UN
+
+
+def test_un_count_bar_keeps_its_space():
+    # 2026-12-23 ONLEE：帯が出て消えるたびに本文が約45px上下していた
+    assert '<div class="cntBar" id="cntBar" role="status" aria-live="polite"><div id="cntMsg">' in UN
+    assert 'id="cntBar" role="status" aria-live="polite" hidden' not in UN
+    assert "$('#cntBar').hidden" not in UN
+    assert ".cntBar.on div{visibility:visible;opacity:1" in UN
+    assert "visibility:hidden;opacity:0" in UN

@@ -210,7 +210,9 @@ main{padding-bottom:28px}
 body.intro>header,body.intro>nav,body.intro>main,body.intro>.cntBar{display:none}
 /* 残りの回数のお知らせ：重ねずに、メニューのすぐ下へ約3秒だけ差し込む（2026-12-21 ONLEE） */
 .cntBar{max-width:1240px;margin:10px auto 0;padding:0 16px}
-.cntBar div{border:1px solid var(--line);border-radius:12px;background:#050b1c;padding:10px 14px;font-size:14px;line-height:1.6;text-align:center;animation:fade .25s}
+.cntBar div{border:1px solid var(--line);border-radius:12px;background:#050b1c;padding:10px 14px;font-size:14px;line-height:1.6;text-align:center;visibility:hidden;opacity:0;transition:opacity .25s,visibility 0s .25s}
+/* 帯の場所はいつも取っておき、見せる・隠すだけにする。差し込むたびに本文が約45px上下していた（2026-12-23 ONLEE） */
+.cntBar.on div{visibility:visible;opacity:1;transition:opacity .25s,visibility 0s}
 #mIntro{background:transparent}
 .iwrap{width:100%;max-width:520px}
 .ititle{text-align:center;padding:6px 0 16px}
@@ -250,7 +252,7 @@ body.intro>header,body.intro>nav,body.intro>main,body.intro>.cntBar{display:none
   </div>
 </header>
 <nav class="bottom" aria-label="メニュー"><div class="tabs"></div></nav>
-<div class="cntBar" id="cntBar" role="status" aria-live="polite" hidden><div id="cntMsg"></div></div>
+<div class="cntBar" id="cntBar" role="status" aria-live="polite"><div id="cntMsg">無料体験　残り3回（自分のレシートを撮ると1回使います）</div></div>
 
 <main>
 
@@ -531,7 +533,7 @@ function renderCtr(){
 }
 let tipT;
 let cbT;
-const showTip=()=>{$('#cntMsg').textContent=`無料体験　残り${FREE-S.used}回（自分のレシートを撮ると1回使います）`; $('#cntBar').hidden=false; fit(); clearTimeout(cbT); cbT=setTimeout(()=>{$('#cntBar').hidden=true; fit()},3200)};
+const showTip=()=>{$('#cntMsg').textContent=`無料体験　残り${FREE-S.used}回（自分のレシートを撮ると1回使います）`; $('#cntBar').classList.add('on'); clearTimeout(cbT); cbT=setTimeout(()=>{$('#cntBar').classList.remove('on')},3200)};
 $('#ctr').addEventListener('click',e=>{e.stopPropagation();showTip()});
 
 /* ---------- toast & modals ---------- */
