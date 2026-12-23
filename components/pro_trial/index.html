@@ -502,7 +502,9 @@ $('goHome').onclick = function () { showError(''); show('home'); };
 $('again').onclick = function () { showError(''); show('home'); };
 $('shoot').onclick = function () { if (readsLeft() <= 0) return open('oLimit'); $('camIn').click(); };
 $('pick').onclick = function () { if (readsLeft() <= 0) return open('oLimit'); $('pickIn').click(); };
-$('toLogin').onclick = $('limLogin').onclick = function () { emit('login', {}); };
+/* 右上の「ログイン」は新規会員登録の画面へ（2026-12-23 ONLEE）。上限の案内の「ログイン」はログイン画面のまま */
+$('toLogin').onclick = function () { emit('signup', {}); };
+$('limLogin').onclick = function () { emit('login', {}); };
 $('toSignup').onclick = $('limSignup').onclick = function () { emit('signup', {}); };
 
 function waitFor(kind, extra, preview, isDoc) {
