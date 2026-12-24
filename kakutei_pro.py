@@ -42,6 +42,10 @@ from un_common import (
     DETAIL_CSV_COLUMNS,
     EMAIL_CONFIRMATION_SENT_MESSAGE,
     EMAIL_NOT_CONFIRMED_MESSAGE,
+    TAX_RATE_LABELS,
+    TAX_RATE_UNKNOWN,
+    coerce_tax_rate,
+    tax_rate_label,
     auth_error_hint,
     base_css,
     build_detail_csv,
@@ -87,6 +91,7 @@ from un_receipt import (
     build_journal_csv,
     build_store_category_hints,
     inclusive_tax_amount,
+    journal_block_reason,
     next_record_hash,
     normalize_receipt,
     receipt_to_record,
@@ -2780,6 +2785,29 @@ def verify_email_subscription(email: str, trial_ends_at: str = "") -> tuple[bool
     return False, "", "このアカウントは現在「FREE」です。", kind
 
 
+def _tax_rate_note(record: dict) -> str:
+    """登録直後のお知らせに足す、税率が要確認のときの一言。"""
+    if coerce_tax_rate(record.get("税率(%)")) != TAX_RATE_UNKNOWN:
+        return ""
+    return "（税率は要確認：出力で選んでください）"
+
+
+def fill_tax_for_confirmed_rates(previous: list, records: list) -> None:
+    """「要確認」から税率を選んだ行は、空の消費税額を選んだ税率で埋める。"""
+    unknown = {
+        clean_text(rec.get("_row_hash"))
+        for rec in previous or []
+        if isinstance(rec, dict)
+        and coerce_tax_rate(rec.get("税率(%)")) == TAX_RATE_UNKNOWN
+    } - {""}
+    for rec in records or []:
+        if clean_text(rec.get("_row_hash")) not in unknown:
+            continue
+        rate = coerce_tax_rate(rec.get("税率(%)"))
+        if rate > 0 and not parse_yen(rec.get("消費税額")):
+            rec["消費税額"] = inclusive_tax_amount(rec.get("税込金額"), rate)
+
+
 def record_to_transaction(record: dict, email: str, row_hash: str = "") -> dict:
     """画面の1行（日本語カラム）を un_transactions の1行に変換する。
 
@@ -2804,7 +2832,7 @@ def record_to_transaction(record: dict, email: str, row_hash: str = "") -> dict:
         "source": "kakutei_pro",
         # 検収25・26: 支払方法・登録番号・消費税額もクラウドへ保存する
         # （列が無い環境では送信側で落として再送する）。
-        "tax_rate": parse_yen(record.get("税率(%)")) or 10,
+        "tax_rate": coerce_tax_rate(record.get("税率(%)")),
         "tax_amount": parse_yen(record.get("消費税額")),
         "invoice_no": clean_text(record.get("インボイス番号")),
         "payment_method": clean_text(record.get("支払方法")),
@@ -3068,7 +3096,7 @@ def load_records_from_un(email: str) -> list[dict]:
         return []
     records = []
     for r in rows:
-        _rate = parse_yen(r.get("tax_rate")) or 10
+        _rate = coerce_tax_rate(r.get("tax_rate"))
         records.append(
             {
                 "日付": str(r.get("tx_date") or "")[:10],
@@ -3076,7 +3104,7 @@ def load_records_from_un(email: str) -> list[dict]:
                 "勘定科目": str(r.get("category") or "雑費"),
                 "税込金額": parse_yen(r.get("amount")),
                 # 税率・消費税額・登録番号・支払方法は保存列から復元する。
-                # 列が無い旧データは10%前提で消費税額を逆算する。
+                # 税率が残っていない明細は「要確認」（10%と決めつけない）。
                 "税率(%)": _rate,
                 "消費税額": (
                     parse_yen(r.get("tax_amount"))
@@ -4016,10 +4044,7 @@ def _guest_trial_edit(idx, record) -> None:
         if col in ("税込金額", "消費税額"):
             target[col] = parse_yen(value)
         elif col == "税率(%)":
-            try:
-                target[col] = int(float(value))
-            except (TypeError, ValueError):
-                pass
+            target[col] = coerce_tax_rate(value)
         else:
             target[col] = str(value or "")[:200]
 
@@ -4146,7 +4171,8 @@ def _guest_trial_exports(rows: list) -> dict:
     detail_name = f"kakutei_meisai_taiken_{stamp}.csv"
     detail_bytes = build_detail_csv(records)
     exports = {"std": _guest_trial_file(detail_bytes, detail_name, "text/csv")}
-    for key, (_label, suffix, _builder) in JOURNAL_CSV_FORMATS.items():
+    journal_formats = {} if journal_block_reason(records) else JOURNAL_CSV_FORMATS
+    for key, (_label, suffix, _builder) in journal_formats.items():
         exports[key] = _guest_trial_file(
             build_journal_csv(records, key),
             f"shiwake_{suffix}_taiken_{stamp}.csv",
@@ -4206,6 +4232,7 @@ def _render_pro_guest_demo() -> None:
         categories=list(ACCOUNT_CATEGORIES),
         payments=list(GUEST_TRIAL_PAYMENTS),
         exports=_guest_trial_exports(rows),
+        journal_block=journal_block_reason([row["record"] for row in rows]),
         ack=st.session_state.get("_pro_trial_ack") or {},
         key="pro_trial",
         default=None,
@@ -5031,6 +5058,7 @@ def _settle_ocr_batch(preps, results) -> None:
     if len(successes) == 1 and len(preps) == 1:
         row = successes[0]
         review_note = "（科目は要確認：出力で直せます）" if row.get("要確認") else ""
+        review_note += _tax_rate_note(row)
         status["detail"] = (
             f"{row['日付']} / {row['取引先・店名']} / {row['勘定科目']} / "
             f"¥{row['税込金額']:,}{review_note}{un_note}"
@@ -5041,6 +5069,9 @@ def _settle_ocr_batch(preps, results) -> None:
         review_count = sum(1 for r in successes if r.get("要確認"))
         if review_count:
             detail += f" ／ うち {review_count} 件は科目が要確認です（出力で直せます）"
+        rate_count = sum(1 for r in successes if _tax_rate_note(r))
+        if rate_count:
+            detail += f" ／ うち {rate_count} 件は税率が要確認です（出力で直せます）"
         status["detail"] = detail
     st.session_state["ocr_status"] = status
 
@@ -5160,6 +5191,7 @@ def _register_one_prep(prep: dict) -> None:
         return
     un_note = _sync_rows_to_un([row])
     review_note = "（科目は要確認：出力で直せます）" if row.get("要確認") else ""
+    review_note += _tax_rate_note(row)
     st.session_state["ocr_status"] = {
         "ok": 1,
         "detail": (
@@ -5536,7 +5568,10 @@ if _section == "export":
         # 復元レコード（消費税額="" 等）と撮影直後レコード（数値）が混ざると
         # 列の型が混在し、data_editor が型不一致でエラーになる
         # （2026-12-13 実機：1枚撮影→出力でエラー）。表示前に型をそろえる。
-        for _col in ["税込金額", "税率(%)", "消費税額"]:
+        # 税率は選択肢の表示にする（読めない値は「要確認」。0% にしない）。
+        if "税率(%)" in df_view.columns:
+            df_view["税率(%)"] = df_view["税率(%)"].map(tax_rate_label)
+        for _col in ["税込金額", "消費税額"]:
             if _col in df_view.columns:
                 df_view[_col] = (
                     pd.to_numeric(df_view[_col], errors="coerce").fillna(0).astype(int)
@@ -5577,7 +5612,9 @@ if _section == "export":
                     "勘定科目", options=list(ACCOUNT_CATEGORIES), width=140
                 ),
                 "取引先・店名": st.column_config.TextColumn("取引先・店名", width=190),
-                "税率(%)": st.column_config.NumberColumn("税率(%)", width=84),
+                "税率(%)": st.column_config.SelectboxColumn(
+                    "税率(%)", options=list(TAX_RATE_LABELS), width=110
+                ),
                 "消費税額": st.column_config.NumberColumn("消費税額", format="¥%,d", width=100),
                 "支払方法": st.column_config.SelectboxColumn(
                     "支払方法",
@@ -5603,9 +5640,12 @@ if _section == "export":
             for _rec in new_records:
                 if clean_text(_rec.get("支払方法")) == PAYMENT_UNSET_LABEL:
                     _rec["支払方法"] = ""
+                if "税率(%)" in _rec:
+                    _rec["税率(%)"] = coerce_tax_rate(_rec["税率(%)"])
             # 行番号ではなく内容で対応付ける（途中の行削除で後ろの行が
             # 削除行のハッシュを引き継ぎ、クラウドで別の行が消えるのを防ぐ）。
             assign_edited_record_hashes(previous, new_records)
+            fill_tax_for_confirmed_rates(previous, new_records)
 
             # クラウド（un_transactions）へ差分を反映
             try:
@@ -5716,35 +5756,39 @@ if _section == "export":
             horizontal=True,
             key="journal_csv_format",
         )
-        # 画像同梱がオンなら、明細と同じく会計ソフト用CSVもレシート画像と
-        # ZIP にまとめる（レシートの保存を基本にする。2026-12-22 ONLEE）。
-        # 画像は大きいので、明細・形式・画像が変わったときだけ作り直す。
-        _journal_cache_key = (
-            records_signature(st.session_state["records"]),
-            journal_format,
-            bool(st.session_state["keep_images"]),
-            tuple(sorted((st.session_state["saved_images"] or {}).keys())),
-        )
-        _journal_export = st.session_state.get("_journal_export_cache") or {}
-        if _journal_export.get("key") != _journal_cache_key:
-            _journal_export = build_journal_export(
-                st.session_state["records"],
+        _journal_reason = journal_block_reason(st.session_state["records"])
+        if _journal_reason:
+            st.warning(_journal_reason)
+        else:
+            # 画像同梱がオンなら、明細と同じく会計ソフト用CSVもレシート画像と
+            # ZIP にまとめる（レシートの保存を基本にする。2026-12-22 ONLEE）。
+            # 画像は大きいので、明細・形式・画像が変わったときだけ作り直す。
+            _journal_cache_key = (
+                records_signature(st.session_state["records"]),
                 journal_format,
                 bool(st.session_state["keep_images"]),
-                st.session_state["saved_images"] or {},
-                _file_stamp(),
+                tuple(sorted((st.session_state["saved_images"] or {}).keys())),
             )
-            _journal_export["key"] = _journal_cache_key
-            st.session_state["_journal_export_cache"] = _journal_export
-        _csv_share_html = build_share_button(
-            _journal_export["bytes"],
-            _journal_export["name"],
-            _journal_export["mime"],
-            label=_journal_export["label"],
-        )
-        # 「保存方法について」は上の保存ブロックに1つだけ置く（重複させない）
-        if _csv_share_html:
-            components.html(_csv_share_html, height=54)
+            _journal_export = st.session_state.get("_journal_export_cache") or {}
+            if _journal_export.get("key") != _journal_cache_key:
+                _journal_export = build_journal_export(
+                    st.session_state["records"],
+                    journal_format,
+                    bool(st.session_state["keep_images"]),
+                    st.session_state["saved_images"] or {},
+                    _file_stamp(),
+                )
+                _journal_export["key"] = _journal_cache_key
+                st.session_state["_journal_export_cache"] = _journal_export
+            _csv_share_html = build_share_button(
+                _journal_export["bytes"],
+                _journal_export["name"],
+                _journal_export["mime"],
+                label=_journal_export["label"],
+            )
+            # 「保存方法について」は上の保存ブロックに1つだけ置く（重複させない）
+            if _csv_share_html:
+                components.html(_csv_share_html, height=54)
 
         st.caption(
             "この画面の表示だけをクリアします（クラウドの明細は消えません。"

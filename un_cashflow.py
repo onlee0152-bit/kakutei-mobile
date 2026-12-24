@@ -22,6 +22,7 @@ from PIL import Image, ImageOps
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from un_common import (
+    TAX_RATE_UNKNOWN,
     ACCOUNT_CATEGORIES,
     FIXED_FLOW_EXPENSE,
     FIXED_FLOW_INCOME,
@@ -2824,6 +2825,32 @@ def update_user_profile(
     )
 
 
+def _post_transactions(rows: list[dict]):
+    """明細を追加する。税の列がまだ無い環境では、その列を外して保存する。"""
+
+    def _post(payload):
+        return sb_request(
+            "POST",
+            "un_transactions",
+            {"on_conflict": "user_email,row_hash"},
+            payload=payload,
+            prefer="resolution=ignore-duplicates,return=representation",
+        )
+
+    try:
+        return _post(rows)
+    except Exception as exc:
+        message = str(exc).lower()
+        if not any(key in message for key in ("tax_rate", "tax_amount")):
+            raise
+        return _post(
+            [
+                {k: v for k, v in row.items() if k not in ("tax_rate", "tax_amount")}
+                for row in rows
+            ]
+        )
+
+
 def save_transactions_to_db(email: str, rows: list[dict]) -> int:
     """明細を保存する。1件の不正行で全体を落とさないよう 200 件ずつ送り、
     失敗したチャンクは 1 件ずつ再試行して原因行だけ切り分ける。"""
@@ -2835,24 +2862,12 @@ def save_transactions_to_db(email: str, rows: list[dict]) -> int:
     for start in range(0, len(rows), 200):
         chunk = rows[start : start + 200]
         try:
-            res = sb_request(
-                "POST",
-                "un_transactions",
-                {"on_conflict": "user_email,row_hash"},
-                payload=chunk,
-                prefer="resolution=ignore-duplicates,return=representation",
-            )
+            res = _post_transactions(chunk)
             total += len(res) if isinstance(res, list) else 0
         except Exception:
             for row in chunk:
                 try:
-                    res = sb_request(
-                        "POST",
-                        "un_transactions",
-                        {"on_conflict": "user_email,row_hash"},
-                        payload=[row],
-                        prefer="resolution=ignore-duplicates,return=representation",
-                    )
+                    res = _post_transactions([row])
                     total += len(res) if isinstance(res, list) else 0
                 except Exception as exc:
                     failures.append(
@@ -5625,6 +5640,8 @@ if _section == VIEW_RECORD and _record_mode == REC_CAPTURE:
                             if record.get("要確認")
                             else ""
                         )
+                        if record.get("税率(%)") == TAX_RATE_UNKNOWN:
+                            review_note += " ※税率は要確認です（レシー撮るの出力で直せます）"
                         set_flash(
                             "success",
                             f"登録しました：{record['日付']} / {record['取引先・店名']} / "
@@ -5691,10 +5708,13 @@ if _section == VIEW_RECORD and _record_mode == REC_CAPTURE:
                             (None, 0, "保存できませんでした。もう一度お試しください。")
                         ] * len(entries)
                     review_total = 0
+                    rate_total = 0
                     for (uploaded, _raw), (_record, added, error) in zip(targets, outcomes):
                         added_total += int(added or 0)
                         if added and _record and _record.get("要確認"):
                             review_total += 1
+                        if added and _record and _record.get("税率(%)") == TAX_RATE_UNKNOWN:
+                            rate_total += 1
                         if error:
                             errors.append(f"{uploaded.name}: {error}")
                 if attempted:
@@ -5706,6 +5726,8 @@ if _section == VIEW_RECORD and _record_mode == REC_CAPTURE:
                             if review_total
                             else ""
                         )
+                        if rate_total:
+                            review_note += f" うち {rate_total} 件は税率が要確認です（レシー撮るの出力で直せます）"
                         set_flash(
                             "success",
                             f"{added_total} 件を保存しました"

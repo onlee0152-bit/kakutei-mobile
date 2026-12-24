@@ -22,6 +22,8 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from un_common import (
+    TAX_RATE_UNKNOWN,
+    coerce_tax_rate,
     ACCOUNT_CATEGORIES,
     clean_text,
     classify_cf_attribute,
@@ -238,7 +240,10 @@ def receipt_prompt(store_hints: dict | None = None) -> str:
         "- party_count: 飲食の人数（「○名様」「人数」などが領収書に明記されている"
         "場合のみ整数。不明時は 0）。品目の個数や金額から人数を推測しないでください。"
         "会議費・接待交際費の1人あたり判定にだけ使います。",
-        "- tax_rate: 主な消費税率（10 または 8 または 0）",
+        "- tax_rate: 主な消費税率（10 または 8 または 1 または 0）。"
+        "レシートの税率の表記や消費税額から判断してください。0 は非課税・"
+        "不課税と分かる場合だけです。判断できない場合は -1 にしてください"
+        "（日付や店の種類だけで推測しないでください）。",
         "- tax_amount: 消費税額（整数。レシートに書かれた額をそのまま。"
         "記載がなければ 0）",
         "- invoice_no: インボイス登録番号（Tから始まる13桁。なければ空文字）",
@@ -639,12 +644,8 @@ def normalize_receipt(parsed: dict) -> dict:
         else:
             confidence = "low"
             needs_review = True
-    try:
-        tax_rate = int(parsed.get("tax_rate") or 10)
-    except (TypeError, ValueError):
-        tax_rate = 10
-    if tax_rate not in (0, 8, 10):
-        tax_rate = 10
+    # 読めない税率は 10% にせず TAX_RATE_UNKNOWN（画面では「要確認」）。
+    tax_rate = coerce_tax_rate(parsed.get("tax_rate"))
     return {
         "date": normalize_date(parsed.get("date"), default=""),
         "store": clean_text(parsed.get("store")),
@@ -715,6 +716,9 @@ def receipt_to_transaction(
         "amount": item["amount"],
         "memo": memo,
         "source": "kakutei_pro",
+        # UN で撮った分も税率を保存する（レシー撮るで開いても変わらないように）。
+        "tax_rate": item["tax_rate"],
+        "tax_amount": item["tax_amount"],
     }
 
 
@@ -814,6 +818,8 @@ def summarize_records(records: list[dict]) -> dict:
 # - 税区分は税込経理を前提に、借方だけ付ける。貸方は「対象外」。
 # - 税率8%は軽減税率として扱う（現在のレシートの8%はほぼ飲食料品のため。
 #   旧税率8%の取引は取り込み側で税区分を直す前提）。
+# - 税率が要確認の行と、税区分名が確かめられていない税率（1%）の行がある間は
+#   仕訳CSVを作らない。別の税区分で黙って出さないため（journal_block_reason）。
 
 # 支払方法 → 相手勘定科目（貸方）。電子マネー・QR は現金同等物として
 # 現金に寄せ、振込は普通預金、不明・その他は現金に落とす。
@@ -831,13 +837,46 @@ def counter_account_for_payment(payment_method) -> str:
     return COUNTER_ACCOUNT_BY_PAYMENT.get(clean_text(payment_method), "現金")
 
 
-def _coerce_tax_rate(value) -> int:
-    """画面レコードの税率を 10 / 8 / 0 に寄せる（読めない値は 10）。"""
-    try:
-        rate = int(float(value))
-    except (TypeError, ValueError):
-        return 10
-    return rate if rate in (0, 8, 10) else 10
+# 仕訳CSVに出せる税率。1% は freee・マネーフォワード・弥生の税区分名の
+# 公式発表を確認できていないため、確認できたら税区分名と一緒にここへ足す。
+JOURNAL_TAX_RATES = (10, 8, 0)
+
+
+class JournalTaxRateError(ValueError):
+    """仕訳CSVに出せない税率の行があるとき。"""
+
+
+def journal_block_reason(records) -> str:
+    """仕訳CSVを作れない理由（作れるときは空文字）。"""
+    rates = [
+        coerce_tax_rate(rec.get("税率(%)"))
+        for rec in records or []
+        if isinstance(rec, dict)
+    ]
+    unknown = sum(1 for rate in rates if rate == TAX_RATE_UNKNOWN)
+    unsupported = sum(
+        1 for rate in rates if rate != TAX_RATE_UNKNOWN and rate not in JOURNAL_TAX_RATES
+    )
+    reasons = []
+    if unknown:
+        reasons.append(f"税率が要確認の明細が{unknown}件あります。税率を選ぶと出力できます。")
+    if unsupported:
+        reasons.append(
+            f"税率1%の明細が{unsupported}件あります。会計ソフトの1%の税区分名を"
+            "確認中のため、会計ソフト用CSVはまだ出力できません（明細CSVは出力できます）。"
+        )
+    return "".join(reasons)
+
+
+def _journal_entries(records) -> list[dict]:
+    reason = journal_block_reason(records)
+    if reason:
+        raise JournalTaxRateError(reason)
+    return [
+        _journal_entry_from_record(rec)
+        for rec in records or []
+        if isinstance(rec, dict)
+    ]
 
 
 def _journal_entry_from_record(record: dict) -> dict:
@@ -853,7 +892,7 @@ def _journal_entry_from_record(record: dict) -> dict:
         "credit_account": counter_account_for_payment(record.get("支払方法")),
         "amount": parse_yen(record.get("税込金額")),
         "tax_amount": parse_yen(record.get("消費税額")),
-        "tax_rate": _coerce_tax_rate(record.get("税率(%)")),
+        "tax_rate": coerce_tax_rate(record.get("税率(%)")),
         "store": clean_text(record.get("取引先・店名")),
         "summary": clean_text(record.get("摘要・品目")),
         "invoice_no": clean_text(record.get("インボイス番号")),
@@ -923,11 +962,7 @@ def build_freee_journal_csv(records: list[dict]) -> bytes:
     金額は税込で入れ、取り込み時に「全ての金額が内税（税込）」を選ぶ前提。
     """
     rows = [["[表題行]"] + FREEE_JOURNAL_HEADER]
-    entries = [
-        _journal_entry_from_record(rec)
-        for rec in records or []
-        if isinstance(rec, dict)
-    ]
+    entries = _journal_entries(records)
     for index, entry in enumerate(entries, start=1):
         summary = entry["summary"]
         memo = _invoice_memo(entry["invoice_no"])
@@ -1000,11 +1035,7 @@ def build_mf_journal_csv(records: list[dict]) -> bytes:
     マネーフォワード側で計算されるため、金額は税込で入れる）。
     """
     rows = [MF_JOURNAL_HEADER]
-    entries = [
-        _journal_entry_from_record(rec)
-        for rec in records or []
-        if isinstance(rec, dict)
-    ]
+    entries = _journal_entries(records)
     for index, entry in enumerate(entries, start=1):
         rows.append([
             str(index),  # 取引No: 1件ずつ別番号にして単一仕訳として取り込む
@@ -1060,11 +1091,7 @@ def build_yayoi_journal_csv(records: list[dict]) -> bytes:
     摘要は半角64桁・仕訳メモは半角180桁で切り捨てられるため先に丸める。
     """
     rows = []
-    entries = [
-        _journal_entry_from_record(rec)
-        for rec in records or []
-        if isinstance(rec, dict)
-    ]
+    entries = _journal_entries(records)
     for entry in entries:
         summary = " ".join(
             part for part in (entry["store"], entry["summary"]) if part

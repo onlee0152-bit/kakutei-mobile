@@ -21,6 +21,7 @@ from un_receipt import (  # noqa: E402
     normalize_receipt,
     parse_json_text,
     receipt_image_filename,
+    receipt_prompt,
     receipt_to_record,
     receipt_to_transaction,
     summarize_records,
@@ -61,12 +62,25 @@ class NormalizeReceiptTest(unittest.TestCase):
         item = normalize_receipt({})
         self.assertEqual(item["amount"], 0)
         self.assertEqual(item["category"], "雑費")
-        self.assertEqual(item["tax_rate"], 10)
+        self.assertEqual(item["tax_rate"], -1)
         self.assertEqual(item["invoice_no"], "")
 
-    def test_odd_tax_rate_falls_back_to_10(self):
-        self.assertEqual(normalize_receipt({"tax_rate": 5})["tax_rate"], 10)
+    def test_unknown_tax_rate_is_not_replaced_with_10(self):
+        for raw in (5, -1, "", None, "abc", 8.5, True):
+            item = normalize_receipt({"tax_rate": raw, "amount": 1080})
+            self.assertEqual(item["tax_rate"], -1, raw)
+            self.assertEqual(item["tax_amount"], 0, raw)
         self.assertEqual(normalize_receipt({"tax_rate": "8"})["tax_rate"], 8)
+
+    def test_one_percent_and_zero_are_kept(self):
+        item = normalize_receipt({"tax_rate": 1, "amount": 1010})
+        self.assertEqual((item["tax_rate"], item["tax_amount"]), (1, 10))
+        self.assertEqual(normalize_receipt({"tax_rate": 0})["tax_rate"], 0)
+
+    def test_prompt_offers_one_percent_and_unknown(self):
+        prompt = receipt_prompt()
+        self.assertIn("10 または 8 または 1 または 0", prompt)
+        self.assertIn("-1", prompt)
 
     def test_unknown_category_is_kept(self):
         self.assertEqual(normalize_receipt({"category": "特別な科目"})["category"], "特別な科目")

@@ -227,6 +227,7 @@ body.intro #app{display:none}
         <label><span>品目</span><input id="fItems"></label>
       </form>
       <p class="note hide" id="review">勘定科目は自信が低いため、確かめてください。</p>
+      <p class="note hide" id="rateReview">税率が読み取れませんでした。レシートを見て選んでください。</p>
       <div class="acts">
         <button class="btn pri big" id="openExport"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>エクスポート</button>
         <button class="btn big" id="again">もう1枚撮る</button>
@@ -393,7 +394,7 @@ function setOptions(sel, list, value) {
   sel.innerHTML = opts.map(function (o) { return '<option value="' + esc(o) + '">' + esc(o) + '</option>'; }).join('');
   sel.value = String(value == null ? '' : value);
 }
-function rateLabel(r) { return r === '8' ? '8%（軽減）' : r + '%'; }
+function rateLabel(r) { return r === '-1' ? '要確認' : (r === '8' || r === '1') ? r + '%（軽減）' : r + '%'; }
 
 var FIELDS = {fDate:'日付', fStore:'取引先・店名', fTotal:'税込金額', fTax:'消費税額', fRate:'税率(%)', fPay:'支払方法', fAcc:'勘定科目', fReg:'インボイス番号', fItems:'摘要・品目'};
 function fill() {
@@ -405,13 +406,15 @@ function fill() {
   $('fDate').value = r['日付'] || ''; $('fStore').value = r['取引先・店名'] || '';
   $('fTotal').value = r['税込金額'] == null ? '' : r['税込金額']; $('fTax').value = r['消費税額'] == null ? '' : r['消費税額'];
   $('fReg').value = r['インボイス番号'] || ''; $('fItems').value = r['摘要・品目'] || '';
-  var rates = ['10', '8', '0'], rate = String(r['税率(%)'] == null ? '' : r['税率(%)']);
+  var rates = ['10', '8', '1', '0'], rate = String(r['税率(%)'] == null ? -1 : r['税率(%)']);
+  if (rate === '-1') rates.push('-1');
   setOptions($('fRate'), rates, rate);
   [].forEach.call($('fRate').options, function (o) { o.textContent = rateLabel(o.value); });
   setOptions($('fPay'), a.payments || [], r['支払方法'] || '');
   setOptions($('fAcc'), a.categories || [], r['勘定科目'] || '');
   $('srcNote').textContent = row.source === 'sample' ? '（サンプルの結果です）' : '（保存はされません）';
   $('review').classList.toggle('hide', !r['要確認']);
+  $('rateReview').classList.toggle('hide', rate !== '-1');
   hero(r);
 }
 function hero(r) {
@@ -423,6 +426,7 @@ function numOnly(v) { return Number(String(v).replace(/[^\d]/g, '')) || 0; }
 $('fields').addEventListener('input', function (e) {
   var row = S.rows[S.cur], k = FIELDS[e.target.id]; if (!row || !k) return;
   row.record[k] = (k === '税込金額' || k === '消費税額') ? numOnly(e.target.value) : (k === '税率(%)' ? Number(e.target.value) : e.target.value);
+  if (k === '税率(%)') $('rateReview').classList.toggle('hide', e.target.value !== '-1');
   hero(row.record);
 });
 /* 直した内容は、欄を離れたときにアプリへ送る（書き出しは本番の部品で作り直す） */
@@ -579,7 +583,8 @@ function fileOf() {
 function grid() {
   var ex = (S.args || {}).exports || {}, f = ex[S.tab] || {rows: []};
   $('tabs').innerHTML = TABS.map(function (t) { return '<button class="tab" role="tab" data-k="' + t[0] + '" aria-selected="' + (t[0] === S.tab) + '"><b>' + t[1] + '</b><small>' + t[2] + '</small></button>'; }).join('');
-  $('cap').textContent = TABS.filter(function (t) { return t[0] === S.tab; })[0][3];
+  var blocked = S.tab !== 'std' && (S.args || {}).journal_block;
+  $('cap').textContent = blocked || TABS.filter(function (t) { return t[0] === S.tab; })[0][3];
   var rows = (f.rows || []).slice(), head = rows.shift() || [];
   var L = head.map(function (_, i) { return String.fromCharCode(65 + i); });
   while (rows.length < 5) rows.push(head.map(function () { return ''; }));
