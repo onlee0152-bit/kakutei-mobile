@@ -4171,8 +4171,9 @@ def _guest_trial_exports(rows: list) -> dict:
     detail_name = f"kakutei_meisai_taiken_{stamp}.csv"
     detail_bytes = build_detail_csv(records)
     exports = {"std": _guest_trial_file(detail_bytes, detail_name, "text/csv")}
-    journal_formats = {} if journal_block_reason(records) else JOURNAL_CSV_FORMATS
-    for key, (_label, suffix, _builder) in journal_formats.items():
+    for key, (_label, suffix, _builder) in JOURNAL_CSV_FORMATS.items():
+        if journal_block_reason(records, key):
+            continue
         exports[key] = _guest_trial_file(
             build_journal_csv(records, key),
             f"shiwake_{suffix}_taiken_{stamp}.csv",
@@ -4232,7 +4233,10 @@ def _render_pro_guest_demo() -> None:
         categories=list(ACCOUNT_CATEGORIES),
         payments=list(GUEST_TRIAL_PAYMENTS),
         exports=_guest_trial_exports(rows),
-        journal_block=journal_block_reason([row["record"] for row in rows]),
+        journal_block={
+            key: journal_block_reason([row["record"] for row in rows], key)
+            for key in JOURNAL_CSV_FORMATS
+        },
         ack=st.session_state.get("_pro_trial_ack") or {},
         key="pro_trial",
         default=None,
@@ -5756,7 +5760,9 @@ if _section == "export":
             horizontal=True,
             key="journal_csv_format",
         )
-        _journal_reason = journal_block_reason(st.session_state["records"])
+        _journal_reason = journal_block_reason(
+            st.session_state["records"], journal_format
+        )
         if _journal_reason:
             st.warning(_journal_reason)
         else:

@@ -818,8 +818,8 @@ def summarize_records(records: list[dict]) -> dict:
 # - 税区分は税込経理を前提に、借方だけ付ける。貸方は「対象外」。
 # - 税率8%は軽減税率として扱う（現在のレシートの8%はほぼ飲食料品のため。
 #   旧税率8%の取引は取り込み側で税区分を直す前提）。
-# - 税率が要確認の行と、税区分名が確かめられていない税率（1%）の行がある間は
-#   仕訳CSVを作らない。別の税区分で黙って出さないため（journal_block_reason）。
+# - 税率が要確認の行と、そのソフトの税区分名が確かめられていない税率の行が
+#   ある間は仕訳CSVを作らない。別の税区分で黙って出さないため（journal_block_reason）。
 
 # 支払方法 → 相手勘定科目（貸方）。電子マネー・QR は現金同等物として
 # 現金に寄せ、振込は普通預金、不明・その他は現金に落とす。
@@ -837,39 +837,60 @@ def counter_account_for_payment(payment_method) -> str:
     return COUNTER_ACCOUNT_BY_PAYMENT.get(clean_text(payment_method), "現金")
 
 
-# 仕訳CSVに出せる税率。1% は freee・マネーフォワード・弥生の税区分名の
-# 公式発表を確認できていないため、確認できたら税区分名と一緒にここへ足す。
-JOURNAL_TAX_RATES = (10, 8, 0)
+# ソフトごとの、仕訳CSVに出せる税率。
+# 1% は freee だけ税区分名が公表されている（freee会計API の変更のお知らせ
+# 2026-12-25「課対仕入1%（軽）」）。マネーフォワードと弥生は公式の名称を
+# 確認できたら、税区分の関数に足してからここに 1 を加える。
+JOURNAL_TAX_RATES = {
+    "freee": (10, 8, 1, 0),
+    "mf": (10, 8, 0),
+    "yayoi": (10, 8, 0),
+}
+# 飲食料品の1%が使える取引日（2027-04-01 から 2029-03-31 まで）。
+ONE_PERCENT_PERIOD = ("2027-04-01", "2029-03-31")
 
 
 class JournalTaxRateError(ValueError):
     """仕訳CSVに出せない税率の行があるとき。"""
 
 
-def journal_block_reason(records) -> str:
+def journal_block_reason(records, format_key: str = "freee") -> str:
     """仕訳CSVを作れない理由（作れるときは空文字）。"""
-    rates = [
-        coerce_tax_rate(rec.get("税率(%)"))
-        for rec in records or []
-        if isinstance(rec, dict)
-    ]
-    unknown = sum(1 for rate in rates if rate == TAX_RATE_UNKNOWN)
-    unsupported = sum(
-        1 for rate in rates if rate != TAX_RATE_UNKNOWN and rate not in JOURNAL_TAX_RATES
-    )
+    key = format_key if format_key in JOURNAL_TAX_RATES else "freee"
+    unknown = unsupported = out_of_period = 0
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        rate = coerce_tax_rate(rec.get("税率(%)"))
+        if rate == TAX_RATE_UNKNOWN:
+            unknown += 1
+            continue
+        if rate == 1:
+            day = normalize_date(rec.get("日付"), default="")
+            if day and not ONE_PERCENT_PERIOD[0] <= day <= ONE_PERCENT_PERIOD[1]:
+                out_of_period += 1
+                continue
+        if rate not in JOURNAL_TAX_RATES[key]:
+            unsupported += 1
     reasons = []
     if unknown:
         reasons.append(f"税率が要確認の明細が{unknown}件あります。税率を選ぶと出力できます。")
-    if unsupported:
+    if out_of_period:
         reasons.append(
-            f"税率1%の明細が{unsupported}件あります。会計ソフトの1%の税区分名を"
-            "確認中のため、会計ソフト用CSVはまだ出力できません（明細CSVは出力できます）。"
+            f"日付が1%の期間（2027年4月1日〜2029年3月31日）の外なのに税率1%の明細が"
+            f"{out_of_period}件あります。日付か税率を直すと出力できます。"
+        )
+    if unsupported:
+        label = JOURNAL_CSV_FORMATS[key][0]
+        reasons.append(
+            f"税率1%の明細が{unsupported}件あります。{label}の1%の税区分名を"
+            "確認中のため、このCSVはまだ出力できません（明細CSVは出力できます）。"
         )
     return "".join(reasons)
 
 
-def _journal_entries(records) -> list[dict]:
-    reason = journal_block_reason(records)
+def _journal_entries(records, format_key: str) -> list[dict]:
+    reason = journal_block_reason(records, format_key)
     if reason:
         raise JournalTaxRateError(reason)
     return [
@@ -951,6 +972,8 @@ def _freee_tax_category(tax_rate: int, *, debit: bool) -> str:
         return "課対仕入10%"
     if tax_rate == 8:
         return "課対仕入8%（軽）"
+    if tax_rate == 1:
+        return "課対仕入1%（軽）"
     return "対象外"
 
 
@@ -962,7 +985,7 @@ def build_freee_journal_csv(records: list[dict]) -> bytes:
     金額は税込で入れ、取り込み時に「全ての金額が内税（税込）」を選ぶ前提。
     """
     rows = [["[表題行]"] + FREEE_JOURNAL_HEADER]
-    entries = _journal_entries(records)
+    entries = _journal_entries(records, "freee")
     for index, entry in enumerate(entries, start=1):
         summary = entry["summary"]
         memo = _invoice_memo(entry["invoice_no"])
@@ -1035,7 +1058,7 @@ def build_mf_journal_csv(records: list[dict]) -> bytes:
     マネーフォワード側で計算されるため、金額は税込で入れる）。
     """
     rows = [MF_JOURNAL_HEADER]
-    entries = _journal_entries(records)
+    entries = _journal_entries(records, "mf")
     for index, entry in enumerate(entries, start=1):
         rows.append([
             str(index),  # 取引No: 1件ずつ別番号にして単一仕訳として取り込む
@@ -1091,7 +1114,7 @@ def build_yayoi_journal_csv(records: list[dict]) -> bytes:
     摘要は半角64桁・仕訳メモは半角180桁で切り捨てられるため先に丸める。
     """
     rows = []
-    entries = _journal_entries(records)
+    entries = _journal_entries(records, "yayoi")
     for entry in entries:
         summary = " ".join(
             part for part in (entry["store"], entry["summary"]) if part

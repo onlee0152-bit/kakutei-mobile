@@ -583,7 +583,7 @@ function fileOf() {
 function grid() {
   var ex = (S.args || {}).exports || {}, f = ex[S.tab] || {rows: []};
   $('tabs').innerHTML = TABS.map(function (t) { return '<button class="tab" role="tab" data-k="' + t[0] + '" aria-selected="' + (t[0] === S.tab) + '"><b>' + t[1] + '</b><small>' + t[2] + '</small></button>'; }).join('');
-  var blocked = S.tab !== 'std' && (S.args || {}).journal_block;
+  var blocked = ((S.args || {}).journal_block || {})[S.tab];
   $('cap').textContent = blocked || TABS.filter(function (t) { return t[0] === S.tab; })[0][3];
   var rows = (f.rows || []).slice(), head = rows.shift() || [];
   var L = head.map(function (_, i) { return String.fromCharCode(65 + i); });

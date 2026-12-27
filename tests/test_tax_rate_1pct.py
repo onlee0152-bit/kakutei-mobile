@@ -72,13 +72,28 @@ class ExportTest(unittest.TestCase):
         col = rows[0].index("税率(%)")
         self.assertEqual([rows[1][col], rows[2][col]], ["要確認", "1"])
 
-    def test_journal_csv_is_not_made_for_unknown_or_one_percent(self):
-        for rate in (TAX_RATE_UNKNOWN, "", 1):
+    def test_journal_csv_is_not_made_for_unknown_rate(self):
+        for rate in (TAX_RATE_UNKNOWN, ""):
             records = [_record(10), _record(rate)]
-            self.assertIn("1件", journal_block_reason(records))
             for key in JOURNAL_CSV_FORMATS:
+                self.assertIn("1件", journal_block_reason(records, key))
                 with self.assertRaises(JournalTaxRateError):
                     build_journal_csv(records, key)
+
+    def test_one_percent_goes_out_only_to_freee(self):
+        records = [_record(10), _record(1)]
+        data = build_journal_csv(records, "freee").decode("cp932")
+        rows = list(csv.reader(io.StringIO(data)))
+        self.assertEqual([rows[1][16], rows[2][16]], ["課対仕入10%", "課対仕入1%（軽）"])
+        for key in ("mf", "yayoi"):
+            with self.assertRaises(JournalTaxRateError):
+                build_journal_csv(records, key)
+
+    def test_one_percent_before_april_2027_is_not_exported(self):
+        early = {**_record(1), "日付": "2027-03-31"}
+        self.assertIn("期間", journal_block_reason([early], "freee"))
+        with self.assertRaises(JournalTaxRateError):
+            build_journal_csv([early], "freee")
 
     def test_journal_csv_still_works_for_past_rates(self):
         records = [_record(10), _record(8), _record(0)]
