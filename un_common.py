@@ -67,6 +67,48 @@ def safe_email_html(email) -> str:
     return text.replace("@", "&#64;&#8203;")
 
 
+# 消費税率（%）。1% は 2027-04-01〜2029-03-31 の飲食料品（国税庁の公表内容）。
+# 8% は過去のレシートと新聞の定期購読などに残る。0 は非課税・不課税・対象外。
+TAX_RATES = (10, 8, 1, 0)
+# 税率が分からない印。10% に置き換えず「要確認」のまま持つ。
+# DB の tax_rate（integer 列）にもこの値で保存し、列の追加は要らない。
+TAX_RATE_UNKNOWN = -1
+TAX_RATE_UNKNOWN_LABEL = "要確認"
+_TAX_RATE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[%％]?\s*(?:（[^）]*）|\([^)]*\))?")
+
+
+def coerce_tax_rate(value) -> int:
+    """税率を TAX_RATES のどれかに寄せる。読めない値は TAX_RATE_UNKNOWN。
+
+    "8%（軽減）" のような表示ラベルも受け付ける。"対象外" は 0。
+    """
+    if is_missing(value) or isinstance(value, bool):
+        return TAX_RATE_UNKNOWN
+    text = str(value).strip()
+    if text == "対象外":
+        return 0
+    match = _TAX_RATE_RE.fullmatch(text)
+    if not match:
+        return TAX_RATE_UNKNOWN
+    number = float(match.group(1))
+    return int(number) if number in TAX_RATES else TAX_RATE_UNKNOWN
+
+
+def tax_rate_label(value) -> str:
+    """画面の税率の表示。"""
+    rate = coerce_tax_rate(value)
+    if rate == TAX_RATE_UNKNOWN:
+        return TAX_RATE_UNKNOWN_LABEL
+    if rate in (8, 1):
+        return f"{rate}%（軽減）"
+    return "0%（対象外）" if rate == 0 else f"{rate}%"
+
+
+TAX_RATE_LABELS = tuple(
+    tax_rate_label(rate) for rate in (*TAX_RATES, TAX_RATE_UNKNOWN)
+)
+
+
 def parse_yen(value) -> int:
     """金額セルを安全に int（円）へ変換する。
 
@@ -993,7 +1035,9 @@ SYNC_FIELDS = (
 
 
 def _sync_value(field: str, value):
-    if field in ("amount", "tax_rate", "tax_amount"):
+    if field == "tax_rate":
+        return coerce_tax_rate(value)
+    if field in ("amount", "tax_amount"):
         return parse_yen(value)
     if field == "tx_date":
         return normalize_date(value, default="")
@@ -1643,6 +1687,9 @@ def build_detail_csv(records: list) -> bytes:
                     value = int(float(value))
                 except (TypeError, ValueError):
                     value = 0
+            elif col == "税率(%)":
+                rate = coerce_tax_rate(value)
+                value = TAX_RATE_UNKNOWN_LABEL if rate == TAX_RATE_UNKNOWN else rate
             elif value is None:
                 value = ""
             row.append(value)

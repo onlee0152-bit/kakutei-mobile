@@ -60,7 +60,7 @@ def analyze_receipt(client: genai.Client, model: str, file_bytes: bytes, mime_ty
     - 取引先: 店名・支払先
     - 勘定科目: {ACCOUNTS} から最適なものを1つ選択
     - 金額: 合計金額（整数のみ、カンマなし）
-    - 税率: "10%", "8%（軽減）", "対象外" のいずれか
+    - 税率: "10%", "8%（軽減）", "1%（軽減）", "対象外", "要確認" のいずれか（判断できない場合は推測せず "要確認"）
     - インボイス番号: Tから始まる13桁の番号（なければ空文字）
     - 備考: 品目や用途の要約（20文字以内）
     """
@@ -95,7 +95,7 @@ def process_and_append(raw_bytes: bytes, is_pdf: bool = False):
                 "取引先": res.get("取引先", ""),
                 "勘定科目": res.get("勘定科目", "雑費"),
                 "金額": int(res.get("金額", 0) or 0),
-                "税率": res.get("税率", "10%"),
+                "税率": res.get("税率") or "要確認",
                 "インボイス番号": res.get("インボイス番号", ""),
                 "備考": res.get("備考", ""),
             }
@@ -133,7 +133,7 @@ with tab2:
             column_config={
                 "金額": st.column_config.NumberColumn("金額（円）", format="%d"),
                 "勘定科目": st.column_config.SelectboxColumn("勘定科目", options=ACCOUNTS),
-                "税率": st.column_config.SelectboxColumn("税率", options=["10%", "8%（軽減）", "対象外"]),
+                "税率": st.column_config.SelectboxColumn("税率", options=["10%", "8%（軽減）", "1%（軽減）", "対象外", "要確認"]),
             },
         )
         if st.button("💾 修正内容を保存"):
