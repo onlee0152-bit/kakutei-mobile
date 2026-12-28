@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex">
+<style>body{margin:0;background:#777}iframe{display:block;width:390px;height:844px;border:0;background:#fff}</style>
+<iframe id="f"></iframe>
+<script>
+var p=new URLSearchParams(location.search).get('p');
+document.getElementById('f').src = p==='trial' ? '../components/pro_trial/index.html' : 'mock/new-'+p+'.html';
+</script>
