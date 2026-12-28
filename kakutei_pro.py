@@ -1376,6 +1376,18 @@ _PRO_THEME_CSS = """
         font-weight: 500 !important;
         color: #7A7163 !important;
     }
+    /* 鉛筆で開く欄の勘定科目の組：低めにして一覧を短くする */
+    [class*="st-key-pick_fold_"] [data-testid="stExpander"] details {
+        border-radius: 12px !important;
+    }
+    [class*="st-key-pick_fold_"] [data-testid="stExpander"] summary {
+        min-height: 2.15rem !important;
+        padding: 0.2rem 0.6rem !important;
+    }
+    [class*="st-key-pick_fold_"] [data-testid="stExpander"] summary p {
+        font-size: 0.84rem !important;
+        letter-spacing: 0 !important;
+    }
     /* flash メッセージは薄い帯にする（大きなブロックにしない） */
     [data-testid="stAlert"] {
         background: #FFFFFF !important;
@@ -4837,6 +4849,204 @@ def rebuild_export_files():
     st.session_state["export_signature"] = signature
 
 
+def _commit_record_edits(previous: list, new_records: list) -> dict:
+    """直した明細を画面に入れ、クラウド（un_transactions）へ差分を反映する。"""
+    fill_tax_for_confirmed_rates(previous, new_records)
+    try:
+        sync_result = sync_edited_records(previous, new_records)
+    except Exception as exc:
+        sync_result = {
+            "updated": 0,
+            "added": 0,
+            "deleted": 0,
+            "failed": [str(exc)],
+            "skipped": False,
+            "hash_updates": {},
+        }
+    for old_hash, new_hash in (sync_result.get("hash_updates") or {}).items():
+        for rec in new_records:
+            if clean_text(rec.get("_row_hash")) == old_hash:
+                rec["_row_hash"] = new_hash
+                break
+
+    st.session_state["records"] = new_records
+    st.session_state["export_dirty"] = True
+    rebuild_export_files()
+    return sync_result
+
+
+def _show_sync_result(sync_result: dict) -> None:
+    if sync_result.get("skipped"):
+        st.warning(
+            "表の変更はこの画面には反映しましたが、UN未ログインのためクラウドには保存していません。"
+            "ログインすると次回から同期されます。"
+        )
+        return
+    parts = []
+    if sync_result.get("updated"):
+        parts.append(f"{sync_result['updated']} 件を更新")
+    if sync_result.get("added"):
+        parts.append(f"{sync_result['added']} 件を追加")
+    if parts:
+        st.success("UN（クラウド）へ" + "・".join(parts) + "しました。")
+    if sync_result.get("deleted"):
+        st.success(f"{sync_result['deleted']} 行を削除し、クラウドにも反映しました。")
+    for message in sync_result.get("failed") or []:
+        st.warning(f"クラウドに反映できませんでした: {message}")
+
+
+# 表の選択欄は、押すと検索の入力欄が開き、スマホではキーボードと Safari の
+# アドレスバーが選択肢に重なる。勘定科目・支払方法・税率は、行の鉛筆を押すと
+# 表の下に出るボタンで選び、「完了」で閉じる（2026-12-28 ONLEE
+# 「연필표시를 누르면 편집상자가 뜨고 완료를 누르면 사라짐」）。
+EDIT_COLUMN = "編集"
+EDIT_ICON = ":material/edit:"
+# 勘定科目は「最近使った」を先に出し、残りは説明つきの組にたたむ
+# （2026-12-28 ONLEE「과목을 그렇게 바꿔 줘」）。
+RECENT_CATEGORY_LIMIT = 4
+CATEGORY_GROUPS = (
+    ("買う・直す", "文具・本・修理・仕入", ("消耗品費", "新聞図書費", "修繕費", "仕入高")),
+    ("移動・送料", "電車・車・宅配", ("旅費交通費", "車両費", "荷造運賃")),
+    ("会議・宣伝", "会食・社員・広告", ("会議費", "接待交際費", "福利厚生費", "広告宣伝費")),
+    ("家賃・光熱・通信", "電気・ネット", ("地代家賃", "水道光熱費", "通信費")),
+    ("手数料・税・他", "振込・印紙・保険",
+     ("支払手数料", "租税公課", "保険料", "外注工賃", "雑費")),
+)
+ROW_PICKS = (
+    ("支払方法", "支払方法", GUEST_TRIAL_PAYMENTS, "pick_payment"),
+    ("税率(%)", "税率", TAX_RATE_LABELS, "pick_tax"),
+)
+
+
+def recent_categories(records: list, limit: int = RECENT_CATEGORY_LIMIT) -> list:
+    """本人の明細から、登録が新しい順に使った勘定科目を返す（重複なし）。"""
+    newest_first = sorted(
+        enumerate(records),
+        key=lambda item: (
+            str(item[1].get("_created_at") or item[1].get("日付") or ""),
+            item[0],
+        ),
+        reverse=True,
+    )
+    found = []
+    for _, record in newest_first:
+        category = clean_text(record.get("勘定科目"))
+        if category in ACCOUNT_CATEGORIES and category not in found:
+            found.append(category)
+            if len(found) == limit:
+                break
+    return found
+
+
+def _category_pills(label: str, options: tuple, key: str, index: int, current: str,
+                    **kwargs) -> None:
+    st.session_state[key] = current if current in options else None
+    st.pills(
+        label,
+        options,
+        key=key,
+        on_change=_apply_row_pick,
+        args=(index, "勘定科目", key),
+        **kwargs,
+    )
+
+
+def _render_category_pick(records: list, index: int) -> None:
+    current = clean_text(records[index].get("勘定科目"))
+    st.markdown(f"勘定科目：**{current if current in ACCOUNT_CATEGORIES else '未選択'}**")
+    recent = tuple(recent_categories(records))
+    if recent:
+        _category_pills("最近使った", recent, "pick_recent", index, current)
+    with st.container(gap="xxsmall"):
+        for number, (title, note, options) in enumerate(CATEGORY_GROUPS):
+            # key に行番号を入れて、別の行を開いたときは閉じた状態にする。
+            with st.expander(
+                f"**{title}**　:gray[{note}]", key=f"pick_fold_{index}_{number}"
+            ):
+                _category_pills(
+                    title, options, f"pick_group_{number}", index, current,
+                    label_visibility="collapsed",
+                )
+
+
+def _open_row_picker() -> None:
+    """表の鉛筆が押された行の選択欄を開く。"""
+    click = st.session_state.get("pro_edit_click")
+    if click:
+        st.session_state["pick_row"] = int(click["row"])
+        st.session_state["pick_open"] = True
+
+
+def _close_row_picker() -> None:
+    st.session_state["pick_open"] = False
+
+
+def _apply_row_pick(index: int, column: str, key: str) -> None:
+    """ボタンで選んだ値を1行に入れる。"""
+    choice = st.session_state.get(key)
+    previous = st.session_state.get("records") or []
+    # 選んでいるボタンをもう一度押す（解除）では、値を消さない。
+    if choice is None or not 0 <= index < len(previous):
+        return
+    new_records = [dict(rec) for rec in previous]
+    new_records[index][column] = (
+        coerce_tax_rate(choice) if column == "税率(%)" else choice
+    )
+    st.session_state["_pick_result"] = _commit_record_edits(previous, new_records)
+    # 表に残った編集内容で、ボタンの値が上書きされないようにする。
+    st.session_state.pop("detail_editor", None)
+
+
+def render_row_picker() -> None:
+    """鉛筆で選んだ行の、勘定科目・支払方法・税率をボタンで選ぶ欄。"""
+    records = st.session_state.get("records") or []
+    index = int(st.session_state.get("pick_row", 0))
+    if not st.session_state.get("pick_open") or not 0 <= index < len(records):
+        st.session_state.pop("_pick_result", None)
+        return
+    record = records[index]
+    with st.container(key="pro_row_picker", border=True):
+        st.markdown(f"**{index + 1}行目の勘定科目・支払方法・税率**")
+        summary = " ・ ".join(
+            text
+            for text in (
+                clean_text(record.get("日付")),
+                clean_text(record.get("取引先・店名")) or "（取引先なし）",
+                f"¥{parse_yen(record.get('税込金額')):,}",
+            )
+            if text
+        )
+        st.markdown(
+            f'<div class="pro-pick-row">{html.escape(summary)}</div>',
+            unsafe_allow_html=True,
+        )
+        _render_category_pick(records, index)
+        for column, label, options, key in ROW_PICKS:
+            value = (
+                tax_rate_label(record.get(column))
+                if column == "税率(%)"
+                else clean_text(record.get(column))
+            )
+            st.session_state[key] = value if value in options else None
+            st.pills(
+                label,
+                options,
+                key=key,
+                on_change=_apply_row_pick,
+                args=(index, column, key),
+            )
+        result = st.session_state.pop("_pick_result", None)
+        if result:
+            _show_sync_result(result)
+        st.button(
+            "完了",
+            key="pick_done",
+            type="primary",
+            width="stretch",
+            on_click=_close_row_picker,
+        )
+
+
 def render_keep_images_toggle():
     """画像同梱の設定。登録（撮影）タブの撮影UIの上に置く。
 
@@ -5571,6 +5781,9 @@ if _section == "input":
 # メイン画面の基本動線：撮影ブロック（＋結果表示）の下から出力へ進む。
 # 段階ラベルは「1 撮影」「2 状態」と同じ形でボタンの上に置き、
 # ボタンの文字は「出力」だけにする。
+if _section != "export":
+    _close_row_picker()
+
 if _section == "input":
     st.markdown(_step_label(3, "出力"), unsafe_allow_html=True)
     render_keep_images_toggle()
@@ -5637,6 +5850,8 @@ if _section == "export":
             )
         if "要確認" in df_view.columns:
             df_view["要確認"] = df_view["要確認"].fillna(False).astype(bool)
+        # 行ごとの鉛筆（表示だけ。明細には保存しない）。
+        df_view.insert(0, EDIT_COLUMN, EDIT_ICON)
         sum_amount = int(pd.to_numeric(df_view["税込金額"], errors="coerce").fillna(0).sum())
         st.markdown(
             '<div class="pro-export-summary">'
@@ -5652,17 +5867,25 @@ if _section == "export":
             width="stretch",
             key="detail_editor",
             column_config={
+                EDIT_COLUMN: st.column_config.ButtonColumn(
+                    EDIT_COLUMN,
+                    width=56,
+                    pinned=True,
+                    key="pro_edit_click",
+                    on_click=_open_row_picker,
+                ),
                 # 見出し・日付が初期表示で切れないようピクセル幅で固定する。
                 "日付": st.column_config.TextColumn("日付", width=112),
                 "税込金額": st.column_config.NumberColumn(
                     "税込金額", format="¥%,d", width=112
                 ),
                 "勘定科目": st.column_config.SelectboxColumn(
-                    "勘定科目", options=list(ACCOUNT_CATEGORIES), width=140
+                    "勘定科目", options=list(ACCOUNT_CATEGORIES), width=140,
+                    disabled=True,
                 ),
                 "取引先・店名": st.column_config.TextColumn("取引先・店名", width=190),
                 "税率(%)": st.column_config.SelectboxColumn(
-                    "税率(%)", options=list(TAX_RATE_LABELS), width=110
+                    "税率(%)", options=list(TAX_RATE_LABELS), width=110, disabled=True
                 ),
                 "消費税額": st.column_config.NumberColumn("消費税額", format="¥%,d", width=100),
                 "支払方法": st.column_config.SelectboxColumn(
@@ -5672,6 +5895,7 @@ if _section == "export":
                         "電子マネー・QR", "振込", "不明",
                     ],
                     width=150,
+                    disabled=True,
                 ),
                 "摘要・品目": st.column_config.TextColumn("摘要・品目", width=190),
                 "インボイス番号": st.column_config.TextColumn("登録番号（インボイス）", width=170),
@@ -5681,11 +5905,12 @@ if _section == "export":
         _help_expander(
             "表の編集について",
             "表を直接編集すると、内容は UN（クラウド）にも自動で反映されます。"
-            "行を削除するとクラウド側の明細も削除されます。最下行は追加用の空行です。",
+            "行を削除するとクラウド側の明細も削除されます。最下行は追加用の空行です。"
+            "勘定科目・支払方法・税率は、行の鉛筆を押すと出るボタンで選びます。",
         )
         if not edited.equals(df_view):
             previous = st.session_state["records"]
-            new_records = edited.to_dict(orient="records")
+            new_records = edited.drop(columns=[EDIT_COLUMN]).to_dict(orient="records")
             for _rec in new_records:
                 if clean_text(_rec.get("支払方法")) == PAYMENT_UNSET_LABEL:
                     _rec["支払方法"] = ""
@@ -5694,50 +5919,20 @@ if _section == "export":
             # 行番号ではなく内容で対応付ける（途中の行削除で後ろの行が
             # 削除行のハッシュを引き継ぎ、クラウドで別の行が消えるのを防ぐ）。
             assign_edited_record_hashes(previous, new_records)
-            fill_tax_for_confirmed_rates(previous, new_records)
+            sync_result = _commit_record_edits(previous, new_records)
+            if len(new_records) != len(previous):
+                # 行が減ると選んでいた行がずれるので閉じる。足した行には
+                # 鉛筆がまだ無いので、表を描き直す。
+                if len(new_records) < len(previous):
+                    _close_row_picker()
+                st.session_state["_edit_result"] = sync_result
+                st.rerun()
+            _show_sync_result(sync_result)
 
-            # クラウド（un_transactions）へ差分を反映
-            try:
-                sync_result = sync_edited_records(previous, new_records)
-            except Exception as exc:
-                sync_result = {
-                    "updated": 0,
-                    "added": 0,
-                    "deleted": 0,
-                    "failed": [str(exc)],
-                    "skipped": False,
-                    "hash_updates": {},
-                }
-            for old_hash, new_hash in (sync_result.get("hash_updates") or {}).items():
-                for rec in new_records:
-                    if clean_text(rec.get("_row_hash")) == old_hash:
-                        rec["_row_hash"] = new_hash
-                        break
-
-            st.session_state["records"] = new_records
-            st.session_state["export_dirty"] = True
-
-            if sync_result.get("skipped"):
-                st.warning(
-                    "表の変更はこの画面には反映しましたが、UN未ログインのためクラウドには保存していません。"
-                    "ログインすると次回から同期されます。"
-                )
-            else:
-                parts = []
-                if sync_result.get("updated"):
-                    parts.append(f"{sync_result['updated']} 件を更新")
-                if sync_result.get("added"):
-                    parts.append(f"{sync_result['added']} 件を追加")
-                if parts:
-                    st.success("UN（クラウド）へ" + "・".join(parts) + "しました。")
-                if sync_result.get("deleted"):
-                    st.success(
-                        f"{sync_result['deleted']} 行を削除し、クラウドにも反映しました。"
-                    )
-                for message in sync_result.get("failed") or []:
-                    st.warning(f"クラウドに反映できませんでした: {message}")
-
-            rebuild_export_files()
+        edit_result = st.session_state.pop("_edit_result", None)
+        if edit_result:
+            _show_sync_result(edit_result)
+        render_row_picker()
 
         # 画像同梱の設定は登録タブに移したため、ここでは状態表示だけ。
         render_keep_images_status()

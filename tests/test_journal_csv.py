@@ -242,6 +242,28 @@ class YayoiJournalCsvTest(unittest.TestCase):
         self.assertEqual(build_yayoi_journal_csv([]), b"")
 
 
+class AddedCategoryAccountNameTest(unittest.TestCase):
+    """2026-12-28 に足した科目は、各ソフトの標準の科目名で出す。"""
+
+    def _debit(self, format_key, category, column):
+        record = dict(RECORD_CASH, **{"勘定科目": category})
+        rows = _rows(build_journal_csv([record], format_key))
+        return rows[-1][column]
+
+    def test_insurance_is_renamed_only_for_mf_and_yayoi(self):
+        for key, column, expected in (
+            ("freee", 4, "保険料"),
+            ("mf", 2, "損害保険料"),
+            ("yayoi", 4, "損害保険料"),
+        ):
+            self.assertEqual(expected, self._debit(key, "保険料", column))
+
+    def test_other_added_names_are_unchanged(self):
+        for category in ("仕入高", "福利厚生費", "荷造運賃"):
+            for key, column in (("freee", 4), ("mf", 2), ("yayoi", 4)):
+                self.assertEqual(category, self._debit(key, category, column))
+
+
 class DispatchTest(unittest.TestCase):
     def test_build_journal_csv_dispatches(self):
         records = [RECORD_CASH]
