@@ -93,7 +93,7 @@ class TypographyScaleTest(unittest.TestCase):
         self.assertIn(".pro-entry-divider", pro)
         self.assertIn('button[data-variant="segmented_control"][data-selected]', pro)
         self.assertIn('button[data-variant="segmented_control"][aria-pressed="true"]', pro)
-        self.assertIn("background: #063AAA !important", pro)
+        self.assertIn("background: #1A6BC8 !important", pro)
 
         un = (REPO / "un_cashflow.py").read_text(encoding="utf-8")
         self.assertIn('key="un_entry_open_signup"', un)

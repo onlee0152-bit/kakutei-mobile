@@ -1,9 +1,9 @@
-# レシー撮る（昼）テーマ — 白 × アイコンの青
+# レシー撮る（昼）テーマ — 水色 × 青
 # deploy/start.sh が THEME_FILE として読み、--theme.* 引数へ展開する
 [theme]
 base = "light"
-primaryColor = "#063AAA"
-backgroundColor = "#F5F7FC"
-secondaryBackgroundColor = "#EAF0FC"
-textColor = "#0E1628"
+primaryColor = "#1A6BC8"
+backgroundColor = "#E1F1FD"
+secondaryBackgroundColor = "#D3EBFC"
+textColor = "#10233F"
 baseFontSize = 17
