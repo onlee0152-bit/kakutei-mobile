@@ -37,12 +37,21 @@ MARKER_END = "<!-- /onlee-share-meta -->"
 
 SHELL_BASE = "https://onlee0152-bit.github.io/kakutei-mobile"
 
+# ホーム画面に追加したときのアイコン（Streamlit の static フォルダへ置いて
+# アプリと同じサーバーから配る。Safari は /apple-touch-icon.png も自動で探す）。
+TOUCH_ICON_NAME = "apple-touch-icon.png"
+TOUCH_ICON_VERSION = "20261228"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 APP_META = {
     "kakutei_pro.py": {
         "title": "レシー撮る",
         "description": "レシートを撮影するだけで、仕訳データに。会計ソフト用CSV出力まで一気に。",
         "url": "https://reshitoru.onrender.com/",
         "image": f"{SHELL_BASE}/reshitoru/icons/reshitoru-icon-512.png",
+        # 2026-12-28 ONLEE 実機確認: Safari の「ホーム画面に追加」で灰色の「レ」に
+        # なっていた（apple-touch-icon がなかった）。同じサーバーから配る。
+        "touch_icon": "docs/reshitoru/icons/reshitoru-icon-180.png",
         "splash": {"name": "レシー撮る", "sub": "", "bg": "#F7F4EE", "fg": "#0B2E5C", "mute": "#6B6258", "accent": "#8B6B3D"},
     },
     "un_cashflow.py": {
@@ -77,6 +86,14 @@ def build_meta_block(meta: dict) -> str:
         f'<meta property="og:description" content="{d}" />',
         f'<meta property="og:url" content="{u}" />',
         f'<meta property="og:image" content="{i}" />',
+        *(
+            [
+                f'<link rel="apple-touch-icon" sizes="180x180" href="./{TOUCH_ICON_NAME}?v={TOUCH_ICON_VERSION}" />',
+                f'<meta name="apple-mobile-web-app-title" content="{t}" />',
+            ]
+            if meta.get("touch_icon")
+            else []
+        ),
         '<meta name="twitter:card" content="summary" />',
         f'<meta name="twitter:title" content="{t}" />',
         f'<meta name="twitter:description" content="{d}" />',
@@ -181,6 +198,19 @@ def patch_html(src: str, meta: dict) -> str:
     return out
 
 
+def install_touch_icon(meta: dict, static_dir: Path) -> None:
+    """ホーム画面用アイコンを index.html と同じフォルダへ置く（なければ何もしない）。"""
+    rel = meta.get("touch_icon")
+    if not rel:
+        return
+    try:
+        src = REPO_ROOT / rel
+        (static_dir / TOUCH_ICON_NAME).write_bytes(src.read_bytes())
+        print(f"[share-meta] {TOUCH_ICON_NAME} を置きました")
+    except Exception as exc:  # 起動は止めない
+        print(f"[share-meta] {TOUCH_ICON_NAME} を置けませんでした: {exc}", file=sys.stderr)
+
+
 def streamlit_index_path() -> Path:
     import importlib.util
 
@@ -202,6 +232,7 @@ def main(argv: list[str]) -> int:
         new = patch_html(src, meta)
         if new != src:
             path.write_text(new, encoding="utf-8")
+        install_touch_icon(meta, path.parent)
         print(f"[share-meta] {path} を {meta['title']} 用に更新")
     except Exception as exc:  # 起動は止めない
         print(f"[share-meta] 更新できませんでした: {exc}", file=sys.stderr)
