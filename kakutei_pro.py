@@ -90,8 +90,12 @@ from un_receipt import (
     analyze_receipts_parallel,
     build_journal_csv,
     build_store_category_hints,
+    MIXED_RATE_MARK,
     inclusive_tax_amount,
+    is_split_followup,
     journal_block_reason,
+    split_note,
+    split_receipt,
     next_record_hash,
     normalize_receipt,
     receipt_to_record,
@@ -1594,7 +1598,7 @@ def monthly_used() -> int:
             [
                 rec.get("_created_at")
                 for rec in st.session_state.get("records") or []
-                if isinstance(rec, dict)
+                if isinstance(rec, dict) and not is_split_followup(rec.get("摘要・品目"))
             ]
         )
         if cloud > usage["count"]:
@@ -2787,6 +2791,8 @@ def verify_email_subscription(email: str, trial_ends_at: str = "") -> tuple[bool
 
 def _tax_rate_note(record: dict) -> str:
     """登録直後のお知らせに足す、税率が要確認のときの一言。"""
+    if MIXED_RATE_MARK in str(record.get("摘要・品目") or ""):
+        return "（税率が混ざっています：出力の表で行を分けて、金額と税率を直してください）"
     if coerce_tax_rate(record.get("税率(%)")) != TAX_RATE_UNKNOWN:
         return ""
     return "（税率は要確認：出力で選んでください）"
@@ -3038,9 +3044,15 @@ def sync_records_to_un(items: list[dict]) -> int:
             prefer="resolution=ignore-duplicates,return=representation",
         )
     added = len(res) if isinstance(res, list) else 0
-    if added > 0:
-        bonus_un = added * 20
-        reason = f"レシー撮る自動連携（{added}件）"
+    # UN の付与は、税率で分けた行をまとめて1枚のレシートとして数える。
+    receipts = sum(
+        1
+        for row in (res if isinstance(res, list) else [])
+        if not is_split_followup((row or {}).get("memo"))
+    )
+    if receipts > 0:
+        bonus_un = receipts * 20
+        reason = f"レシー撮る自動連携（{receipts}件）"
         users = un_rest_request("GET", "un_users", {"user_email": f"eq.{email}", "select": "user_email"})
         if not users:
             un_rest_request(
@@ -3953,12 +3965,13 @@ def _guest_read_own_receipt(uploaded_file) -> None:
         )
         return
     record = receipt_to_record(parsed)
+    parts = [receipt_to_record(part) for part in split_receipt(parsed)]
     if not parse_yen(record.get("税込金額")):
         st.session_state["_pro_guest_error"] = (
             "金額を読み取れませんでした。レシート全体が入るように撮り直してください。"
         )
         return
-    st.session_state["_pro_guest_record"] = record
+    st.session_state["_pro_guest_record"] = parts
     st.session_state["_pro_guest_source"] = "own"
     # 撮ったレシート画像は、CSV と一緒に手元へ保存できるよう、この画面の
     # セッション（メモリ）にだけ置く。サーバーやクラウドには保存しない。
@@ -4025,9 +4038,10 @@ def _guest_trial_rows() -> list:
     return rows
 
 
-def _guest_trial_add(record: dict, image, source: str) -> None:
+def _guest_trial_add(record: dict, image, source: str, group: str = "") -> None:
     rows = _guest_trial_rows()
-    rows.append({"record": record, "image": image, "source": source})
+    # group は税率で分けた行をまとめる印（同じレシート＝同じ画像）。
+    rows.append({"record": record, "image": image, "source": source, "group": group})
     st.session_state["_pro_trial_rev"] = int(st.session_state.get("_pro_trial_rev", 0)) + 1
 
 
@@ -4115,12 +4129,13 @@ def _guest_trial_handle(event) -> None:
                     _GuestUpload(raw, str(event.get("name") or ""), str(event.get("type") or ""))
                 )
                 error = st.session_state.pop("_pro_guest_error", "")
-                record = st.session_state.pop("_pro_guest_record", None)
+                parts = st.session_state.pop("_pro_guest_record", None)
                 image = st.session_state.pop("_pro_guest_image", None)
-                if error or not record:
+                if error or not parts:
                     ack["error"] = error or "読み取れませんでした。サンプルでお試しください。"
                 else:
-                    _guest_trial_add(record, image, "own")
+                    for part in parts:
+                        _guest_trial_add(part, image, "own", event_id)
     elif kind == "edit":
         _guest_trial_edit(event.get("idx"), event.get("record"))
     elif kind in ("signup", "login"):
@@ -4159,14 +4174,21 @@ def _guest_trial_exports(rows: list) -> dict:
     stamp = _file_stamp()
     records = []
     images = []
+    group_images = {}
     for num, row in enumerate(rows, start=1):
         record = dict(row["record"])
         image = row.get("image") or {}
+        group = row.get("group")
         # PDF で選んだレシートは画像同梱の対象外（本番と同じ。2026-12-22 ONLEE）。
         if image.get("bytes") and image.get("ext") != "pdf":
-            image_name = _guest_image_name(record, num, image.get("ext") or "jpg")
-            record["画像ファイル名"] = image_name
-            images.append((image_name, image["bytes"]))
+            if group and group in group_images:
+                record["画像ファイル名"] = group_images[group]
+            else:
+                image_name = _guest_image_name(record, num, image.get("ext") or "jpg")
+                record["画像ファイル名"] = image_name
+                images.append((image_name, image["bytes"]))
+                if group:
+                    group_images[group] = image_name
         records.append(record)
     detail_name = f"kakutei_meisai_taiken_{stamp}.csv"
     detail_bytes = build_detail_csv(records)
@@ -4199,7 +4221,14 @@ def _guest_trial_rows_for_screen(rows: list) -> list:
         src = ""
         if image.get("mime") in ("image/jpeg", "image/png") and image.get("bytes"):
             src = f"data:{image['mime']};base64," + base64.b64encode(image["bytes"]).decode("ascii")
-        out.append({"record": row["record"], "image": src, "source": row.get("source", "")})
+        out.append(
+            {
+                "record": row["record"],
+                "image": src,
+                "source": row.get("source", ""),
+                "group": row.get("group", ""),
+            }
+        )
     return out
 
 
@@ -4901,8 +4930,12 @@ def _prepare_upload(uploaded_file):
     }
 
 
-def _register_prepared(prep: dict, parsed: dict) -> dict:
-    """解析結果を画面レコードとして登録する（UN 同期は呼び出し側でまとめる）。"""
+def _register_prepared(prep: dict, parsed: dict) -> list:
+    """解析結果を画面レコードとして登録する（UN 同期は呼び出し側でまとめる）。
+
+    税率が混ざるレシートは税率ごとの行にする。件数は1枚で1件のまま。
+    戻り値は登録した行（二重登録で登録しなければ空リスト）。
+    """
     item = normalize_receipt(parsed)
 
     seq = len(st.session_state["records"]) + 1
@@ -4914,39 +4947,40 @@ def _register_prepared(prep: dict, parsed: dict) -> dict:
         else ""
     )
 
-    row = receipt_to_record(parsed, image_filename=img_filename)
+    rows = [
+        receipt_to_record(part, image_filename=img_filename)
+        for part in split_receipt(parsed)
+    ]
+    whole = receipt_to_record(parsed)
     # 同じ日付・店名・金額が既にある場合は二重登録とみなして登録しない
     # （再撮影・再取込で同じ明細が2件になるのを防ぐ。2026-12-14 再検収）。
     # 本当に同額を同日に2回買った場合は、出力の表で手入力で追加できる。
-    _dup_key = (
-        normalize_date(row["日付"], default=""),
-        clean_text(row["取引先・店名"]).lower(),
-        parse_yen(row["税込金額"]),
-    )
-    if any(
-        isinstance(rec, dict)
-        and (
+    def _key(rec):
+        return (
             normalize_date(rec.get("日付"), default=""),
             clean_text(rec.get("取引先・店名")).lower(),
             parse_yen(rec.get("税込金額")),
         )
-        == _dup_key
-        for rec in st.session_state["records"]
-    ):
+
+    existing = {_key(rec) for rec in st.session_state["records"] if isinstance(rec, dict)}
+    # 合計が同じ明細（分ける前の形）か、分けた行がすべてあれば二重登録。
+    if _key(whole) in existing or all(_key(row) in existing for row in rows):
         st.session_state["processed_hashes"].add(prep["digest"])
         st.session_state["last_status"] = (
             "warning",
-            f"同じ明細（{row['日付']} / {row['取引先・店名']} / ¥{parse_yen(row['税込金額']):,}）"
+            f"同じ明細（{whole['日付']} / {whole['取引先・店名']} / ¥{parse_yen(whole['税込金額']):,}）"
             "がすでにあるため、二重登録を避けて登録しませんでした。",
         )
-        return None
-    row["_row_hash"] = next_record_hash(
-        st.session_state["records"], row["日付"], row["取引先・店名"], row["税込金額"]
-    )
+        return []
     # 登録した日時（UTC）。月の無料枠を「いつ登録したか」で数えるために持つ。
-    row["_created_at"] = datetime.now(timezone.utc).isoformat()
+    created_at = datetime.now(timezone.utc).isoformat()
+    for row in rows:
+        row["_row_hash"] = next_record_hash(
+            st.session_state["records"], row["日付"], row["取引先・店名"], row["税込金額"]
+        )
+        row["_created_at"] = created_at
+        st.session_state["records"].append(row)
 
-    st.session_state["records"].append(row)
     st.session_state["processed_hashes"].add(prep["digest"])
     if bundle_image:
         st.session_state["saved_images"][img_filename] = prep["payload_bytes"]
@@ -4956,7 +4990,7 @@ def _register_prepared(prep: dict, parsed: dict) -> dict:
     remember_monthly_use(1)
     # 友達紹介の確定条件は「最初のレシート登録」。受付済みならここで確定する
     maybe_confirm_referral()
-    return row
+    return rows
 
 
 def _sync_rows_to_un(rows: list) -> str:
@@ -5042,42 +5076,53 @@ def _settle_ocr_batch(preps, results) -> None:
     せず、状態ゾーンの「混み合っています」状態として出す（render_status_zone）。
     """
     rows_to_sync = []
-    successes = []
+    successes = []  # レシート1枚ごとの行のリスト
     for prep, result in zip(preps, results):
         if not result.get("ok"):
             _remember_ocr_failure(prep, ocr_error_is_busy(result.get("error")))
             continue
         try:
-            row = _register_prepared(prep, result["parsed"])
+            rows = _register_prepared(prep, result["parsed"])
         except Exception:
             _remember_ocr_failure(prep, busy=False)
             continue
         _forget_ocr_failure(prep["digest"])
-        if row is None:
+        if not rows:
             continue  # 二重登録として登録しなかった分
-        rows_to_sync.append(row)
-        successes.append(row)
+        rows_to_sync.extend(rows)
+        successes.append(rows)
     un_note = _sync_rows_to_un(rows_to_sync)
     status = {"ok": len(successes), "detail": ""}
     if len(successes) == 1 and len(preps) == 1:
-        row = successes[0]
-        review_note = "（科目は要確認：出力で直せます）" if row.get("要確認") else ""
-        review_note += _tax_rate_note(row)
-        status["detail"] = (
-            f"{row['日付']} / {row['取引先・店名']} / {row['勘定科目']} / "
-            f"¥{row['税込金額']:,}{review_note}{un_note}"
-        )
+        status["detail"] = _registered_detail(successes[0], un_note)
     elif successes:
-        total_amount = sum(parse_yen(r["税込金額"]) for r in successes)
+        total_amount = sum(parse_yen(r["税込金額"]) for r in rows_to_sync)
         detail = f"合計 ¥{total_amount:,}{un_note}"
-        review_count = sum(1 for r in successes if r.get("要確認"))
+        split_count = sum(1 for rows in successes if len(rows) > 1)
+        if split_count:
+            detail += f" ／ うち {split_count} 件は税率ごとに行を分けました"
+        review_count = sum(1 for rows in successes if any(r.get("要確認") for r in rows))
         if review_count:
             detail += f" ／ うち {review_count} 件は科目が要確認です（出力で直せます）"
-        rate_count = sum(1 for r in successes if _tax_rate_note(r))
+        rate_count = sum(1 for rows in successes if any(_tax_rate_note(r) for r in rows))
         if rate_count:
             detail += f" ／ うち {rate_count} 件は税率が要確認です（出力で直せます）"
         status["detail"] = detail
     st.session_state["ocr_status"] = status
+
+
+def _registered_detail(rows: list, un_note: str) -> str:
+    """レシート1枚を登録したときのお知らせ。"""
+    first = rows[0]
+    review_note = (
+        "（科目は要確認：出力で直せます）" if any(r.get("要確認") for r in rows) else ""
+    )
+    review_note += _tax_rate_note(first)
+    total = sum(parse_yen(r["税込金額"]) for r in rows)
+    note = split_note(rows)
+    category = "" if note else f" / {first['勘定科目']}"
+    detail = f"{first['日付']} / {first['取引先・店名']}{category} / ¥{total:,}{review_note}{un_note}"
+    return f"{detail} ／ {note}" if note else detail
 
 
 def _retry_ocr_failed() -> None:
@@ -5116,7 +5161,12 @@ def render_status_zone() -> None:
     """
     status = st.session_state.get("ocr_status") or {}
     failed = st.session_state.get("ocr_failed") or []
-    total = len(st.session_state["records"])
+    # 税率で分けた行は1枚のレシートとして数える。
+    total = sum(
+        1
+        for rec in st.session_state["records"]
+        if not is_split_followup((rec or {}).get("摘要・品目"))
+    )
     used = monthly_used()
     # 段階ラベルは全段階ともブロックの外（上）にそろえる
     st.markdown(_step_label(2, "読み取り"), unsafe_allow_html=True)
@@ -5186,22 +5236,17 @@ def render_status_zone() -> None:
 def _register_one_prep(prep: dict) -> None:
     """準備済み1件を読み取って登録し、状態ゾーンに結果を置く（失敗は例外）。"""
     parsed = analyze_receipt(prep["payload_bytes"], mime_type=prep["mime_type"])
-    row = _register_prepared(prep, parsed)
-    if row is None:
+    rows = _register_prepared(prep, parsed)
+    if not rows:
         st.session_state["ocr_status"] = {
             "ok": 0,
             "detail": "同じ明細がすでにあるため、二重登録を避けて登録しませんでした。",
         }
         return
-    un_note = _sync_rows_to_un([row])
-    review_note = "（科目は要確認：出力で直せます）" if row.get("要確認") else ""
-    review_note += _tax_rate_note(row)
+    un_note = _sync_rows_to_un(rows)
     st.session_state["ocr_status"] = {
         "ok": 1,
-        "detail": (
-            f"{row['日付']} / {row['取引先・店名']} / {row['勘定科目']} / "
-            f"¥{row['税込金額']:,}{review_note}{un_note}"
-        ),
+        "detail": _registered_detail(rows, un_note),
     }
 
 

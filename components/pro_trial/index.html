@@ -144,6 +144,7 @@ body.intro #app{display:none}
 
 .tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 @media(min-width:560px){.tabs{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.parts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin-top:6px}
 .tab{min-height:60px;border-radius:14px;border:1px solid var(--line);background:var(--card);text-align:start;padding:8px 14px;display:grid;align-content:center;line-height:1.5}
 .tab b{font-weight:400;font-size:14px}
 .tab small{font-size:11px;color:var(--sub)}
@@ -215,6 +216,10 @@ body.intro #app{display:none}
     <div style="display:grid;gap:16px">
       <div class="done"><i>✓</i>読み取りました<span class="note" id="srcNote"></span></div>
       <div class="hero"><span class="amt n" id="hAmt">¥0</span><span class="who" id="hWho"></span></div>
+      <div class="hide" id="parts">
+        <p class="note">税率が2種類あるので、税率ごとに分けました。押すと中身を直せます。</p>
+        <div class="parts" id="partBtns" role="tablist"></div>
+      </div>
       <form class="form" id="fields" onsubmit="return false">
         <label><span>日付</span><input id="fDate" inputmode="numeric"></label>
         <label><span>店名</span><input id="fStore"></label>
@@ -415,8 +420,33 @@ function fill() {
   $('srcNote').textContent = row.source === 'sample' ? '（サンプルの結果です）' : '（保存はされません）';
   $('review').classList.toggle('hide', !r['要確認']);
   $('rateReview').classList.toggle('hide', rate !== '-1');
+  partsUI();
   hero(r);
 }
+/* 税率で分けた行（同じレシート）の切り替え */
+function firstPart(i) {
+  var group = S.rows[i] && S.rows[i].group;
+  if (!group) return i;
+  for (var k = 0; k < i; k++) if (S.rows[k].group === group) return k;
+  return i;
+}
+function partIndexes() {
+  var row = S.rows[S.cur];
+  if (!row || !row.group) return [];
+  return S.rows.map(function (x, i) { return x.group === row.group ? i : -1; }).filter(function (i) { return i >= 0; });
+}
+function partsUI() {
+  var list = partIndexes();
+  $('parts').classList.toggle('hide', list.length < 2);
+  $('partBtns').innerHTML = list.map(function (i) {
+    var rec = S.rows[i].record;
+    return '<button type="button" class="tab" role="tab" data-i="' + i + '" aria-selected="' + (i === S.cur) + '"><b>' + esc(rateLabel(String(rec['税率(%)']))) + '</b><small>' + yen(rec['税込金額']) + '</small></button>';
+  }).join('');
+}
+$('partBtns').addEventListener('click', function (e) {
+  var b = e.target.closest('.tab'); if (!b) return;
+  S.cur = Number(b.dataset.i); fill(); fit();
+});
 function hero(r) {
   $('hAmt').textContent = yen(r['税込金額']);
   $('hWho').textContent = [r['取引先・店名'], r['日付']].filter(Boolean).join('　');
@@ -427,6 +457,7 @@ $('fields').addEventListener('input', function (e) {
   var row = S.rows[S.cur], k = FIELDS[e.target.id]; if (!row || !k) return;
   row.record[k] = (k === '税込金額' || k === '消費税額') ? numOnly(e.target.value) : (k === '税率(%)' ? Number(e.target.value) : e.target.value);
   if (k === '税率(%)') $('rateReview').classList.toggle('hide', e.target.value !== '-1');
+  if (k === '税率(%)' || k === '税込金額') partsUI();
   hero(row.record);
 });
 /* 直した内容は、欄を離れたときにアプリへ送る（書き出しは本番の部品で作り直す） */
@@ -681,7 +712,7 @@ function onRender(args) {
       S.pending = null;
       if (ack.error === 'limit') { show('home'); open('oLimit'); }
       else if (ack.error) { show('home'); showError(ack.error); }
-      else { S.rows = args.rows || []; S.rev = args.rev; S.cur = S.rows.length - 1; show('res'); }
+      else { S.rows = args.rows || []; S.rev = args.rev; S.cur = firstPart(S.rows.length - 1); show('res'); }
     };
     var wait = S.minUntil - Date.now();
     if (S.pendingKind === 'sample' && wait > 0) setTimeout(done, wait); else done();

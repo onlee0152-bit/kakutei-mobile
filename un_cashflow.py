@@ -99,6 +99,8 @@ from un_receipt import (
     receipt_image_filename,
     receipt_to_record,
     receipt_to_transaction,
+    split_note,
+    split_receipt,
     summarize_records,
 )
 from un_simulation import monthly_projection, total_contributions
@@ -3560,28 +3562,39 @@ def _store_receipt_batch(entries: list[dict], email: str, df_all, keep_image: bo
                 "金額を読み取れませんでした。明細から手で直してください。",
             )
             continue
-        row_hash = next_record_hash(
-            existing_records,
-            record.get("日付"),
-            record.get("取引先・店名"),
-            record.get("税込金額"),
-        )
-        if row_hash in seen_hashes:
+        # 税率が混ざるレシートは税率ごとの行にする（件数は1枚で1件のまま）。
+        parts = split_receipt(entry["parsed"])
+        records = [receipt_to_record(part) for part in parts]
+        known = list(existing_records)
+        hashes = []
+        for part_record in records:
+            hashes.append(
+                next_record_hash(
+                    known,
+                    part_record.get("日付"),
+                    part_record.get("取引先・店名"),
+                    part_record.get("税込金額"),
+                )
+            )
+            known.append(part_record)
+        if all(row_hash in seen_hashes for row_hash in hashes):
             done.add(prep["digest"])
             outcomes[index] = (record, 0, duplicate_note)
             continue
-        seen_hashes.add(row_hash)
-        row = receipt_to_transaction(entry["parsed"], email, row_hash=row_hash)
-        pending.append((index, prep, record, row))
+        seen_hashes.update(hashes)
+        for part, part_record, row_hash in zip(parts, records, hashes):
+            row = receipt_to_transaction(part, email, row_hash=row_hash)
+            pending.append((index, prep, part_record, row))
 
-    added_total = 0
+    added_rows = 0
     if pending:
-        added_total = save_transactions_to_db(email, [row for _, _, _, row in pending])
+        added_rows = save_transactions_to_db(email, [row for _, _, _, row in pending])
         for _index, prep, _record, _row in pending:
             done.add(prep["digest"])
-    # 実際に増えた件数ぶんを先頭から「保存できた」と割り当てる
+    # 実際に増えた行数ぶんを先頭から「保存できた」と割り当てる
     # （DB 側で重複排除された分は重複扱い。逐次保存の通常結果と一致する）。
-    added_indexes = {index for index, _, _, _ in pending[:added_total]}
+    added_indexes = {index for index, _, _, _ in pending[:added_rows]}
+    added_total = len(added_indexes)  # 保存できたレシートの枚数
 
     if added_total == 1:
         partner = next(row["partner"] for index, _, _, row in pending if index in added_indexes)
@@ -3593,7 +3606,15 @@ def _store_receipt_batch(entries: list[dict], email: str, df_all, keep_image: bo
             f"レシー撮る連携（{added_total}件）",
         )
 
+    by_receipt: dict = {}
     for index, prep, record, _row in pending:
+        by_receipt.setdefault(index, (prep, []))[1].append(record)
+    for index, (prep, records) in by_receipt.items():
+        record = dict(records[0])
+        if len(records) > 1:
+            record["税込金額"] = sum(parse_yen(r.get("税込金額")) for r in records)
+            record["要確認"] = any(r.get("要確認") for r in records)
+            record["_split"] = split_note(records)
         if index not in added_indexes:
             # 同じ日付・店・金額の明細がすでにある（二重登録はしない）。
             # 何も出さずに終わると「押しても何も起きない」に見えるので、理由を返す。
@@ -3614,14 +3635,15 @@ def _store_receipt_batch(entries: list[dict], email: str, df_all, keep_image: bo
             image_name = receipt_image_filename(record.get("日付"), len(saved) + 1, ext)
             saved[image_name] = prep["payload_bytes"]
             record["画像ファイル名"] = image_name
-            st.session_state.setdefault("un_image_index", []).append(
-                {
-                    "日付": record.get("日付", ""),
-                    "取引先・内容": record.get("取引先・店名", ""),
-                    "金額": record.get("税込金額", 0),
-                    "画像ファイル名": image_name,
-                }
-            )
+            for part_record in records:
+                st.session_state.setdefault("un_image_index", []).append(
+                    {
+                        "日付": part_record.get("日付", ""),
+                        "取引先・内容": part_record.get("取引先・店名", ""),
+                        "金額": part_record.get("税込金額", 0),
+                        "画像ファイル名": image_name,
+                    }
+                )
         outcomes[index] = (record, 1, "")
     return outcomes
 
@@ -5642,6 +5664,8 @@ if _section == VIEW_RECORD and _record_mode == REC_CAPTURE:
                         )
                         if record.get("税率(%)") == TAX_RATE_UNKNOWN:
                             review_note += " ※税率は要確認です（レシー撮るの出力で直せます）"
+                        if record.get("_split"):
+                            review_note += f" ※{record['_split']}"
                         set_flash(
                             "success",
                             f"登録しました：{record['日付']} / {record['取引先・店名']} / "
@@ -5709,12 +5733,15 @@ if _section == VIEW_RECORD and _record_mode == REC_CAPTURE:
                         ] * len(entries)
                     review_total = 0
                     rate_total = 0
+                    split_total = 0
                     for (uploaded, _raw), (_record, added, error) in zip(targets, outcomes):
                         added_total += int(added or 0)
                         if added and _record and _record.get("要確認"):
                             review_total += 1
                         if added and _record and _record.get("税率(%)") == TAX_RATE_UNKNOWN:
                             rate_total += 1
+                        if added and _record and _record.get("_split"):
+                            split_total += 1
                         if error:
                             errors.append(f"{uploaded.name}: {error}")
                 if attempted:
@@ -5728,6 +5755,8 @@ if _section == VIEW_RECORD and _record_mode == REC_CAPTURE:
                         )
                         if rate_total:
                             review_note += f" うち {rate_total} 件は税率が要確認です（レシー撮るの出力で直せます）"
+                        if split_total:
+                            review_note += f" うち {split_total} 件は税率ごとに行を分けました"
                         set_flash(
                             "success",
                             f"{added_total} 件を保存しました"
