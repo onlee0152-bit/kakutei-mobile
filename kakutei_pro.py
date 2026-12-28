@@ -1646,16 +1646,18 @@ _PRO_THEME_CSS = """
     .st-key-pro_status_zone {
         --pro-status-min-h: 0px;
         border-color: transparent;
-        padding: 16px 18px 12px;
+        padding: 16px 16px 12px;
         box-shadow: var(--rs-shadow);
     }
     .st-key-pro_status_zone > [data-testid="stVerticalBlock"] {
         min-height: 0;
     }
-    .pro-status-row { border-bottom-color: #E3F0FB; padding: 10px 0; }
+    .pro-status-row { border-bottom-color: #E3F0FB; padding: 10px 0; flex-wrap: wrap; gap: 4px 10px; }
+    .pro-status-value { font-size: 14px; white-space: nowrap; margin-left: auto; }
     .pro-status-label { font-weight: 500; }
     .pro-usage-bar { background: #DDEEFC; height: 10px; }
-    .st-key-pro_reload_records button {
+    .st-key-pro_reload_records button,
+    .st-key-pro_reload_records .stButton > button[kind="secondary"] {
         min-height: 44px !important;
         padding: 0.3rem 0.5rem !important;
         border-color: transparent !important;
