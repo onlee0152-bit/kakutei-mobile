@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://reshitoru.onrender.com">
 <link rel="dns-prefetch" href="https://reshitoru.onrender.com">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#F6F1E9">
+<meta name="theme-color" content="#F5F7FC">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/reshitoru-favicon-32.png?v=20261228">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/reshitoru-icon-192.png?v=20261228">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/reshitoru-icon-180.png?v=20261228">
@@ -27,7 +27,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="レシー撮る">
 <style>
-  :root { --bg-main:#F6F1E9; --bg-card:#FFFFFF; --ink:#2B2118; --gold:#B08D4C; --text:#2B2118; }
+  :root { --bg-main:#F5F7FC; --bg-card:#FFFFFF; --ink:#063AAA; --accent:#063AAA; --text:#0E1628; }
   * { margin:0; padding:0; box-sizing:border-box; }
   html, body { height:100%; background:var(--bg-main); }
   body { font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif; color:var(--text); }
@@ -39,18 +39,18 @@
   #splash .logo { width:112px; height:112px; border-radius:24px; }
   #splash .name { font-size:26px; font-weight:700; letter-spacing:.08em; color:var(--ink); }
   #splash .tagline { font-size:14px; line-height:1.9; color:var(--text); opacity:.85; }
-  #splash .status { font-size:12px; color:var(--gold); min-height:1.5em; }
+  #splash .status { font-size:12px; color:var(--accent); min-height:1.5em; }
   .btn {
-    display:inline-block; margin-top:6px; padding:14px 34px; border-radius:999px;
-    background:var(--bg-card); color:var(--text); border:1px solid var(--gold);
+    display:inline-block; margin-top:6px; padding:14px 34px; border-radius:12px;
+    background:var(--bg-card); color:var(--text); border:1px solid var(--accent);
     font-size:15px; text-decoration:none; cursor:pointer;
   }
-  .btn.primary { background:var(--ink); color:#F6F1E9; font-weight:700; border-color:var(--ink); }
+  .btn.primary { background:var(--ink); color:#FFFFFF; font-weight:700; border-color:var(--ink); }
   .skeleton { width:min(320px,80vw); display:flex; flex-direction:column; gap:10px; }
   .skeleton .bar { height:14px; border-radius:7px; background:linear-gradient(90deg, rgba(128,128,128,.18) 25%, rgba(128,128,128,.38) 50%, rgba(128,128,128,.18) 75%); background-size:200% 100%; animation:shimmer 1.4s infinite; }
   .skeleton .bar.short { width:55%; margin:0 auto; }
   @keyframes shimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
-  .spinner { width:28px; height:28px; border-radius:50%; border:3px solid rgba(128,128,128,.25); border-top-color:var(--gold); animation:spin .9s linear infinite; }
+  .spinner { width:28px; height:28px; border-radius:50%; border:3px solid rgba(128,128,128,.25); border-top-color:var(--accent); animation:spin .9s linear infinite; }
   @keyframes spin { to { transform:rotate(360deg); } }
   #fallback { display:none; flex-direction:column; align-items:center; gap:12px; }
   #install-hint { display:none; font-size:12px; line-height:1.8; opacity:.75; max-width:320px; }

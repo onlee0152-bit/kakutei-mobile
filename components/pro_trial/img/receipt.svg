@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
-<rect width="600" height="800" fill="#ECE6DC"/>
-<rect x="40" y="30" width="520" height="740" rx="6" fill="#FFFEFA" stroke="#E4DCCF"/>
+<rect width="600" height="800" fill="#E6ECF8"/>
+<rect x="40" y="30" width="520" height="740" rx="6" fill="#FFFEFA" stroke="#D9E1EF"/>
 <g font-family="'Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif" font-size="24" fill="#222">
 <text x="300" y="90" text-anchor="middle" font-size="32" font-weight="700">サンプル文具店</text>
 <text x="300" y="126" text-anchor="middle" fill="#555">2026/12/09</text>

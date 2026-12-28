@@ -52,7 +52,7 @@ APP_META = {
         # 2026-12-28 ONLEE 実機確認: Safari の「ホーム画面に追加」で灰色の「レ」に
         # なっていた（apple-touch-icon がなかった）。同じサーバーから配る。
         "touch_icon": "docs/reshitoru/icons/reshitoru-icon-180.png",
-        "splash": {"name": "レシー撮る", "sub": "", "bg": "#F7F4EE", "fg": "#0B2E5C", "mute": "#6B6258", "accent": "#8B6B3D"},
+        "splash": {"name": "レシー撮る", "sub": "", "bg": "#F5F7FC", "fg": "#063AAA", "mute": "#54607A", "accent": "#063AAA"},
     },
     "un_cashflow.py": {
         "title": "UN｜金持ちのキャッシュフロー",

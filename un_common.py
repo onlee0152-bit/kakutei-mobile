@@ -1771,6 +1771,7 @@ def build_share_button(
     filename: str,
     mime: str,
     label: str = "共有・保存",
+    theme_css: str = "",
 ) -> str:
     """Web Share API でファイルを共有・保存するボタンの HTML を返す。
 
@@ -1798,7 +1799,7 @@ def build_share_button(
     cursor: pointer;
   }}
   #{button_id}:hover {{ border-color: #5c564c; background: #f5f1ea; }}
-</style>
+{theme_css.replace("BTN", "#" + button_id)}</style>
 <button id="{button_id}" type="button">{html.escape(label)}</button>
 <script>
 (function () {{

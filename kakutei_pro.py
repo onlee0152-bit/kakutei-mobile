@@ -227,8 +227,8 @@ _PRO_THEME_CSS = """
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;700&family=Noto+Sans+JP:wght@300;400;500;700&display=swap');
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
-        background-color: #F7F4EE !important;
-        color: #221E19;
+        background-color: #F5F7FC !important;
+        color: #0E1628;
         font-family: "Noto Sans JP", -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif !important;
     }
     [data-testid="stHeader"],
@@ -374,14 +374,14 @@ _PRO_THEME_CSS = """
     }
     [data-testid="stFileUploader"] button[data-pro-btn="camera"],
     [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
-        background: #211D19 !important;
-        border: 1px solid #211D19 !important;
+        background: #063AAA !important;
+        border: 1px solid #063AAA !important;
         min-height: 3.6rem !important;
-        box-shadow: 0 6px 16px rgba(33, 29, 25, 0.22) !important;
+        box-shadow: 0 6px 16px rgba(6, 58, 170, 0.22) !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after,
     [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after {
-        color: #FBF9F5 !important;
+        color: #FFFFFF !important;
         font-size: 1.06rem !important;
         font-weight: 700;
         letter-spacing: 0.04em;
@@ -389,11 +389,11 @@ _PRO_THEME_CSS = """
     [data-testid="stFileUploader"] button[data-pro-btn="upload"],
     [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
         background: #FFFFFF !important;
-        border: 1px solid #D8D2C4 !important;
+        border: 1px solid #C3CEE4 !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after,
     [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after {
-        color: #221E19 !important;
+        color: #0E1628 !important;
         font-weight: 600;
     }
 
@@ -404,10 +404,10 @@ _PRO_THEME_CSS = """
         gap: 7px;
         padding: 3px 11px;
         border-radius: 999px;
-        border: 1px solid rgba(176, 141, 87, 0.55);
-        background: rgba(176, 141, 87, 0.08);
-        color: #8c6b3b;
-        font-family: 'Cormorant Garamond', Georgia, serif;
+        border: 1px solid rgba(6, 58, 170, 0.55);
+        background: rgba(6, 58, 170, 0.08);
+        color: #063AAA;
+        font-family: Inter, 'Noto Sans JP', sans-serif;
         font-size: var(--un-fs-note);
         letter-spacing: 0.14em;
         text-transform: uppercase;
@@ -417,7 +417,7 @@ _PRO_THEME_CSS = """
     }
     .account-line {
         font-size: var(--un-fs-caption);
-        color: #4E463C;
+        color: #3A4660;
         line-height: 1.7;
         padding: 2px 0 4px;
     }
@@ -430,7 +430,7 @@ _PRO_THEME_CSS = """
         user-select: text;
     }
     [data-testid="stCaptionContainer"] a {
-        color: #4E463C !important;
+        color: #3A4660 !important;
         text-decoration: underline dotted !important;
         font-size: var(--un-fs-caption) !important;
     }
@@ -438,18 +438,18 @@ _PRO_THEME_CSS = """
     /* --- ヒーロー（オフホワイト＋細い線の落ち着いた導入） --- */
     .pro-hero {
         background: #FFFFFF;
-        color: #221E19;
+        color: #0E1628;
         padding: 14px 16px 12px;
         border-radius: 22px;
         margin-bottom: 0;
-        border: 1px solid #EAE5DC;
-        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.03);
+        border: 1px solid #D9E1EF;
+        box-shadow: 0 2px 8px rgba(10, 30, 80, 0.03);
     }
     .pro-brand {
-        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-family: Inter, 'Noto Sans JP', sans-serif;
         font-size: var(--un-fs-note);
         letter-spacing: 0.22em;
-        color: #8C6B3B;
+        color: #063AAA;
         text-transform: uppercase;
         margin-bottom: 8px;
     }
@@ -458,11 +458,11 @@ _PRO_THEME_CSS = """
         font-weight: 700;
         letter-spacing: 0.02em;
         margin: 0;
-        color: #1A1512;
+        color: #0E1628;
     }
     .pro-sub {
         font-size: var(--un-fs-body);
-        color: #4E463C;
+        color: #3A4660;
         margin-top: 8px;
         line-height: 1.7;
         letter-spacing: 0.01em;
@@ -474,8 +474,8 @@ _PRO_THEME_CSS = """
         align-items: center;
         gap: 8px;
         flex-wrap: nowrap;
-        background: #F2EFE9;
-        border: 1px solid #E7E2D9;
+        background: #EAF0FC;
+        border: 1px solid #D9E1EF;
         border-radius: 14px;
         padding: 7px 12px;
         max-width: 100%;
@@ -498,13 +498,13 @@ _PRO_THEME_CSS = """
     }
     .pro-export-summary .lbl {
         font-size: var(--un-fs-label);
-        color: #4E463C;
+        color: #3A4660;
         margin-right: 6px;
     }
     .pro-export-summary .val {
         font-size: var(--un-fs-subnumber);
         font-weight: 700;
-        color: #221E19;
+        color: #0E1628;
         font-variant-numeric: tabular-nums;
     }
     /* 保存ボタンと「保存方法について」は寄せる */
@@ -519,54 +519,54 @@ _PRO_THEME_CSS = """
     }
     .pro-status-text {
         font-size: var(--un-fs-label);
-        color: #4B443B;
+        color: #3A4660;
         letter-spacing: 0.01em;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
     .pro-hero .un-member-badge {
-        color: #8C6B3B;
-        border-color: rgba(176, 141, 87, 0.45);
-        background: rgba(176, 141, 87, 0.10);
+        color: #063AAA;
+        border-color: rgba(6, 58, 170, 0.45);
+        background: rgba(6, 58, 170, 0.10);
     }
 
     /* --- 無料お試しの入口（オフホワイト＋丸い選択バー） ---
        IMG のメニュー画面を参考に、白い面・細い線・丸いバー・大きめの余白で作る。 */
     .free-card {
         background: #FFFFFF;
-        border: 1px solid #EAE5DC;
+        border: 1px solid #D9E1EF;
         border-radius: 22px;
         padding: 12px 12px 8px;
         margin: 10px 0;
-        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.03);
+        box-shadow: 0 2px 8px rgba(10, 30, 80, 0.03);
     }
     .free-label {
         font-size: var(--un-fs-note);
         letter-spacing: 0.12em;
-        color: #655C50;
+        color: #54607A;
         margin: 2px 6px 8px;
     }
     .free-row {
         display: flex;
         align-items: center;
         gap: 11px;
-        background: #F4F1EB;
+        background: #EAF0FC;
         border-radius: 999px;
         padding: 10px 16px;
         margin: 6px 0;
         font-size: var(--un-fs-body);
-        color: #2B2620;
+        color: #0E1628;
         line-height: 1.5;
     }
     .free-row.on {
-        background: #E7E2D8;
+        background: #DCE6FB;
     }
     .free-dot {
         width: 7px;
         height: 7px;
         border-radius: 50%;
-        background: #B08D57;
+        background: #063AAA;
         flex: 0 0 auto;
     }
     .free-sep {
@@ -574,7 +574,7 @@ _PRO_THEME_CSS = """
         align-items: center;
         gap: 12px;
         margin: 12px 2px 4px;
-        color: #655C50;
+        color: #54607A;
         font-size: var(--un-fs-note);
         letter-spacing: 0.06em;
     }
@@ -582,37 +582,37 @@ _PRO_THEME_CSS = """
     .free-sep::after {
         content: "";
         height: 1px;
-        background: #E4DFD6;
+        background: #D9E1EF;
         flex: 1;
     }
     .free-foot {
         margin: 10px 2px 0;
         font-size: var(--un-fs-caption);
-        color: #5A5348;
+        color: #3A4660;
         line-height: 1.8;
     }
 
     /* --- 入力欄とボタンは丸いバーにそろえる --- */
     [data-testid="stForm"] {
         background: #FFFFFF;
-        border: 1px solid #EAE5DC;
+        border: 1px solid #D9E1EF;
         border-radius: 22px;
         padding: 12px 14px 14px;
-        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.03);
+        box-shadow: 0 2px 8px rgba(10, 30, 80, 0.03);
     }
     [data-testid="stForm"] [data-baseweb="input"],
     [data-testid="stForm"] [data-baseweb="base-input"],
     [data-testid="stTextInputRootElement"],
     [data-testid="stNumberInputContainer"] {
-        border-radius: 999px !important;
+        border-radius: 12px !important;
     }
     [data-testid="stForm"] input,
     [data-testid="stTextInputField"] {
-        border-radius: 999px !important;
+        border-radius: 12px !important;
     }
     [data-testid="stFormSubmitButton"] button,
     .stButton button {
-        border-radius: 999px !important;
+        border-radius: 12px !important;
         min-height: 44px;
         font-weight: 600 !important;
         letter-spacing: 0.02em;
@@ -620,18 +620,18 @@ _PRO_THEME_CSS = """
     [data-testid="stFormSubmitButton"] button[kind="primary"],
     [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"],
     [data-testid="stBaseButton-primaryFormSubmit"] {
-        background: #211D19 !important;
-        border: 1px solid #211D19 !important;
-        color: #FBF9F5 !important;
+        background: #063AAA !important;
+        border: 1px solid #063AAA !important;
+        color: #FFFFFF !important;
     }
     [data-testid="stFormSubmitButton"] button[kind="primary"]:hover,
     [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"]:hover {
-        background: #332C26 !important;
-        border-color: #332C26 !important;
+        background: #042C85 !important;
+        border-color: #042C85 !important;
     }
     [data-testid="stDownloadButton"] button,
     [data-testid="stLinkButton"] a {
-        border-radius: 999px !important;
+        border-radius: 12px !important;
         min-height: 44px;
     }
     /* タブも丸い選択バーにする */
@@ -641,23 +641,23 @@ _PRO_THEME_CSS = """
     }
     [data-testid="stTabs"] [data-testid="stTab"] {
         background: #FFFFFF;
-        border-radius: 999px !important;
+        border-radius: 12px !important;
         padding: 8px 18px;
-        border: 1px solid #D8D2C4 !important;
+        border: 1px solid #C3CEE4 !important;
         cursor: pointer;
-        color: #655C50 !important;
+        color: #54607A !important;
         font-weight: 600 !important;
         min-height: 44px;
     }
     [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] {
-        background: #211D19 !important;
-        border-color: #211D19 !important;
-        color: #FBF9F5 !important;
+        background: #063AAA !important;
+        border-color: #063AAA !important;
+        color: #FFFFFF !important;
         font-weight: 700 !important;
-        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.16) !important;
+        box-shadow: 0 2px 8px rgba(10, 30, 80, 0.16) !important;
     }
     [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p {
-        color: #FBF9F5 !important;
+        color: #FFFFFF !important;
     }
     /* 新規登録のプラン選択は、選択中を濃い塗りで一目で分かるようにする。
        Streamlit 1.68 の segmented control は選択ボタンに data-selected が付く。 */
@@ -666,8 +666,8 @@ _PRO_THEME_CSS = """
         min-height: 44px !important;
         padding: 0.55rem 0.75rem !important;
         background: #FFFFFF !important;
-        border: 1px solid #D8D2C4 !important;
-        color: #655C50 !important;
+        border: 1px solid #C3CEE4 !important;
+        color: #54607A !important;
         font-size: var(--un-fs-body) !important;
         font-weight: 600 !important;
         box-shadow: none !important;
@@ -676,11 +676,11 @@ _PRO_THEME_CSS = """
     .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-pressed="true"],
     .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected],
     .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-pressed="true"] {
-        background: #211D19 !important;
-        border-color: #211D19 !important;
-        color: #FBF9F5 !important;
+        background: #063AAA !important;
+        border-color: #063AAA !important;
+        color: #FFFFFF !important;
         font-weight: 700 !important;
-        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.16) !important;
+        box-shadow: 0 2px 8px rgba(10, 30, 80, 0.16) !important;
         position: relative;
         z-index: 1;
     }
@@ -691,28 +691,28 @@ _PRO_THEME_CSS = """
     }
     .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible,
     .st-key-pro_account_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible {
-        outline: 2px solid #B08D57 !important;
+        outline: 2px solid #063AAA !important;
         outline-offset: 2px !important;
     }
 
     /* --- 入口（ログイン主役＋新規会員登録ボタン） --- */
     .pro-entry-lead {
         text-align: center;
-        color: #5A5248;
+        color: #3A4660;
         font-size: 0.92rem;
         margin: 2px 0 12px;
     }
     /* はじめての人向けの入口説明（2026-12-17） */
     .pro-first-intro { margin: 4px 0 14px; }
     .pro-first-intro .pro-entry-lead {
-        color: #221E19;
+        color: #0E1628;
         font-size: 1.05rem;
         font-weight: 700;
         margin: 2px 0 6px;
     }
     .pro-first-sub {
         text-align: center;
-        color: #5A5248;
+        color: #3A4660;
         font-size: var(--un-fs-caption);
         line-height: 1.7;
         margin: 0 4px 12px;
@@ -721,7 +721,7 @@ _PRO_THEME_CSS = """
     .pro-entry-heading {
         font-size: 1.15rem;
         font-weight: 800;
-        color: #211D19;
+        color: #0E1628;
         margin: 4px 0 10px;
     }
     .pro-entry-divider {
@@ -729,7 +729,7 @@ _PRO_THEME_CSS = """
         align-items: center;
         gap: 12px;
         margin: 18px 0 12px;
-        color: #655C50;
+        color: #54607A;
         font-size: var(--un-fs-note, 0.85rem);
         font-weight: 600;
     }
@@ -737,7 +737,7 @@ _PRO_THEME_CSS = """
     .pro-entry-divider::after {
         content: "";
         flex: 1;
-        border-top: 1px solid #D8D2C4;
+        border-top: 1px solid #C3CEE4;
     }
     /* ロゴ画像が読めないときの入口タイトル（ロゴの代わり） */
     .pro-entry-brand {
@@ -745,14 +745,14 @@ _PRO_THEME_CSS = """
         font-size: var(--un-fs-note, 0.85rem);
         font-weight: 700;
         letter-spacing: 0.14em;
-        color: #8A6D3B;
+        color: #063AAA;
         margin-top: 10px;
     }
     .pro-entry-title {
         text-align: center;
         font-size: 1.9rem;
         font-weight: 800;
-        color: #211D19;
+        color: #0E1628;
         margin: 2px 0 18px;
     }
     /* 登録画面の下部に置く説明ブロックとの間隔 */
@@ -761,8 +761,8 @@ _PRO_THEME_CSS = """
     .pro-beta-note {
         text-align: center;
         font-size: var(--un-fs-note, 0.85rem);
-        color: #5F5850;
-        background: #F3EDE2;
+        color: #3A4660;
+        background: #EAF0FC;
         border-radius: 999px;
         padding: 6px 14px;
         margin: 0 auto 14px;
@@ -779,16 +779,16 @@ _PRO_THEME_CSS = """
     }
     .pro-plan-card {
         background: #FFFFFF;
-        border: 1px solid #D8D2C4;
+        border: 1px solid #C3CEE4;
         border-radius: 14px;
         padding: 10px 12px;
-        color: #655C50;
+        color: #54607A;
     }
     .pro-plan-card.is-selected {
-        background: #211D19;
-        border-color: #B08D57;
-        color: #FBF9F5;
-        box-shadow: 0 2px 8px rgba(36, 31, 26, 0.16);
+        background: #063AAA;
+        border-color: #063AAA;
+        color: #FFFFFF;
+        box-shadow: 0 2px 8px rgba(10, 30, 80, 0.16);
     }
     .pro-plan-name {
         font-weight: 700;
@@ -804,8 +804,8 @@ _PRO_THEME_CSS = """
     /* --- ドロワー最下部の UN 案内 ---
        アカウント設定画面には置かず、メニューの中だけで控えめに見せる。 */
     .pro-spotlight {
-        background: #FFF6E6;
-        border: 1px solid #D9C49A;
+        background: #EAF0FC;
+        border: 1px solid #B9CBF0;
         border-radius: 14px;
         padding: 14px 14px 12px;
         /* 紹介文と下の開くボタンの間を少しだけ空ける */
@@ -815,13 +815,13 @@ _PRO_THEME_CSS = """
         font-size: var(--un-fs-body);
         font-weight: 800;
         letter-spacing: 0.06em;
-        color: #5C3F14 !important;
+        color: #063AAA !important;
         margin-bottom: 6px;
     }
     .pro-spotlight-copy {
         font-size: var(--un-fs-note);
         font-weight: 600;
-        color: #2A251F !important;
+        color: #0E1628 !important;
         line-height: 1.65;
     }
     .st-key-pro_menu [data-testid="stLinkButton"] a {
@@ -834,8 +834,8 @@ _PRO_THEME_CSS = """
         justify-content: flex-start;
         text-align: left;
         background: #FFFFFF;
-        border: 1px solid #C9BBA0 !important;
-        color: #221E19 !important;
+        border: 1px solid #C3CEE4 !important;
+        color: #0E1628 !important;
         box-shadow: none;
     }
     /* お問い合わせ行は、ほかのメニュー行（ボタン）と同じ見た目にする */
@@ -843,7 +843,7 @@ _PRO_THEME_CSS = """
         font-size: 1rem;
         font-weight: 400;
         margin-bottom: 0.35rem;
-        border: 1px solid #E3DCCE !important;
+        border: 1px solid #D9E1EF !important;
     }
     .st-key-pro_menu .st-key-pro_menu_contact [data-testid="stLinkButton"] a p,
     .st-key-pro_menu .st-key-pro_menu_contact [data-testid="stLinkButton"] a span {
@@ -851,7 +851,7 @@ _PRO_THEME_CSS = """
     }
     .st-key-pro_menu [data-testid="stLinkButton"] a p,
     .st-key-pro_menu [data-testid="stLinkButton"] a span {
-        color: #221E19 !important;
+        color: #0E1628 !important;
         font-weight: 700;
         white-space: nowrap;
     }
@@ -872,7 +872,7 @@ _PRO_THEME_CSS = """
         font-size: 14px;
         font-weight: 700;
         letter-spacing: 0.06em;
-        color: #221E19;
+        color: #0E1628;
         white-space: nowrap;
     }
     /* メインロゴ：高さの限られるトップバーは横型、入口は縦型。
@@ -905,8 +905,8 @@ _PRO_THEME_CSS = """
         min-height: 38px;
         padding: 4px 8px;
         background: #FFFFFF;
-        border: 1px solid #E3DCCE !important;
-        color: #4B443B;
+        border: 1px solid #D9E1EF !important;
+        color: #3A4660;
         box-shadow: none;
         white-space: nowrap !important;
     }
@@ -923,12 +923,12 @@ _PRO_THEME_CSS = """
     .st-key-pro_status_zone {
         --pro-status-min-h: clamp(208px, 27dvh, 248px);
         background: #FFFFFF;
-        border: 1px solid #EAE5DC;
+        border: 1px solid #D9E1EF;
         border-radius: 18px;
         padding: 20px 18px 22px;
         min-height: var(--pro-status-min-h);
-        box-shadow: inset 0 3px 0 rgba(176, 141, 87, 0.55),
-                    0 2px 10px rgba(36, 31, 26, 0.05);
+        box-shadow: inset 0 3px 0 rgba(6, 58, 170, 0.55),
+                    0 2px 10px rgba(10, 30, 80, 0.05);
     }
     .st-key-pro_status_zone > [data-testid="stVerticalBlock"] {
         height: 100%;
@@ -958,7 +958,7 @@ _PRO_THEME_CSS = """
         content: "";
         position: fixed;
         inset: 0;
-        background: rgba(36, 31, 26, 0.32);
+        background: rgba(10, 30, 80, 0.32);
         z-index: 999980;
     }
     body:has(.st-key-pro_menu) {
@@ -974,9 +974,9 @@ _PRO_THEME_CSS = """
         width: min(82vw, 340px);
         height: 100dvh;
         z-index: 999990;
-        background: #FBF9F5;
-        border-right: 1px solid #E7E2D9;
-        box-shadow: 8px 0 32px rgba(36, 31, 26, 0.18);
+        background: #F5F7FC;
+        border-right: 1px solid #D9E1EF;
+        box-shadow: 8px 0 32px rgba(10, 30, 80, 0.18);
         padding: 116px 16px 24px;
         overflow-y: auto;
     }
@@ -1004,8 +1004,8 @@ _PRO_THEME_CSS = """
         text-align: left;
         margin-bottom: 0.35rem;
         background: #FFFFFF;
-        border: 1px solid #E3DCCE !important;
-        color: #221E19;
+        border: 1px solid #D9E1EF !important;
+        color: #0E1628;
         box-shadow: none;
     }
     /* メニューボタンはSVG背景の細い2本線だけ。疑似要素で描くと
@@ -1019,7 +1019,7 @@ _PRO_THEME_CSS = """
     .st-key-pro_topbar .st-key-pro_menu_toggle button,
     .st-key-pro_topbar .st-key-pro_menu_toggle button[kind] {
         min-height: 44px !important;
-        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='14' viewBox='0 0 24 14'%3E%3Crect y='2' width='24' height='2' rx='1' fill='%23221E19'/%3E%3Crect y='10' width='24' height='2' rx='1' fill='%23221E19'/%3E%3C/svg%3E") !important;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='14' viewBox='0 0 24 14'%3E%3Crect y='2' width='24' height='2' rx='1' fill='%230E1628'/%3E%3Crect y='10' width='24' height='2' rx='1' fill='%230E1628'/%3E%3C/svg%3E") !important;
         background-repeat: no-repeat !important;
         background-position: center !important;
         background-size: 24px 14px !important;
@@ -1043,7 +1043,7 @@ _PRO_THEME_CSS = """
         font-size: var(--un-fs-note);
         font-weight: 700;
         letter-spacing: 0.1em;
-        color: #4E463C;
+        color: #3A4660;
         /* 段階の区切りとして上を広く取り、番号・ラベルの下にも
            余白を入れて、次のブロックに張り付かないようにする。 */
         margin: 0.75rem 2px 0.4rem;
@@ -1057,15 +1057,15 @@ _PRO_THEME_CSS = """
         content: "";
         flex: 1;
         height: 1px;
-        background: #E3DCCE;
+        background: #D9E1EF;
     }
     .pro-step-num {
         flex: 0 0 auto;
         width: 24px;
         height: 24px;
         border-radius: 999px;
-        background: #211D19;
-        color: #E9D9B8;
+        background: #063AAA;
+        color: #FFFFFF;
         font-size: var(--un-fs-note);
         font-weight: 700;
         letter-spacing: 0;
@@ -1084,7 +1084,7 @@ _PRO_THEME_CSS = """
         justify-content: space-between;
         gap: 16px;
         padding: 8px 0;
-        border-bottom: 1px solid #F0EAE0;
+        border-bottom: 1px solid #E6EBF5;
         font-size: var(--un-fs-body);
         line-height: 1.5;
     }
@@ -1096,12 +1096,12 @@ _PRO_THEME_CSS = """
         padding-top: 0;
     }
     .pro-status-label {
-        color: #655C50;
+        color: #54607A;
         font-weight: 600;
         white-space: nowrap;
     }
     .pro-status-value {
-        color: #221E19;
+        color: #0E1628;
         font-weight: 700;
         text-align: right;
         font-variant-numeric: tabular-nums;
@@ -1110,14 +1110,14 @@ _PRO_THEME_CSS = """
     .pro-usage-bar {
         height: 8px;
         border-radius: 999px;
-        background: #EFE9DC;
+        background: #E3E9F5;
         margin: 4px 0 2px;
         overflow: hidden;
     }
     .pro-usage-bar-fill {
         height: 100%;
         border-radius: 999px;
-        background: #B08D57;
+        background: #063AAA;
     }
     .pro-usage-bar-fill.is-near {
         background: #B4552D;
@@ -1133,15 +1133,15 @@ _PRO_THEME_CSS = """
         letter-spacing: 0.04em;
         padding: 0.72rem 1rem;
         border-radius: 14px !important;
-        background: #211D19 !important;
-        border: 1px solid #211D19 !important;
-        color: #FBF9F5 !important;
-        box-shadow: 0 6px 16px rgba(33, 29, 25, 0.22);
+        background: #063AAA !important;
+        border: 1px solid #063AAA !important;
+        color: #FFFFFF !important;
+        box-shadow: 0 6px 16px rgba(6, 58, 170, 0.22);
     }
     .st-key-pro_goto_export button:hover {
-        background: #332C26 !important;
-        border-color: #332C26 !important;
-        color: #FBF9F5 !important;
+        background: #042C85 !important;
+        border-color: #042C85 !important;
+        color: #FFFFFF !important;
     }
     .st-key-pro_status_zone button,
     .st-key-pro_referral_back button,
@@ -1150,41 +1150,41 @@ _PRO_THEME_CSS = """
         padding: 0.72rem 1rem;
         border-radius: 14px !important;
         background: #FFFFFF !important;
-        border: 1px solid #D8D2C4 !important;
-        color: #221E19 !important;
+        border: 1px solid #C3CEE4 !important;
+        color: #0E1628 !important;
         box-shadow: none;
     }
     /* --- 友達紹介（招待リンク） --- */
     .referral-copy {
         font-size: var(--un-fs-body);
-        color: #4B443B;
+        color: #3A4660;
         line-height: 1.8;
         margin: 2px 0 10px;
     }
     .referral-state {
         display: block;
-        background: #F2EFE9;
-        border: 1px solid #E7E2D9;
+        background: #EAF0FC;
+        border: 1px solid #D9E1EF;
         border-radius: 14px;
         padding: 10px 14px;
         margin-bottom: 12px;
         font-size: var(--un-fs-label);
-        color: #4B443B;
+        color: #3A4660;
         line-height: 1.6;
     }
     .referral-label {
         font-size: var(--un-fs-note);
         letter-spacing: 0.08em;
-        color: #655C50;
+        color: #54607A;
         margin: 2px 2px 6px;
     }
     .referral-link {
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 14px;
         line-height: 1.6;
-        color: #2B2620;
-        background: #F4F1EB;
-        border: 1px solid #E4DFD6;
+        color: #0E1628;
+        background: #EAF0FC;
+        border: 1px solid #D9E1EF;
         border-radius: 12px;
         padding: 10px 12px;
         margin: 0 0 10px;
@@ -1202,18 +1202,18 @@ _PRO_THEME_CSS = """
         flex-direction: column;
         justify-content: flex-end;
         margin: 0 0 14px;
-        background-color: #221E19;
+        background-color: #0E1628;
         background-image:
             linear-gradient(180deg,
-                rgba(20, 16, 12, 0.18) 0%,
-                rgba(20, 16, 12, 0.02) 34%,
-                rgba(20, 16, 12, 0.55) 66%,
-                rgba(20, 16, 12, 0.90) 100%),
+                rgba(3, 18, 62, 0.18) 0%,
+                rgba(3, 18, 62, 0.02) 34%,
+                rgba(3, 18, 62, 0.55) 66%,
+                rgba(3, 18, 62, 0.90) 100%),
             url("__HERO_PRO__");
         background-size: cover;
         background-position: center 30%;
-        border: 1px solid #E6DFD2;
-        box-shadow: 0 6px 18px rgba(36, 31, 26, 0.06);
+        border: 1px solid #D9E1EF;
+        box-shadow: 0 6px 18px rgba(10, 30, 80, 0.06);
     }
     .pro-photo-badge {
         position: absolute;
@@ -1222,8 +1222,8 @@ _PRO_THEME_CSS = """
         display: inline-block;
         padding: 7px 14px;
         border-radius: 999px;
-        background: rgba(247, 244, 238, 0.94);
-        color: #221E19;
+        background: rgba(245, 247, 252, 0.94);
+        color: #0E1628;
         font-size: 13px;
         font-weight: 600;
         letter-spacing: 0.02em;
@@ -1231,11 +1231,11 @@ _PRO_THEME_CSS = """
     }
     .pro-photo-body { padding: 0 20px 18px; }
     .pro-photo-brand {
-        font-family: 'Cormorant Garamond', Georgia, serif;
+        font-family: Inter, 'Noto Sans JP', sans-serif;
         font-size: 13px;
         font-weight: 600;
         letter-spacing: 0.30em;
-        color: #EADCC2;
+        color: #D6E2FF;
         text-transform: uppercase;
     }
     .pro-photo-title {
@@ -1249,7 +1249,7 @@ _PRO_THEME_CSS = """
     }
     .pro-photo-sub {
         font-size: 13px;
-        color: #EAE0D1;
+        color: #E4ECFF;
         line-height: 1.75;
         margin-top: 10px;
     }
@@ -1262,11 +1262,11 @@ _PRO_THEME_CSS = """
     }
     .step-card {
         background: #FFFFFF;
-        border: 1px solid #EAE5DC;
+        border: 1px solid #D9E1EF;
         border-radius: 18px;
         padding: 10px 8px 10px;
         text-align: center;
-        box-shadow: 0 1px 4px rgba(36, 31, 26, 0.03);
+        box-shadow: 0 1px 4px rgba(10, 30, 80, 0.03);
     }
     .step-num {
         display: inline-flex;
@@ -1275,23 +1275,23 @@ _PRO_THEME_CSS = """
         width: 24px;
         height: 24px;
         border-radius: 50%;
-        border: 1px solid #C8A96B;
-        color: #8C6B3B;
-        font-family: 'Cormorant Garamond', Georgia, serif;
+        border: 1px solid #063AAA;
+        color: #063AAA;
+        font-family: Inter, 'Noto Sans JP', sans-serif;
         font-size: 15px;
         font-weight: 600;
         margin-bottom: 8px;
     }
-    .step-title { font-size: 14px; font-weight: 700; color: #221E19; }
+    .step-title { font-size: 14px; font-weight: 700; color: #0E1628; }
     .step-sub {
         font-size: 13px;
-        color: #4E463C;
+        color: #3A4660;
         line-height: 1.55;
         margin-top: 4px;
     }
     .free-note {
         font-size: 13px;
-        color: #4E463C;
+        color: #3A4660;
         line-height: 1.7;
         margin: 2px 2px 10px;
     }
@@ -1300,7 +1300,7 @@ _PRO_THEME_CSS = """
         align-items: center;
         gap: 12px;
         margin: 12px 2px 6px;
-        color: #655C50;
+        color: #54607A;
         font-size: 13px;
         letter-spacing: 0.04em;
     }
@@ -1308,7 +1308,7 @@ _PRO_THEME_CSS = """
     .login-line::after {
         content: "";
         height: 1px;
-        background: #E4DFD6;
+        background: #D9E1EF;
         flex: 1;
     }
 
@@ -1320,37 +1320,37 @@ _PRO_THEME_CSS = """
     [data-testid="stAppViewContainer"] textarea,
     [data-testid="stAppViewContainer"] [data-baseweb="select"] > div {
         background-color: #FFFFFF !important;
-        border-color: #DCD4C6 !important;
+        border-color: #C3CEE4 !important;
     }
     [data-testid="stAppViewContainer"] input,
     [data-testid="stAppViewContainer"] textarea {
-        color: #221E19 !important;
-        -webkit-text-fill-color: #221E19 !important;
+        color: #0E1628 !important;
+        -webkit-text-fill-color: #0E1628 !important;
     }
     [data-testid="stAppViewContainer"] input::placeholder,
     [data-testid="stAppViewContainer"] textarea::placeholder {
-        color: #857A68 !important;
-        -webkit-text-fill-color: #857A68 !important;
+        color: #67718A !important;
+        -webkit-text-fill-color: #67718A !important;
     }
     [data-testid="stWidgetLabel"] p,
     [data-testid="stWidgetLabel"] label,
     [data-testid="stAppViewContainer"] .stMarkdown p {
-        color: #2B2620;
+        color: #0E1628;
     }
     [data-testid="stCaptionContainer"],
     [data-testid="stCaptionContainer"] p,
     .stCaption p {
-        color: #4E463C !important;
+        color: #3A4660 !important;
     }
     [data-testid="stExpander"] details {
         background: #FFFFFF !important;
-        border: 1px solid #EAE5DC !important;
+        border: 1px solid #D9E1EF !important;
         border-radius: 18px !important;
     }
     [data-testid="stExpander"] summary,
     [data-testid="stExpander"] p,
     [data-testid="stExpander"] label {
-        color: #221E19 !important;
+        color: #0E1628 !important;
     }
     /* 「…について」は説明への入口なので控えめに（Kim 2026-12-11：
        目立ちすぎる。主要ボタンより一段下の階層にする）。
@@ -1370,13 +1370,13 @@ _PRO_THEME_CSS = """
     [class*="st-key-help_"] [data-testid="stExpander"] summary p {
         font-size: 0.82rem !important;
         font-weight: 500 !important;
-        color: #7A7163 !important;
+        color: #54607A !important;
     }
     /* flash メッセージは薄い帯にする（大きなブロックにしない） */
     [data-testid="stAlert"] {
         background: #FFFFFF !important;
-        color: #221E19 !important;
-        border: 1px solid #EAE5DC !important;
+        color: #0E1628 !important;
+        border: 1px solid #D9E1EF !important;
         border-radius: 14px !important;
         padding: 8px 14px !important;
         min-height: 0 !important;
@@ -1389,36 +1389,37 @@ _PRO_THEME_CSS = """
        トーン合わせ（2026-12-18 ONLEE 了承）
        新しい体験画面（components/pro_trial）と同じ色・文字・ボタンの形に
        そろえる。配置と機能は変えない。上の指定を色・太さ・形だけ上書きする。
-       主色：#8B6B3D（以前の濃い墨色・ゴールドの主ボタンを置き換え）。
+       主色：#063AAA（アプリのアイコンの青。2026-12-28 ONLEE）。
        ========================================== */
     :root {
-        --pro-pri: #8B6B3D;
-        --pro-pri-hover: #7A5D34;
-        --pro-ink: #1F1B16;
-        --pro-sub: #6B6258;
-        --pro-line: #E4DCCF;
-        --pro-navy: #0B2E5C;
-        --pro-teal: #0E7A72;
-        --pro-tint: #F3EDE2;
+        --pro-pri: #063AAA;
+        --pro-pri-hover: #042C85;
+        --pro-ink: #0E1628;
+        --pro-sub: #54607A;
+        --pro-line: #D9E1EF;
+        --pro-navy: #063AAA;
+        --pro-teal: #063AAA;
+        --pro-focus: #4C7DF0;
+        --pro-tint: #EAF0FC;
     }
     html, body, [data-testid="stAppViewContainer"], [data-testid="stApp"] {
         color: var(--pro-ink);
     }
     [data-testid="stAppViewContainer"] [data-testid="stMarkdownContainer"] p,
     [data-testid="stAppViewContainer"] [data-testid="stMarkdownContainer"] li {
-        font-weight: 300;
-        letter-spacing: 0.06em;
+        font-weight: 400;
+        letter-spacing: 0.02em;
     }
     [data-testid="stAppViewContainer"] h1,
     [data-testid="stAppViewContainer"] h2,
     [data-testid="stAppViewContainer"] h3,
     .pro-entry-heading {
-        font-weight: 400 !important;
-        letter-spacing: 0.1em;
+        font-weight: 700 !important;
+        letter-spacing: 0.01em;
         color: var(--pro-ink);
     }
     [data-testid="stAppViewContainer"] :focus-visible {
-        outline: 3px solid var(--pro-teal) !important;
+        outline: 3px solid var(--pro-focus) !important;
         outline-offset: 2px !important;
     }
     /* ボタン：丸い形・細めの文字（大きさ・余白は変えない） */
@@ -1426,9 +1427,9 @@ _PRO_THEME_CSS = """
     [data-testid="stFormSubmitButton"] button,
     [data-testid="stDownloadButton"] button,
     [data-testid="stLinkButton"] a {
-        border-radius: 999px !important;
-        font-weight: 400 !important;
-        letter-spacing: 0.06em !important;
+        border-radius: 12px !important;
+        font-weight: 700 !important;
+        letter-spacing: 0.02em !important;
     }
     .stButton > button[kind="secondary"],
     [data-testid="stBaseButton-secondary"],
@@ -1447,8 +1448,8 @@ _PRO_THEME_CSS = """
         background: var(--pro-pri) !important;
         border: 1px solid var(--pro-pri) !important;
         color: #FFFFFF !important;
-        border-radius: 999px !important;
-        font-weight: 400 !important;
+        border-radius: 12px !important;
+        font-weight: 700 !important;
     }
     .stButton > button[kind="primary"]:hover,
     [data-testid="stFormSubmitButton"] button[kind="primary"]:hover,
@@ -1460,7 +1461,7 @@ _PRO_THEME_CSS = """
     .st-key-pro_goto_export button,
     [data-testid="stFileUploader"] button[data-pro-btn="camera"],
     [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
-        box-shadow: 0 6px 16px rgba(139, 107, 61, 0.24) !important;
+        box-shadow: none !important;
     }
     /* 撮影ボタン（濃い塗り）も主色に */
     [data-testid="stFileUploader"] button[data-pro-btn="camera"],
@@ -1469,13 +1470,13 @@ _PRO_THEME_CSS = """
         border: 1px solid var(--pro-pri) !important;
     }
     [data-testid="stFileUploader"] button[data-pro-btn] {
-        border-radius: 999px !important;
-        font-weight: 400 !important;
+        border-radius: 12px !important;
+        font-weight: 700 !important;
     }
     /* 選択中のタブ・プラン選択は主色の塗り */
     [data-testid="stTabs"] [data-testid="stTab"] {
         border-color: var(--pro-line) !important;
-        font-weight: 400 !important;
+        font-weight: 700 !important;
     }
     [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"],
     .st-key-pro_signup_plan [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected],
@@ -1485,7 +1486,7 @@ _PRO_THEME_CSS = """
         background: var(--pro-pri) !important;
         border-color: var(--pro-pri) !important;
         color: #FFFFFF !important;
-        font-weight: 400 !important;
+        font-weight: 700 !important;
     }
     .pro-plan-card.is-selected {
         background: var(--pro-pri);
@@ -1501,6 +1502,12 @@ _PRO_THEME_CSS = """
 st.markdown(
     _PRO_THEME_CSS.replace("__HERO_PRO__", _pro_hero_data_uri()),
     unsafe_allow_html=True,
+)
+
+# 共有・保存ボタン（iframe の中）もアプリの青にそろえる。UN は共通の既定のまま。
+_PRO_SHARE_CSS = (
+    "  BTN { color: #063AAA; border-color: #063AAA; border-radius: 12px; }\n"
+    "  BTN:hover { border-color: #042C85; background: #EAF0FC; }\n"
 )
 
 PRIMARY_MODEL = "gemini-3.1-flash-lite"
@@ -3510,12 +3517,12 @@ def render_referral_copy_button(link: str) -> None:
           html, body { margin: 0; padding: 0; background: transparent; }
           #pro-copy-link {
             width: 100%; height: 46px; margin: 0;
-            border-radius: 999px; border: 1px solid #8B6B3D; background: #8B6B3D;
+            border-radius: 12px; border: 1px solid #063AAA; background: #063AAA;
             color: #FFFFFF; cursor: pointer;
-            font: 400 16px "Noto Sans JP", -apple-system, BlinkMacSystemFont, sans-serif;
+            font: 700 16px "Noto Sans JP", -apple-system, BlinkMacSystemFont, sans-serif;
             letter-spacing: 0.06em;
           }
-          #pro-copy-link.done { background: #0E7A72; border-color: #0E7A72; }
+          #pro-copy-link.done { background: #0E1628; border-color: #0E1628; }
         </style>
         <button id="pro-copy-link" type="button">招待リンクをコピー</button>
         <script>
@@ -5720,6 +5727,7 @@ if _section == "export":
                 st.session_state["zip_name"],
                 "application/zip",
                 label="明細（ZIP）を共有・保存",
+                theme_css=_PRO_SHARE_CSS,
             )
         elif st.session_state["detail_csv_bytes"]:
             _share_html = build_share_button(
@@ -5727,6 +5735,7 @@ if _section == "export":
                 st.session_state["detail_csv_name"],
                 "text/csv",
                 label="明細CSVを共有・保存",
+                theme_css=_PRO_SHARE_CSS,
             )
         else:
             _share_html = ""
@@ -5791,6 +5800,7 @@ if _section == "export":
                 _journal_export["name"],
                 _journal_export["mime"],
                 label=_journal_export["label"],
+                theme_css=_PRO_SHARE_CSS,
             )
             # 「保存方法について」は上の保存ブロックに1つだけ置く（重複させない）
             if _csv_share_html:
