@@ -24,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from un_common import (
     TAX_RATE_UNKNOWN,
     coerce_tax_rate,
+    tax_rate_label,
     ACCOUNT_CATEGORIES,
     clean_text,
     classify_cf_attribute,
@@ -246,6 +247,12 @@ def receipt_prompt(store_hints: dict | None = None) -> str:
         "（日付や店の種類だけで推測しないでください）。",
         "- tax_amount: 消費税額（整数。レシートに書かれた額をそのまま。"
         "記載がなければ 0）",
+        "- tax_breakdown: 税率が2種類以上あるレシートだけ、税率ごとに1要素の配列。"
+        "1種類だけなら空配列。各要素は tax_rate（10 / 8 / 1 / 0、分からなければ -1）、"
+        "amount（その税率の対象の税込合計。税抜で書かれていれば税を足した額。"
+        "読み取れなければ 0 とし、推測しない）、tax_amount（その税率の消費税額。"
+        "記載がなければ 0）、category（その品目に合う勘定科目）、"
+        "summary（その税率の主な品目）。",
         "- invoice_no: インボイス登録番号（Tから始まる13桁。なければ空文字）",
         "- payment_method: 支払方法（現金 / クレジットカード / 電子マネー・QR / 振込 / 不明）",
         "- summary: 主な品目・用途の簡潔な説明",
@@ -287,6 +294,21 @@ def receipt_schema() -> dict:
             "invoice_no": {"type": "STRING"},
             "payment_method": {"type": "STRING"},
             "summary": {"type": "STRING"},
+            # 税率が混ざるレシートの内訳（1種類なら空配列）。
+            "tax_breakdown": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "tax_rate": {"type": "INTEGER"},
+                        "amount": {"type": "INTEGER"},
+                        "tax_amount": {"type": "INTEGER"},
+                        "category": {"type": "STRING"},
+                        "summary": {"type": "STRING"},
+                    },
+                    "required": ["tax_rate", "amount", "tax_amount"],
+                },
+            },
         },
         "required": [
             "date",
@@ -298,6 +320,7 @@ def receipt_schema() -> dict:
             "invoice_no",
             "payment_method",
             "summary",
+            "tax_breakdown",
         ],
     }
 
@@ -628,7 +651,8 @@ def normalize_receipt(parsed: dict) -> dict:
     #   必ず1万円以下になるため 会議費 で確定し、要確認は付けない。合計が
     #   1万円を超える場合は1人あたりが人数次第で変わるため、モデルの選択を
     #   残したうえで要確認にする（人数を推測しない）。
-    if category in ("会議費", "接待交際費") and amount > 0:
+    # category_fixed は split_receipt が付ける印。分けた行の金額で判定し直さない。
+    if category in ("会議費", "接待交際費") and amount > 0 and not parsed.get("category_fixed"):
         if party_count >= 1:
             category = (
                 "会議費"
@@ -664,6 +688,106 @@ def normalize_receipt(parsed: dict) -> dict:
         "payment_method": clean_text(parsed.get("payment_method")),
         "summary": clean_text(parsed.get("summary")),
     }
+
+
+# --- 税率が混ざるレシート（2026-12-28 ONLEE：%ごとに読んで分けて入力する） ---
+# 分けた行は摘要の末尾の印で見分ける。列を増やさないので SQL は要らず、
+# 月の無料件数と UN の付与は「1枚のレシート＝1件」のまま数えられる。
+_SPLIT_MARK_RE = re.compile(r"［税率分割 (\d+)/(\d+)］")
+MIXED_RATE_MARK = "［税率混在・要確認］"
+MEETING_CATEGORIES = ("会議費", "接待交際費")
+
+
+def is_split_followup(memo) -> bool:
+    """分けた2行目以降か（件数に数えない行）。"""
+    match = _SPLIT_MARK_RE.search(clean_text(memo))
+    return bool(match) and int(match.group(1)) > 1
+
+
+def _breakdown_by_rate(parsed: dict) -> dict:
+    """内訳を税率ごとにまとめる。金額も税額もない要素は捨てる。"""
+    groups: dict = {}
+    lines = (parsed or {}).get("tax_breakdown")
+    for line in lines if isinstance(lines, list) else []:
+        if not isinstance(line, dict):
+            continue
+        rate = coerce_tax_rate(line.get("tax_rate"))
+        group = groups.setdefault(
+            rate, {"amount": 0, "tax_amount": 0, "category": "", "summary": []}
+        )
+        group["amount"] += parse_yen(line.get("amount"))
+        group["tax_amount"] += parse_yen(line.get("tax_amount"))
+        group["category"] = group["category"] or clean_text(line.get("category"))
+        summary = clean_text(line.get("summary"))
+        if summary:
+            group["summary"].append(summary)
+    return groups
+
+
+def split_receipt(parsed: dict) -> list[dict]:
+    """1枚の読み取り結果を、税率ごとの読み取り結果に分ける。
+
+    - 税率が1種類ならそのまま1件。
+    - 2種類以上で、税率ごとの税込額の合計がレシートの合計と一致すれば分ける。
+    - 一致しない・税率が読めない行があるときは分けず、税率を「要確認」にする
+      （どれかの税率に黙って寄せない）。
+    """
+    parsed = parsed or {}
+    groups = _breakdown_by_rate(parsed)
+    total = parse_yen(parsed.get("amount"))
+    if total > 0 and sum(g["amount"] for g in groups.values()) == total:
+        # 「8%対象 0円」のような行は混在に数えない。
+        groups = {rate: g for rate, g in groups.items() if g["amount"]}
+    if len(groups) < 2:
+        return [parsed]
+    whole = normalize_receipt(parsed)
+    splittable = (
+        total > 0
+        and TAX_RATE_UNKNOWN not in groups
+        and all(g["amount"] > 0 for g in groups.values())
+        and sum(g["amount"] for g in groups.values()) == total
+    )
+    if not splittable:
+        summary = f"{whole['summary']}{MIXED_RATE_MARK}"
+        return [{**parsed, "tax_rate": TAX_RATE_UNKNOWN, "summary": summary}]
+    order = [rate for rate in (10, 8, 1, 0) if rate in groups]
+    parts = []
+    for number, rate in enumerate(order, start=1):
+        group = groups[rate]
+        summary = "・".join(group["summary"]) or whole["summary"]
+        part = {
+            **parsed,
+            "amount": group["amount"],
+            "tax_rate": rate,
+            "tax_amount": group["tax_amount"],
+            "summary": f"{summary}［税率分割 {number}/{len(order)}］",
+            "tax_breakdown": [],
+        }
+        category = group["category"]
+        if category not in ACCOUNT_CATEGORIES or (
+            category in MEETING_CATEGORIES and whole["category"] in MEETING_CATEGORIES
+        ):
+            # 飲食の1人あたり判定はレシート全体の金額で決めた結果を使う。
+            part.update(
+                category=whole["category"],
+                category_confidence="low" if whole["needs_review"] else "high",
+                category_fixed=True,
+            )
+        else:
+            part["category"] = category
+        parts.append(part)
+    return parts
+
+
+def split_note(records: list) -> str:
+    """分けて登録したことのお知らせ文（分けていなければ空文字）。"""
+    if len(records or []) < 2:
+        return ""
+    detail = " ・ ".join(
+        f"{tax_rate_label(r.get('税率(%)'))} ¥{parse_yen(r.get('税込金額')):,}"
+        for r in records
+    )
+    return f"税率ごとに{len(records)}行に分けました（{detail}）"
 
 
 def receipt_to_record(parsed: dict, image_filename: str = "") -> dict:
