@@ -2095,13 +2095,13 @@ class ProReferralTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         # 紹介はメインに出さず、メニューの「友達紹介」セクションで見る
         self.assertNotIn(
-            "友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander]
+            "無料アプリを友達に紹介", [e.label for e in at.expander]
         )
         next(b for b in at.button if b.label == "メニュー").click().run()
         next(b for b in at.button if b.label == "友達紹介").click().run()
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander])
+        self.assertIn("無料アプリを友達に紹介", [e.label for e in at.expander])
         self.assertIn(f"{PRO_URL}/?ref=K7QM2345", text)
         self.assertIn("LINE", [b.label for b in at.link_button])
         self.assertIn("メール", [b.label for b in at.link_button])
@@ -2130,7 +2130,7 @@ class ProReferralTest(_AppSmokeBase):
         self.assertEqual([], list(at.exception))
         # 開くと上部に紹介セクションが出る（リンクが1つになる）
         self.assertEqual(1, _ui_text(at).count(link))
-        self.assertIn("友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander])
+        self.assertIn("無料アプリを友達に紹介", [e.label for e in at.expander])
         # もう一度押すと閉じる
         [b for b in at.button if b.label == "招待"][0].click().run()
         self.assertEqual([], list(at.exception))
@@ -2283,7 +2283,7 @@ class ProReferralTest(_AppSmokeBase):
         next(b for b in at.button if b.label == "友達紹介").click().run()
         self.assertEqual([], list(at.exception))
         text = _ui_text(at)
-        self.assertIn("友達紹介で 互いに1ヶ月無料", [e.label for e in at.expander])
+        self.assertIn("無料アプリを友達に紹介", [e.label for e in at.expander])
         self.assertIn("友達紹介の特典は、ただいま準備中です", text)
         self.assertFalse(at.session_state["is_pro"])
 

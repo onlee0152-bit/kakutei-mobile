@@ -51,6 +51,8 @@ FREE_DAILY_LIMIT = 10
 # 友達紹介1人につき30日、合計は最大90日（3ヶ月）まで。
 TRIAL_DAYS = 30
 TRIAL_MAX_DAYS = 90
+# レシー撮る FREE の月の上限（招待の文面でも使う。経緯は「月の無料枠」の節）。
+FREE_MONTHLY_LIMIT = 30
 # 招待コードは紛らわしい文字（0/O/1/I）を避けた 8 文字（A-Z 2-9）。
 CODE_RE = re.compile(r"^[A-Z0-9]{4,16}$")
 
@@ -96,11 +98,17 @@ CLAIM_MESSAGES_BY_APP = {
 # 旧名（UN の文面）。新しい画面は claim_message(reason, app) を使う。
 CLAIM_MESSAGES = CLAIM_MESSAGES_BY_APP[APP_UN]
 
+# UN のカード見出し。レシー撮るは「無料アプリの紹介」を先に伝える（2026-12-28 ONLEE 指示）。
 CARD_TITLE = "友達紹介で 互いに1ヶ月無料"
+CARD_TITLES = {
+    APP_RESHITORU: "無料アプリを友達に紹介",
+    APP_UN: CARD_TITLE,
+}
 CARD_BODIES = {
     APP_RESHITORU: (
+        f"レシー撮るは月{FREE_MONTHLY_LIMIT}件まで無料で使えます。\n"
         "招待リンクから友達が登録し、最初のレシートを登録すると、友達もあなたも"
-        "Standard（月1,000件まで）が1ヶ月（30日）無料になります。"
+        "有料プランのStandard（月1,000件まで）が1ヶ月（30日）無料になります。"
         "招待1人ごとに1ヶ月ずつ延びて、最大3ヶ月（90日）まで。"
         "すでにStandardの方は、次回請求から1ヶ月分が差し引かれます。"
     ),
@@ -116,7 +124,7 @@ CARD_BODY = CARD_BODIES[APP_UN]
 
 
 def card_title(app: str = APP_UN) -> str:
-    return CARD_TITLE
+    return CARD_TITLES[normalize_referral_app(app)]
 
 
 def card_body(app: str = APP_UN) -> str:
@@ -238,7 +246,7 @@ def is_daily_limit_reached(used, limit: int = FREE_DAILY_LIMIT) -> bool:
 # それまでは月150件）。毎月1日（日本時間）にリセット。
 # 以前の日割り（1日10件）だと月末に領収書の山をまとめて撮る人が初日に壁に当たるため、
 # 月単位で数える形にした（2026-12-10 決定）。
-FREE_MONTHLY_LIMIT = 30
+# 値は FREE_MONTHLY_LIMIT（上の定数）。
 # レシー撮るStandardの上限（2026-12-11 決定）。無料体験は無く、
 # Standard転換でFREE月30件 → 月1,000件になる。
 PAID_MONTHLY_LIMIT = 1000
@@ -356,9 +364,10 @@ def referral_link(base_url: str, code) -> str:
 def share_text(link: str, app: str = APP_UN) -> str:
     if normalize_referral_app(app) == APP_RESHITORU:
         text = (
-            "レシー撮る（レシートを撮るだけで明細に）。"
-            "このリンクから登録して最初のレシートを登録すると、"
-            "お互いにStandard 1ヶ月無料になります。"
+            "レシー撮るは、レシートを撮るだけで明細になるアプリです。"
+            f"月{FREE_MONTHLY_LIMIT}件まで無料で使えます。"
+            "このリンクから会員登録して最初のレシートを読み込むと、"
+            "お互いに有料プランのStandardが1ヶ月無料になる特典もあります。"
         )
     else:
         text = (
@@ -383,8 +392,11 @@ def share_targets(link: str, app: str = APP_UN) -> dict:
     return {
         "line": "https://line.me/R/msg/text/?" + urllib.parse.quote(f"{text}"),
         "x": "https://twitter.com/intent/tweet?" + urllib.parse.urlencode({"text": text}),
+        # mailto は空白を「+」にすると本文にそのまま「+」が出るので %20 にする。
         "mail": "mailto:?"
-        + urllib.parse.urlencode({"subject": subject, "body": text}),
+        + urllib.parse.urlencode(
+            {"subject": subject, "body": text}, quote_via=urllib.parse.quote
+        ),
     }
 
 
