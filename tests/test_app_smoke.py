@@ -2912,7 +2912,7 @@ class ProRowPickerTest(_AppSmokeBase):
 
     def test_done_closes_the_box(self):
         at = self._run({"pick_open": True, "pick_row": 1})
-        self.assertEqual(3, len(at.button_group))
+        self.assertIn("pick_recent", [g.key for g in at.button_group])
         self.assertIn("2行目の勘定科目・支払方法・税率", _ui_text(at))
         self._done_buttons(at)[0].click().run()
         self.assertEqual([], list(at.exception))
@@ -2921,7 +2921,7 @@ class ProRowPickerTest(_AppSmokeBase):
 
     def test_picks_change_only_the_opened_row_and_sync(self):
         at = self._run({"pick_open": True, "pick_row": 1})
-        self._pick(at, "pick_category", "会議費")
+        self._pick(at, "pick_group_2", "会議費")
         self._pick(at, "pick_payment", "現金")
         self._pick(at, "pick_tax", "8%（軽減）")
         first, second = at.session_state["records"]
@@ -2938,7 +2938,7 @@ class ProRowPickerTest(_AppSmokeBase):
 
     def test_pressing_the_selected_button_keeps_the_value(self):
         at = self._run({"pick_open": True, "pick_row": 0})
-        self._pick(at, "pick_category", None)
+        self._pick(at, "pick_recent", None)
         self.assertEqual("消耗品費", at.session_state["records"][0]["勘定科目"])
 
     def test_leaving_the_output_page_closes_the_box(self):
@@ -2958,3 +2958,23 @@ class ProRowPickerTest(_AppSmokeBase):
         self.assertEqual(1, len(at.session_state["records"]))
         self.assertNotIn("編集", at.session_state["records"][0])
         self.assertEqual([], list(at.button_group))
+
+    def test_recent_categories_come_from_the_users_rows_newest_first(self):
+        rows = copy.deepcopy(self.ROWS)
+        rows[0].update({"勘定科目": "会議費", "_created_at": "2026-12-02T00:00:00"})
+        rows[1].update({"勘定科目": "通信費", "_created_at": "2026-12-01T00:00:00"})
+        at = self._run({"records": rows, "pick_open": True, "pick_row": 1})
+        recent = at.button_group(key="pick_recent")
+        self.assertEqual(["会議費", "通信費"], list(recent.options))
+        self._pick(at, "pick_recent", "会議費")
+        self.assertEqual("会議費", at.session_state["records"][1]["勘定科目"])
+
+    def test_groups_hold_every_category_once_and_start_folded(self):
+        at = self._run({"pick_open": True, "pick_row": 0})
+        groups = [g for g in at.button_group if g.key.startswith("pick_group_")]
+        from un_common import ACCOUNT_CATEGORIES
+
+        names = [o for g in groups for o in g.options]
+        self.assertEqual(sorted(ACCOUNT_CATEGORIES), sorted(names))
+        folds = [e for e in at.expander if e.label.startswith("**")]
+        self.assertEqual(5, len(folds))

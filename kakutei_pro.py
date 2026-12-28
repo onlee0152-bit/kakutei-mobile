@@ -1376,6 +1376,17 @@ _PRO_THEME_CSS = """
         font-weight: 500 !important;
         color: #7A7163 !important;
     }
+    /* 鉛筆で開く欄の勘定科目の組：低めにして一覧を短くする */
+    [class*="st-key-pick_fold_"] [data-testid="stExpander"] details {
+        border-radius: 12px !important;
+    }
+    [class*="st-key-pick_fold_"] [data-testid="stExpander"] summary {
+        min-height: 2.4rem !important;
+        padding: 0.3rem 0.7rem !important;
+    }
+    [class*="st-key-pick_fold_"] [data-testid="stExpander"] summary p {
+        font-size: 0.86rem !important;
+    }
     /* flash メッセージは薄い帯にする（大きなブロックにしない） */
     [data-testid="stAlert"] {
         background: #FFFFFF !important;
@@ -4889,11 +4900,72 @@ def _show_sync_result(sync_result: dict) -> None:
 # 「연필표시를 누르면 편집상자가 뜨고 완료를 누르면 사라짐」）。
 EDIT_COLUMN = "編集"
 EDIT_ICON = ":material/edit:"
+# 勘定科目は「最近使った」を先に出し、残りは説明つきの組にたたむ
+# （2026-12-28 ONLEE「과목을 그렇게 바꿔 줘」）。
+RECENT_CATEGORY_LIMIT = 4
+CATEGORY_GROUPS = (
+    ("買う・直す", "文具・備品・本・修理", ("消耗品費", "新聞図書費", "修繕費")),
+    ("移動・車", "電車・タクシー・ガソリン", ("旅費交通費", "車両費")),
+    ("打ち合わせ・宣伝", "会食・手土産・広告", ("会議費", "接待交際費", "広告宣伝費")),
+    ("家賃・光熱・通信", "事務所・電気・ネット", ("地代家賃", "水道光熱費", "通信費")),
+    ("手数料・税・他", "振込・印紙・外注", ("支払手数料", "租税公課", "外注工賃", "雑費")),
+)
 ROW_PICKS = (
-    ("勘定科目", "勘定科目", tuple(ACCOUNT_CATEGORIES), "pick_category"),
     ("支払方法", "支払方法", GUEST_TRIAL_PAYMENTS, "pick_payment"),
     ("税率(%)", "税率", TAX_RATE_LABELS, "pick_tax"),
 )
+
+
+def recent_categories(records: list, limit: int = RECENT_CATEGORY_LIMIT) -> list:
+    """本人の明細から、登録が新しい順に使った勘定科目を返す（重複なし）。"""
+    newest_first = sorted(
+        enumerate(records),
+        key=lambda item: (
+            str(item[1].get("_created_at") or item[1].get("日付") or ""),
+            item[0],
+        ),
+        reverse=True,
+    )
+    found = []
+    for _, record in newest_first:
+        category = clean_text(record.get("勘定科目"))
+        if category in ACCOUNT_CATEGORIES and category not in found:
+            found.append(category)
+            if len(found) == limit:
+                break
+    return found
+
+
+def _category_pills(label: str, options: tuple, key: str, index: int, current: str,
+                    **kwargs) -> None:
+    st.session_state[key] = current if current in options else None
+    st.pills(
+        label,
+        options,
+        key=key,
+        on_change=_apply_row_pick,
+        args=(index, "勘定科目", key),
+        **kwargs,
+    )
+
+
+def _render_category_pick(records: list, index: int) -> None:
+    current = clean_text(records[index].get("勘定科目"))
+    st.markdown(f"勘定科目：**{current if current in ACCOUNT_CATEGORIES else '未選択'}**")
+    recent = tuple(recent_categories(records))
+    if recent:
+        _category_pills("最近使った", recent, "pick_recent", index, current)
+    st.caption("すべての科目")
+    with st.container(gap="xxsmall"):
+        for number, (title, note, options) in enumerate(CATEGORY_GROUPS):
+            # key に行番号を入れて、別の行を開いたときは閉じた状態にする。
+            with st.expander(
+                f"**{title}**　:gray[{note}]", key=f"pick_fold_{index}_{number}"
+            ):
+                _category_pills(
+                    title, options, f"pick_group_{number}", index, current,
+                    label_visibility="collapsed",
+                )
 
 
 def _open_row_picker() -> None:
@@ -4947,6 +5019,7 @@ def render_row_picker() -> None:
             f'<div class="pro-pick-row">{html.escape(summary)}</div>',
             unsafe_allow_html=True,
         )
+        _render_category_pick(records, index)
         for column, label, options, key in ROW_PICKS:
             value = (
                 tax_rate_label(record.get(column))
