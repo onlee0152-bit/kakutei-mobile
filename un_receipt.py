@@ -210,6 +210,10 @@ CATEGORY_GUIDELINES = (
     "- 家賃・事務所賃料は 地代家賃。新聞・書籍・雑誌・有料記事は 新聞図書費。"
     "チラシ・広告出稿・看板・Web広告は 広告宣伝費。人に作業を依頼した対価は 外注工賃。"
     "備品・設備の修理は 修繕費。\n"
+    "- 販売する商品や材料の仕入れと分かる場合だけ 仕入高（自分で使う物は 消耗品費）。"
+    "商品を送る宅配便・梱包資材は 荷造運賃（書類の郵送・切手は 通信費）。"
+    "従業員向けと明記された飲食物・慶弔・健康診断は 福利厚生費。"
+    "火災・賠償責任などの事業用の損害保険は 保険料（非課税。自動車保険は 車両費）。\n"
     "- どの科目にも決めきれない場合だけ 雑費 とし、その場合は category_confidence を"
     "必ず low にしてください。"
 )
@@ -1013,15 +1017,28 @@ def journal_block_reason(records, format_key: str = "freee") -> str:
     return "".join(reasons)
 
 
+# アプリの科目名と、会計ソフトの標準の科目名が違うもの（仕訳CSVだけ読み替える）。
+# freee の個人事業主は「保険料」が標準。マネーフォワードと弥生の個人は
+# 「損害保険料」が標準で、「保険料」という科目は無い（各社の公式ページ、2026-12 確認）。
+JOURNAL_ACCOUNT_NAMES = {
+    "mf": {"保険料": "損害保険料"},
+    "yayoi": {"保険料": "損害保険料"},
+}
+
+
 def _journal_entries(records, format_key: str) -> list[dict]:
     reason = journal_block_reason(records, format_key)
     if reason:
         raise JournalTaxRateError(reason)
-    return [
+    names = JOURNAL_ACCOUNT_NAMES.get(format_key, {})
+    entries = [
         _journal_entry_from_record(rec)
         for rec in records or []
         if isinstance(rec, dict)
     ]
+    for entry in entries:
+        entry["debit_account"] = names.get(entry["debit_account"], entry["debit_account"])
+    return entries
 
 
 def _journal_entry_from_record(record: dict) -> dict:
