@@ -4884,8 +4884,11 @@ def _show_sync_result(sync_result: dict) -> None:
 
 
 # 表の選択欄は、押すと検索の入力欄が開き、スマホではキーボードと Safari の
-# アドレスバーが選択肢に重なる。勘定科目・支払方法・税率は、表の下のボタンで選ぶ
-# （2026-12-28 ONLEE「버튼으로 고쳐 줘」）。
+# アドレスバーが選択肢に重なる。勘定科目・支払方法・税率は、行の鉛筆を押すと
+# 表の下に出るボタンで選び、「完了」で閉じる（2026-12-28 ONLEE
+# 「연필표시를 누르면 편집상자가 뜨고 완료를 누르면 사라짐」）。
+EDIT_COLUMN = "編集"
+EDIT_ICON = ":material/edit:"
 ROW_PICKS = (
     ("勘定科目", "勘定科目", tuple(ACCOUNT_CATEGORIES), "pick_category"),
     ("支払方法", "支払方法", GUEST_TRIAL_PAYMENTS, "pick_payment"),
@@ -4893,8 +4896,16 @@ ROW_PICKS = (
 )
 
 
-def _step_row_pick(step: int) -> None:
-    st.session_state["pick_row"] = int(st.session_state.get("pick_row", 0)) + step
+def _open_row_picker() -> None:
+    """表の鉛筆が押された行の選択欄を開く。"""
+    click = st.session_state.get("pro_edit_click")
+    if click:
+        st.session_state["pick_row"] = int(click["row"])
+        st.session_state["pick_open"] = True
+
+
+def _close_row_picker() -> None:
+    st.session_state["pick_open"] = False
 
 
 def _apply_row_pick(index: int, column: str, key: str) -> None:
@@ -4914,35 +4925,15 @@ def _apply_row_pick(index: int, column: str, key: str) -> None:
 
 
 def render_row_picker() -> None:
-    """1行ずつ、勘定科目・支払方法・税率をボタンで選ぶ欄。"""
+    """鉛筆で選んだ行の、勘定科目・支払方法・税率をボタンで選ぶ欄。"""
     records = st.session_state.get("records") or []
-    if not records:
+    index = int(st.session_state.get("pick_row", 0))
+    if not st.session_state.get("pick_open") or not 0 <= index < len(records):
+        st.session_state.pop("_pick_result", None)
         return
-    index = max(0, min(int(st.session_state.get("pick_row", 0)), len(records) - 1))
-    st.session_state["pick_row"] = index
     record = records[index]
     with st.container(key="pro_row_picker", border=True):
-        st.markdown("**勘定科目・支払方法・税率をボタンで選ぶ**")
-        with st.container(
-            horizontal=True,
-            horizontal_alignment="distribute",
-            vertical_alignment="center",
-        ):
-            st.button(
-                "‹ 前の行",
-                key="pick_prev",
-                disabled=index == 0,
-                on_click=_step_row_pick,
-                args=(-1,),
-            )
-            st.markdown(f"{index + 1} / {len(records)} 行目", width="content")
-            st.button(
-                "次の行 ›",
-                key="pick_next",
-                disabled=index == len(records) - 1,
-                on_click=_step_row_pick,
-                args=(1,),
-            )
+        st.markdown(f"**{index + 1}行目の勘定科目・支払方法・税率**")
         summary = " ・ ".join(
             text
             for text in (
@@ -4973,6 +4964,13 @@ def render_row_picker() -> None:
         result = st.session_state.pop("_pick_result", None)
         if result:
             _show_sync_result(result)
+        st.button(
+            "完了",
+            key="pick_done",
+            type="primary",
+            width="stretch",
+            on_click=_close_row_picker,
+        )
 
 
 def render_keep_images_toggle():
@@ -5709,6 +5707,9 @@ if _section == "input":
 # メイン画面の基本動線：撮影ブロック（＋結果表示）の下から出力へ進む。
 # 段階ラベルは「1 撮影」「2 状態」と同じ形でボタンの上に置き、
 # ボタンの文字は「出力」だけにする。
+if _section != "export":
+    _close_row_picker()
+
 if _section == "input":
     st.markdown(_step_label(3, "出力"), unsafe_allow_html=True)
     render_keep_images_toggle()
@@ -5775,6 +5776,8 @@ if _section == "export":
             )
         if "要確認" in df_view.columns:
             df_view["要確認"] = df_view["要確認"].fillna(False).astype(bool)
+        # 行ごとの鉛筆（表示だけ。明細には保存しない）。
+        df_view.insert(0, EDIT_COLUMN, EDIT_ICON)
         sum_amount = int(pd.to_numeric(df_view["税込金額"], errors="coerce").fillna(0).sum())
         st.markdown(
             '<div class="pro-export-summary">'
@@ -5790,6 +5793,13 @@ if _section == "export":
             width="stretch",
             key="detail_editor",
             column_config={
+                EDIT_COLUMN: st.column_config.ButtonColumn(
+                    EDIT_COLUMN,
+                    width=56,
+                    pinned=True,
+                    key="pro_edit_click",
+                    on_click=_open_row_picker,
+                ),
                 # 見出し・日付が初期表示で切れないようピクセル幅で固定する。
                 "日付": st.column_config.TextColumn("日付", width=112),
                 "税込金額": st.column_config.NumberColumn(
@@ -5822,11 +5832,11 @@ if _section == "export":
             "表の編集について",
             "表を直接編集すると、内容は UN（クラウド）にも自動で反映されます。"
             "行を削除するとクラウド側の明細も削除されます。最下行は追加用の空行です。"
-            "勘定科目・支払方法・税率は、表の下のボタンで選びます。",
+            "勘定科目・支払方法・税率は、行の鉛筆を押すと出るボタンで選びます。",
         )
         if not edited.equals(df_view):
             previous = st.session_state["records"]
-            new_records = edited.to_dict(orient="records")
+            new_records = edited.drop(columns=[EDIT_COLUMN]).to_dict(orient="records")
             for _rec in new_records:
                 if clean_text(_rec.get("支払方法")) == PAYMENT_UNSET_LABEL:
                     _rec["支払方法"] = ""
@@ -5835,8 +5845,19 @@ if _section == "export":
             # 行番号ではなく内容で対応付ける（途中の行削除で後ろの行が
             # 削除行のハッシュを引き継ぎ、クラウドで別の行が消えるのを防ぐ）。
             assign_edited_record_hashes(previous, new_records)
-            _show_sync_result(_commit_record_edits(previous, new_records))
+            sync_result = _commit_record_edits(previous, new_records)
+            if len(new_records) != len(previous):
+                # 行が減ると選んでいた行がずれるので閉じる。足した行には
+                # 鉛筆がまだ無いので、表を描き直す。
+                if len(new_records) < len(previous):
+                    _close_row_picker()
+                st.session_state["_edit_result"] = sync_result
+                st.rerun()
+            _show_sync_result(sync_result)
 
+        edit_result = st.session_state.pop("_edit_result", None)
+        if edit_result:
+            _show_sync_result(edit_result)
         render_row_picker()
 
         # 画像同梱の設定は登録タブに移したため、ここでは状態表示だけ。

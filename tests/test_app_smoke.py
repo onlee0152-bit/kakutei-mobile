@@ -2870,7 +2870,7 @@ class ProJournalZipTest(_AppSmokeBase):
 
 
 class ProRowPickerTest(_AppSmokeBase):
-    """勘定科目・支払方法・税率は、表の下のボタンで選ぶ（2026-12-28）。"""
+    """勘定科目・支払方法・税率は、行の鉛筆で開く欄のボタンで選ぶ（2026-12-28）。"""
 
     ROWS = [
         {
@@ -2885,13 +2885,14 @@ class ProRowPickerTest(_AppSmokeBase):
         )
     ]
 
-    def _run(self):
+    def _run(self, extra=None):
         at = self.run_app(
             "kakutei_pro.py",
             {
                 "records": copy.deepcopy(self.ROWS),
                 "pro_section": "export",
                 **CONFIRMED_FREE_PRO_SESSION,
+                **(extra or {}),
             },
         )
         self.assertEqual([], list(at.exception))
@@ -2900,28 +2901,60 @@ class ProRowPickerTest(_AppSmokeBase):
     def _pick(self, at, key, value):
         at.button_group(key=key).set_value(value).run()
         self.assertEqual([], list(at.exception))
-        return at
 
-    def test_picks_change_only_the_chosen_row_and_sync(self):
+    def _done_buttons(self, at):
+        return [b for b in at.button if b.label == "完了"]
+
+    def test_box_is_hidden_until_a_row_is_opened(self):
         at = self._run()
+        self.assertEqual([], list(at.button_group))
+        self.assertEqual([], self._done_buttons(at))
+
+    def test_done_closes_the_box(self):
+        at = self._run({"pick_open": True, "pick_row": 1})
+        self.assertEqual(3, len(at.button_group))
+        self.assertIn("2行目の勘定科目・支払方法・税率", _ui_text(at))
+        self._done_buttons(at)[0].click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual([], list(at.button_group))
+        self.assertFalse(at.session_state["pick_open"])
+
+    def test_picks_change_only_the_opened_row_and_sync(self):
+        at = self._run({"pick_open": True, "pick_row": 1})
         self._pick(at, "pick_category", "会議費")
-        next(b for b in at.button if b.label == "次の行 ›").click().run()
         self._pick(at, "pick_payment", "現金")
         self._pick(at, "pick_tax", "8%（軽減）")
         first, second = at.session_state["records"]
         self.assertEqual(
-            ("会議費", "", 8), (first["勘定科目"], first["支払方法"], first["税率(%)"])
+            ("消耗品費", "", 8), (first["勘定科目"], first["支払方法"], first["税率(%)"])
         )
         self.assertEqual(
-            ("消耗品費", "現金", 8),
+            ("会議費", "現金", 8),
             (second["勘定科目"], second["支払方法"], second["税率(%)"]),
         )
         self.assertEqual(["hash-a", "hash-b"], [r["_row_hash"] for r in (first, second)])
+        self.assertNotIn("編集", second)
         self.assertIn("1 件を更新", _ui_text(at))
-        self.assertEqual(2, len(at.session_state["records"]))
 
     def test_pressing_the_selected_button_keeps_the_value(self):
-        at = self._run()
-        at.button_group(key="pick_category").set_value(None).run()
-        self.assertEqual([], list(at.exception))
+        at = self._run({"pick_open": True, "pick_row": 0})
+        self._pick(at, "pick_category", None)
         self.assertEqual("消耗品費", at.session_state["records"][0]["勘定科目"])
+
+    def test_leaving_the_output_page_closes_the_box(self):
+        at = self._run({"pick_open": True, "pick_row": 0})
+        next(b for b in at.button if b.label == "ホーム").click().run()
+        next(b for b in at.button if b.label == "出力").click().run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual([], list(at.button_group))
+
+    def test_deleting_a_row_closes_the_box(self):
+        at = self._run({"pick_open": True, "pick_row": 1})
+        at.session_state["detail_editor"] = {
+            "edited_rows": {}, "added_rows": [], "deleted_rows": [0],
+        }
+        at.run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual(1, len(at.session_state["records"]))
+        self.assertNotIn("編集", at.session_state["records"][0])
+        self.assertEqual([], list(at.button_group))
