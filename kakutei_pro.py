@@ -1381,11 +1381,12 @@ _PRO_THEME_CSS = """
         border-radius: 12px !important;
     }
     [class*="st-key-pick_fold_"] [data-testid="stExpander"] summary {
-        min-height: 2.4rem !important;
-        padding: 0.3rem 0.7rem !important;
+        min-height: 2.15rem !important;
+        padding: 0.2rem 0.6rem !important;
     }
     [class*="st-key-pick_fold_"] [data-testid="stExpander"] summary p {
-        font-size: 0.86rem !important;
+        font-size: 0.84rem !important;
+        letter-spacing: 0 !important;
     }
     /* flash メッセージは薄い帯にする（大きなブロックにしない） */
     [data-testid="stAlert"] {
@@ -4905,9 +4906,9 @@ EDIT_ICON = ":material/edit:"
 RECENT_CATEGORY_LIMIT = 4
 CATEGORY_GROUPS = (
     ("買う・直す", "文具・備品・本・修理", ("消耗品費", "新聞図書費", "修繕費")),
-    ("移動・車", "電車・タクシー・ガソリン", ("旅費交通費", "車両費")),
-    ("打ち合わせ・宣伝", "会食・手土産・広告", ("会議費", "接待交際費", "広告宣伝費")),
-    ("家賃・光熱・通信", "事務所・電気・ネット", ("地代家賃", "水道光熱費", "通信費")),
+    ("移動・車", "電車・ガソリン", ("旅費交通費", "車両費")),
+    ("会議・宣伝", "会食・手土産・広告", ("会議費", "接待交際費", "広告宣伝費")),
+    ("家賃・光熱・通信", "電気・ネット", ("地代家賃", "水道光熱費", "通信費")),
     ("手数料・税・他", "振込・印紙・外注", ("支払手数料", "租税公課", "外注工賃", "雑費")),
 )
 ROW_PICKS = (
@@ -4955,7 +4956,6 @@ def _render_category_pick(records: list, index: int) -> None:
     recent = tuple(recent_categories(records))
     if recent:
         _category_pills("最近使った", recent, "pick_recent", index, current)
-    st.caption("すべての科目")
     with st.container(gap="xxsmall"):
         for number, (title, note, options) in enumerate(CATEGORY_GROUPS):
             # key に行番号を入れて、別の行を開いたときは閉じた状態にする。
