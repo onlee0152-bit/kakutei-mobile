@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>preview</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.css">
+<style>html,body{margin:0}</style>
+<div id="root"></div>
+<script type="module">
+import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.js";
+const q = new URLSearchParams(location.search);
+const ref = q.get("ref"), screen = q.get("s") || "login";
+const base = `https://raw.githubusercontent.com/onlee0152-bit/kakutei-mobile/${ref}/`;
+const theme = ref.startsWith("f560fab")
+  ? ["#8C6B3B", "#F7F4EE", "#EFEAE0", "#221E19"]
+  : ["#063AAA", "#F5F7FC", "#EAF0FC", "#0E1628"];
+const files = { "screen.txt": screen, "preview_app.py": await (await fetch("preview_app.py")).text() };
+for (const f of ["kakutei_pro.py", "un_common.py", "un_billing.py", "un_receipt.py", "un_referral.py", "un_session.py",
+    "assets/reshitoru-icon-512.png", "assets/reshitoru-logo-horizontal.png", "assets/reshitoru-logo-vertical.png",
+    "assets/hero/hero-pro-receipt.jpg", "components/session_storage/index.html"]) {
+  files[f] = { url: base + f };
+}
+mount({
+  requirements: ["pandas", "pillow", "extra-streamlit-components==0.1.81"],
+  entrypoint: "preview_app.py",
+  files,
+  streamlitConfig: { "theme.base": "light", "theme.primaryColor": theme[0], "theme.backgroundColor": theme[1],
+    "theme.secondaryBackgroundColor": theme[2], "theme.textColor": theme[3], "theme.baseFontSize": 17, "client.toolbarMode": "minimal" },
+}, document.getElementById("root"));
+</script>
