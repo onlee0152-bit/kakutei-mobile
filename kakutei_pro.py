@@ -3582,7 +3582,7 @@ def render_referral_section() -> None:
     status = refresh_referral_status()
     with st.expander(card_title(REFERRAL_APP), expanded=False):
         st.markdown(
-            f'<div class="referral-copy">{html.escape(card_body(REFERRAL_APP))}</div>'
+            f'<div class="referral-copy">{html.escape(card_body(REFERRAL_APP)).replace(chr(10), "<br>")}</div>'
             f'<div class="referral-state">'
             f'{html.escape(trial_summary(status.get("trial_ends_at"), status.get("invite_count"), app=REFERRAL_APP, claim_status=status.get("claim_status", "")))}'
             f'</div>',

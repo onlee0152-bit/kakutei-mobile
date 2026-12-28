@@ -29,6 +29,7 @@ from un_referral import (
     bump_monthly_usage,
     bump_usage,
     card_body,
+    card_title,
     claim,
     confirm_ready,
     credit_amount_yen,
@@ -224,7 +225,15 @@ class ReferralCodeTest(unittest.TestCase):
         self.assertTrue(targets["mail"].startswith("mailto:?"))
         self.assertIn("K7QM2345", share_text(link, APP_RESHITORU))
         self.assertIn("レシー撮る", share_text(link, APP_RESHITORU))
-        self.assertIn("Standard 1ヶ月無料", share_text(link, APP_RESHITORU))
+        self.assertEqual(
+            share_text(link, APP_RESHITORU),
+            "レシー撮るは、レシートを撮るだけで明細になるアプリです。"
+            f"月{FREE_MONTHLY_LIMIT}件まで無料で使えます。"
+            "このリンクから会員登録して最初のレシートを登録すると、"
+            f"お互いに有料プランのStandardが1ヶ月無料になる特典もあります。 {link}",
+        )
+        # メール本文の空白が「+」にならない
+        self.assertNotIn("+", targets["mail"].split("body=", 1)[1])
         self.assertNotIn("撮るだけ確定申告", share_text(link, APP_RESHITORU))
         # UN の共有文は UN の条件（支払い登録で無料期間延長）
         self.assertIn("無料期間が1ヶ月延びます", share_text(link, APP_UN))
@@ -371,6 +380,13 @@ class RewardModeTest(unittest.TestCase):
 
     def test_card_bodies_are_per_app(self):
         self.assertIn("Standard（月1,000件まで）", card_body(APP_RESHITORU))
+        self.assertTrue(
+            card_body(APP_RESHITORU).startswith(
+                f"レシー撮るは月{FREE_MONTHLY_LIMIT}件まで無料で使えます。"
+            )
+        )
+        self.assertEqual(card_title(APP_RESHITORU), "無料アプリを友達に紹介")
+        self.assertEqual(card_title(APP_UN), "友達紹介で 互いに1ヶ月無料")
         self.assertIn("最初のレシートを登録", card_body(APP_RESHITORU))
         self.assertNotIn("UN を1ヶ月", card_body(APP_RESHITORU))
         self.assertIn("お支払い方法の登録", card_body(APP_UN))
