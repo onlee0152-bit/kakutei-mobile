@@ -1689,7 +1689,7 @@ _PRO_THEME_CSS = """
         padding: 6px 16px;
         box-shadow: var(--rs-shadow);
     }
-    .pro-first-intro .pro-entry-lead { font-size: 1.2rem; letter-spacing: 0.02em; margin: 6px 0 8px; }
+    .pro-first-intro .pro-entry-lead { font-size: 1.1rem; letter-spacing: 0; margin: 6px 0 8px; text-wrap: balance; }
     .step-card {
         border-color: transparent;
         box-shadow: var(--rs-shadow);
@@ -1711,6 +1711,7 @@ _PRO_THEME_CSS = """
         border-radius: 14px;
         padding: 10px 12px;
         font-size: 13px;
+        text-wrap: balance;
     }
     .pro-entry-divider::before,
     .pro-entry-divider::after { border-top-color: #BBDAF4; }
