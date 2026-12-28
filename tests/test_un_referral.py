@@ -229,7 +229,7 @@ class ReferralCodeTest(unittest.TestCase):
             share_text(link, APP_RESHITORU),
             "レシー撮るは、レシートを撮るだけで明細になるアプリです。"
             f"月{FREE_MONTHLY_LIMIT}件まで無料で使えます。"
-            "このリンクから会員登録して最初のレシートを読み込むと、"
+            "このリンクから会員登録して最初のレシートを登録すると、"
             f"お互いに有料プランのStandardが1ヶ月無料になる特典もあります。 {link}",
         )
         # メール本文の空白が「+」にならない
