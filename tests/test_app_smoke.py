@@ -2867,3 +2867,61 @@ class ProJournalZipTest(_AppSmokeBase):
         if exp is not None:
             # 明細が0件なら、残っていた画像は入れず CSV 1つ
             self.assertFalse(exp["is_zip"])
+
+
+class ProRowPickerTest(_AppSmokeBase):
+    """勘定科目・支払方法・税率は、表の下のボタンで選ぶ（2026-12-28）。"""
+
+    ROWS = [
+        {
+            "日付": "2026-12-01", "取引先・店名": "コンビニ", "勘定科目": "消耗品費",
+            "税込金額": amount, "税率(%)": rate, "消費税額": tax,
+            "インボイス番号": "", "支払方法": "", "摘要・品目": memo,
+            "画像ファイル名": "", "_row_hash": row_hash,
+        }
+        for amount, rate, tax, memo, row_hash in (
+            (813, 8, 60, "8%対象", "hash-a"),
+            (3, 10, 0, "10%対象", "hash-b"),
+        )
+    ]
+
+    def _run(self):
+        at = self.run_app(
+            "kakutei_pro.py",
+            {
+                "records": copy.deepcopy(self.ROWS),
+                "pro_section": "export",
+                **CONFIRMED_FREE_PRO_SESSION,
+            },
+        )
+        self.assertEqual([], list(at.exception))
+        return at
+
+    def _pick(self, at, key, value):
+        at.button_group(key=key).set_value(value).run()
+        self.assertEqual([], list(at.exception))
+        return at
+
+    def test_picks_change_only_the_chosen_row_and_sync(self):
+        at = self._run()
+        self._pick(at, "pick_category", "会議費")
+        next(b for b in at.button if b.label == "次の行 ›").click().run()
+        self._pick(at, "pick_payment", "現金")
+        self._pick(at, "pick_tax", "8%（軽減）")
+        first, second = at.session_state["records"]
+        self.assertEqual(
+            ("会議費", "", 8), (first["勘定科目"], first["支払方法"], first["税率(%)"])
+        )
+        self.assertEqual(
+            ("消耗品費", "現金", 8),
+            (second["勘定科目"], second["支払方法"], second["税率(%)"]),
+        )
+        self.assertEqual(["hash-a", "hash-b"], [r["_row_hash"] for r in (first, second)])
+        self.assertIn("1 件を更新", _ui_text(at))
+        self.assertEqual(2, len(at.session_state["records"]))
+
+    def test_pressing_the_selected_button_keeps_the_value(self):
+        at = self._run()
+        at.button_group(key="pick_category").set_value(None).run()
+        self.assertEqual([], list(at.exception))
+        self.assertEqual("消耗品費", at.session_state["records"][0]["勘定科目"])
