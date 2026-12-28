@@ -61,6 +61,10 @@ services:
         value: https://un-cashflow.onrender.com
       - key: PRO_APP_URL
         sync: false
+      # Google Play 版のアプリ署名の SHA-256 指紋（カンマ区切り）。
+      # Play Console の「アプリの署名」で確認して入力する。
+      - key: ANDROID_CERT_SHA256
+        sync: false
 
   # 課金前通知の日次送信（2026-12-11 追加）。毎日 09:00 JST（00:00 UTC）。
   # UN: D-15（解約期限）/ D-7、レシー撮る: D-7 リマインダー。

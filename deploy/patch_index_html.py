@@ -25,6 +25,7 @@ stAppSkeleton・stSkeleton は中身に数えない。2026-12-19 本番で骨組
 from __future__ import annotations
 
 import html
+import json
 import os
 import re
 import sys
@@ -40,6 +41,8 @@ SHELL_BASE = "https://onlee0152-bit.github.io/kakutei-mobile"
 # ホーム画面に追加したときのアイコン（Streamlit の static フォルダへ置いて
 # アプリと同じサーバーから配る。Safari は /apple-touch-icon.png も自動で探す）。
 TOUCH_ICON_NAME = "apple-touch-icon.png"
+# Google Play 版のパッケージ名（android/app/build.gradle の applicationId と同じ）
+ANDROID_PACKAGE = "com.onleeone.reshitoru"
 TOUCH_ICON_VERSION = "20261228"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -163,6 +166,42 @@ def build_splash_block(meta: dict) -> str:
     )
 
 
+def build_assetlinks(fingerprints: str) -> str:
+    """Android アプリ（TWA）とこのサイトの関連付け。指紋が無ければ空文字。
+
+    fingerprints は SHA-256 指紋をカンマ区切りで（Play Console の
+    「アプリの署名」に出る値と、アップロード鍵の値）。
+    """
+    values = [f.strip().upper() for f in str(fingerprints or "").split(",") if f.strip()]
+    values = [f for f in values if re.fullmatch(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", f)]
+    if not values:
+        return ""
+    return json.dumps(
+        [
+            {
+                "relation": ["delegate_permission/common.handle_all_urls"],
+                "target": {
+                    "namespace": "android_app",
+                    "package_name": ANDROID_PACKAGE,
+                    "sha256_cert_fingerprints": values,
+                },
+            }
+        ],
+        indent=2,
+    )
+
+
+def write_assetlinks(static_dir: Path, app_file: str, fingerprints: str) -> bool:
+    """レシー撮るのサーバーに /.well-known/assetlinks.json を置く。"""
+    body = build_assetlinks(fingerprints)
+    if Path(app_file).name != "kakutei_pro.py" or not body:
+        return False
+    target = static_dir / ".well-known"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "assetlinks.json").write_text(body, encoding="utf-8")
+    return True
+
+
 def patch_html(src: str, meta: dict) -> str:
     """index.html の文字列に lang・title・メタタグを入れて返す。"""
     out = src
@@ -233,6 +272,7 @@ def main(argv: list[str]) -> int:
         if new != src:
             path.write_text(new, encoding="utf-8")
         install_touch_icon(meta, path.parent)
+        write_assetlinks(path.parent, app_file, os.environ.get("ANDROID_CERT_SHA256", ""))
         print(f"[share-meta] {path} を {meta['title']} 用に更新")
     except Exception as exc:  # 起動は止めない
         print(f"[share-meta] 更新できませんでした: {exc}", file=sys.stderr)

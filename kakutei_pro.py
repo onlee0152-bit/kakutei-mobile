@@ -1705,6 +1705,33 @@ def remember_referral_code() -> str:
     return code
 
 
+# --- Android アプリ（Google Play 版）での表示 -------------------------------
+# Play 版は https://reshitoru.onrender.com/?app=android を開く。Google Play の
+# 支払いポリシーは、アプリから Play 課金以外の支払いへ案内することを認めないため、
+# このときは Standard の料金・申し込み・支払い方法の変更を出さない
+# （ウェブで申し込んだ Standard はそのまま使える）。Cookie はブラウザと共有
+# されるので使わず、URL の ?app=android とこの画面のセッションだけで判定する。
+ANDROID_APP_PARAM = "android"
+
+
+def in_android_app() -> bool:
+    if str(st.query_params.get("app", "")) == ANDROID_APP_PARAM:
+        st.session_state["_pro_android_app"] = True
+    return bool(st.session_state.get("_pro_android_app"))
+
+
+def plan_foot_html() -> str:
+    """入口の下に出すプランの一行。Android アプリでは FREE だけを出す。"""
+    free = f"FREE：月{FREE_MONTHLY_LIMIT}件まで"
+    if in_android_app():
+        return f'<div class="free-foot">{free}（無料・カード登録不要）。</div>'
+    return (
+        f'<div class="free-foot">{free}'
+        f'　／　<strong>Standard：月{PAID_MONTHLY_LIMIT:,}件まで</strong>'
+        "（月額 550円／年額 5,500円・税込）。</div>"
+    )
+
+
 def normalize_signup_plan(plan: str) -> str:
     """登録時プラン選択を "free" / "standard" にそろえる（既定は FREE）。"""
     return "standard" if str(plan or "").strip().lower().startswith("standard") else "free"
@@ -1753,7 +1780,8 @@ def remember_signup_plan_choice(email: str, plan: str) -> str:
 def signup_plan_choice_for(email: str) -> str:
     """そのメールアドレスで登録時に選んだプラン（無ければ空文字）。"""
     em = normalize_email(email)
-    if not em:
+    if not em or in_android_app():
+        # Android アプリでは申し込み画面へ案内しない
         return ""
     if normalize_email(st.session_state.get("pro_signup_plan_email", "")) == em:
         choice = str(st.session_state.get("pro_signup_plan_choice") or "")
@@ -3626,6 +3654,9 @@ def render_signup_plan_choice(key: str) -> str:
     その場では課金せず、メール確認とログインのあと最終確認へ案内する。
     戻り値は "free" / "standard"。
     """
+    if in_android_app():
+        st.caption(f"FREE：月{FREE_MONTHLY_LIMIT}件まで（無料・カード登録不要）")
+        return "free"
     selected = st.segmented_control(
         "プランを選んでください",
         ["FREE", "Standard"],
@@ -3673,6 +3704,9 @@ def _render_pro_signup_intro(entry_title: str) -> None:
     続くと Markdown のコードブロック扱いになり、生タグが画面に出る
     （2026-12-11 実画面）。
     """
+    standard_note = (
+        "" if in_android_app() else "Standardを選んだ方は、確認とログインのあと最終確認へ進みます。"
+    )
     st.markdown(
         f"""<div class="pro-signup-intro">
 <div class="pro-photo-hero">
@@ -3699,7 +3733,7 @@ def _render_pro_signup_intro(entry_title: str) -> None:
 <div class="step-sub">CSV・画像ZIP</div>
 </div>
 </div>
-<div class="free-note">登録後、確認メールのリンクを開くと使い始められます。FREEはクレジットカード不要で月{FREE_MONTHLY_LIMIT}件まで（毎月1日・日本時間にリセット）。Standardを選んだ方は、確認とログインのあと最終確認へ進みます。</div>
+<div class="free-note">登録後、確認メールのリンクを開くと使い始められます。FREEはクレジットカード不要で月{FREE_MONTHLY_LIMIT}件まで（毎月1日・日本時間にリセット）。{standard_note}</div>
 </div>
 """,
         unsafe_allow_html=True,
@@ -3727,6 +3761,12 @@ def _render_pro_first_visit_intro() -> None:
     料金の文言は登録画面の free-foot と同じ。
     注意: HTML は行頭インデントなしで書く（Markdown のコードブロック化防止）。
     """
+    # Android アプリでは Standard の料金を出さない（plan_foot_html と同じ）
+    paid_plan = (
+        ""
+        if in_android_app()
+        else f"　／　<strong>Standard：月{PAID_MONTHLY_LIMIT:,}件まで</strong>（月額 550円／年額 5,500円・税込）"
+    )
     st.markdown(
         f"""<div class="pro-first-intro">
 <div class="pro-entry-lead">レシートを撮るだけで経費データに。</div>
@@ -3748,7 +3788,7 @@ def _render_pro_first_visit_intro() -> None:
 <div class="step-sub">CSV・画像ZIP</div>
 </div>
 </div>
-<div class="free-foot">FREE：月{FREE_MONTHLY_LIMIT}件まで　／　<strong>Standard：月{PAID_MONTHLY_LIMIT:,}件まで</strong>（月額 550円／年額 5,500円・税込）。</div>
+<div class="free-foot">FREE：月{FREE_MONTHLY_LIMIT}件まで{paid_plan}。</div>
 </div>
 """,
         unsafe_allow_html=True,
@@ -4406,19 +4446,15 @@ def render_free_entry() -> None:
         # 説明（ヒーロー・3ステップ・プラン注記）は登録画面の中だけに出す。
         # フォームが埋もれないよう、フォームと戻る導線の下に置く。
         _render_pro_signup_intro(_entry_title)
-        st.markdown(
-            f'<div class="free-foot">FREE：月{FREE_MONTHLY_LIMIT}件まで'
-            f'　／　<strong>Standard：月{PAID_MONTHLY_LIMIT:,}件まで</strong>'
-            "（月額 550円／年額 5,500円・税込）。</div>",
-            unsafe_allow_html=True,
-        )
-        _help_expander(
-            "Standardについて",
-            "新規登録時にStandardを選ぶと、メール確認とログインのあとに"
-            "お申し込み前の最終確認へ進みます。FREEで登録した方も、"
-            "アカウント・設定からいつでもお申し込みいただけます。"
-            + ("「UN | 金持ちのキャッシュフロー」は別プランです。" if SHOW_UN_IN_RESHITORU else ""),
-        )
+        st.markdown(plan_foot_html(), unsafe_allow_html=True)
+        if not in_android_app():
+            _help_expander(
+                "Standardについて",
+                "新規登録時にStandardを選ぶと、メール確認とログインのあとに"
+                "お申し込み前の最終確認へ進みます。FREEで登録した方も、"
+                "アカウント・設定からいつでもお申し込みいただけます。"
+                + ("「UN | 金持ちのキャッシュフロー」は別プランです。" if SHOW_UN_IN_RESHITORU else ""),
+            )
         valid_codes = get_valid_passcodes()
         if valid_codes:
             with st.expander("招待パスコードをお持ちの方"):
@@ -6109,32 +6145,35 @@ if _section == "account":
             expanded=True,
         ):
             if not st.session_state["is_pro"]:
-                if st.session_state.get("pro_signup_standard_pending"):
-                    st.info(
-                        "新規登録時にStandardを選択いただきました。"
-                        "内容をご確認のうえ、お申し込みへお進みください。"
-                        f"今はFREE（月{FREE_MONTHLY_LIMIT}件まで）のままです。"
+                if in_android_app():
+                    st.caption(f"今はFREE（月{FREE_MONTHLY_LIMIT}件まで）です。")
+                else:
+                    if st.session_state.get("pro_signup_standard_pending"):
+                        st.info(
+                            "新規登録時にStandardを選択いただきました。"
+                            "内容をご確認のうえ、お申し込みへお進みください。"
+                            f"今はFREE（月{FREE_MONTHLY_LIMIT}件まで）のままです。"
+                        )
+                    render_checkout_offer(
+                        st,
+                        stripe_module=stripe,
+                        api_key=get_secret("STRIPE_SECRET_KEY"),
+                        app=APP_RESHITORU,
+                        email=logged_email,
+                        app_url=pro_app_url(),
+                        get_secret=get_secret,
+                        key_prefix="pro_billing",
+                        title=f"レシー撮る Standard（月{PAID_MONTHLY_LIMIT:,}件まで）",
                     )
-                render_checkout_offer(
-                    st,
-                    stripe_module=stripe,
-                    api_key=get_secret("STRIPE_SECRET_KEY"),
-                    app=APP_RESHITORU,
-                    email=logged_email,
-                    app_url=pro_app_url(),
-                    get_secret=get_secret,
-                    key_prefix="pro_billing",
-                    title=f"レシー撮る Standard（月{PAID_MONTHLY_LIMIT:,}件まで）",
-                )
-                if st.session_state.get("pro_signup_standard_pending"):
-                    if st.button(
-                        "あとで検討する（FREEで使う）",
-                        key="pro_signup_standard_dismiss",
-                        width="stretch",
-                    ):
-                        clear_signup_plan_choice(logged_email)
-                        st.session_state["pro_section"] = "input"
-                        st.rerun()
+                    if st.session_state.get("pro_signup_standard_pending"):
+                        if st.button(
+                            "あとで検討する（FREEで使う）",
+                            key="pro_signup_standard_dismiss",
+                            width="stretch",
+                        ):
+                            clear_signup_plan_choice(logged_email)
+                            st.session_state["pro_section"] = "input"
+                            st.rerun()
                 if st.button("登録完了後にステータスを更新する", width="stretch"):
                     ok, plan_label, msg, kind = verify_email_subscription(logged_email)
                     if ok:
@@ -6166,7 +6205,7 @@ if _section == "account":
                         ),
                     )
                     portal_url = get_secret("STRIPE_PORTAL_URL")
-                    if portal_url:
+                    if portal_url and not in_android_app():
                         st.caption("お支払い方法の変更はこちら")
                         st.caption(f"→ [Stripe ご契約管理ページを開く ↗]({portal_url})")
 
@@ -6392,7 +6431,8 @@ if _section == "account":
                                     "_pro_defer_cookie_writes", None
                                 )
                                 st.error(f"登録できませんでした：{auth_error_hint(exc)}")
-            st.caption("Standardはログイン後、アカウント・設定から申し込めます。")
+            if not in_android_app():
+                st.caption("Standardはログイン後、アカウント・設定から申し込めます。")
 
             render_legal_toggle("pro_legal_checkout")
 
