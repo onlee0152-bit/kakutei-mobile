@@ -1506,7 +1506,7 @@ st.markdown(
 
 # 共有・保存ボタン（iframe の中）もアプリの青にそろえる。UN は共通の既定のまま。
 _PRO_SHARE_CSS = (
-    "  BTN { color: #063AAA; border-color: #063AAA; border-radius: 12px; }\n"
+    "  BTN { color: #063AAA; border-color: #063AAA; border-radius: 12px; font-family: 'Noto Sans JP', -apple-system, 'Hiragino Sans', sans-serif; }\n"
     "  BTN:hover { border-color: #042C85; background: #EAF0FC; }\n"
 )
 
