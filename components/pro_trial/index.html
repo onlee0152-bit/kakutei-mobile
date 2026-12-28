@@ -166,6 +166,42 @@ body.intro #app{display:none}
 .save{margin:0;padding:10px 14px;border-radius:12px;background:var(--tint);font-size:14px;line-height:1.7}
 .save.ng{background:#fbeaea;color:#8a1f1f}
 .toast{position:absolute;left:50%;transform:translateX(-50%);z-index:40;background:var(--black);color:#fff;padding:12px 20px;border-radius:14px;font-size:14px;max-width:calc(100% - 32px);animation:fade .25s ease}
+/* 仕上げ（2026-12-28）：水色の背景に白いカード。角は 14px / 22px でそろえる */
+:root{--rs-shadow:0 2px 4px rgba(16,35,63,.04),0 10px 28px rgba(26,107,200,.10);--rs-lift:0 8px 20px rgba(26,107,200,.26)}
+body{font-weight:400;letter-spacing:.02em;line-height:1.75}
+h1,h2,h3{font-weight:700;letter-spacing:.02em;line-height:1.45}
+.btn{border-radius:14px;font-weight:700;letter-spacing:.04em}
+.btn.pri{box-shadow:var(--rs-lift)}
+.top{background:var(--card);border-bottom:0;box-shadow:0 1px 0 var(--line);margin:0 -0px}
+.top .in{padding:0 12px}
+.logo span{font-weight:700;letter-spacing:.04em;font-size:18px}
+.tbar{border-bottom:0;padding:10px 12px 0}
+.tbar .cl{background:var(--card);border-radius:999px;padding:3px 12px;font-weight:500;box-shadow:var(--rs-shadow)}
+.tbar .beta b{font-weight:700}
+main{padding-top:14px}
+.drop{border:0;box-shadow:var(--rs-shadow);border-radius:22px;padding-bottom:10px}
+.drop:hover{background:var(--card)}
+.shoot{min-height:248px;gap:16px;border-radius:22px;font-weight:400}
+.shutter{border-width:3px;box-shadow:0 0 0 12px var(--tint);margin-top:8px}
+.shutter span{box-shadow:var(--rs-lift)}
+.drop h1{font-size:23px;margin-top:6px}
+.pick{font-weight:700;text-decoration:none;border:1.5px solid #A9CFF0;border-radius:999px;padding:0 20px;margin-bottom:4px}
+.sample{background:var(--card);box-shadow:var(--rs-shadow);border-radius:22px}
+.sample::before{content:"";position:absolute;left:10px;right:10px;top:10px;bottom:80px;border-radius:14px;background:var(--tint)}
+.sample img{padding:20px 20px 90px}
+.sample .tag{background:var(--card);color:var(--pri);font-weight:700;z-index:1;top:20px;left:20px}
+.sample .btn{border-radius:14px;box-shadow:var(--rs-lift)}
+.hero,.form{box-shadow:var(--rs-shadow);border-radius:18px}
+.hero .amt{color:var(--pri)}
+.done,.cap,.slide .st{color:var(--pri);font-weight:700}
+.done i{background:var(--pri)}
+.scan::after{border-bottom-color:var(--pri);background:linear-gradient(to bottom,transparent,color-mix(in srgb,var(--pri) 40%,transparent))}
+.pdots i.on{background:var(--pri)}
+.sheet{box-shadow:var(--rs-shadow)}
+.slide h3{font-size:24px}
+.skip{border-radius:14px}
+.tab b{font-weight:700}
+.rules b{font-weight:700}
 </style>
 </head>
 <body>

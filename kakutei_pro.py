@@ -1496,6 +1496,229 @@ _PRO_THEME_CSS = """
         color: #FFFFFF;
         font-family: Inter, "Noto Sans JP", sans-serif;
     }
+    /* ==========================================
+       仕上げ（2026-12-28 ONLEE「これを基本にデザイン感覚を活かして」）
+       水色の背景に白いカード。角は 14px（操作）/ 18px（カード）でそろえ、
+       主役の操作（撮影）を一番大きく、まれな操作は控えめにする。
+       色・余白・文字だけで、文言・並び・機能は変えない。
+       ========================================== */
+    :root {
+        --rs-blue: #1A6BC8;
+        --rs-ink: #10233F;
+        --rs-sub: #506985;
+        --rs-line: #CFE4F7;
+        --rs-edge: #A9CFF0;
+        --rs-shadow: 0 2px 4px rgba(16, 35, 63, 0.04), 0 8px 24px rgba(26, 107, 200, 0.09);
+        --rs-lift: 0 8px 20px rgba(26, 107, 200, 0.26);
+    }
+    [data-testid="stAppViewContainer"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stAppViewContainer"] [data-testid="stMarkdownContainer"] li {
+        font-weight: 400;
+        letter-spacing: 0.02em;
+    }
+    [data-testid="stAppViewContainer"] h1,
+    [data-testid="stAppViewContainer"] h2,
+    [data-testid="stAppViewContainer"] h3,
+    .pro-entry-heading {
+        font-weight: 700 !important;
+        letter-spacing: 0.02em;
+    }
+    /* ボタン：同じ角丸と太さ */
+    .stButton > button,
+    [data-testid="stFormSubmitButton"] button,
+    [data-testid="stDownloadButton"] button,
+    [data-testid="stLinkButton"] a {
+        border-radius: 14px !important;
+        font-weight: 700 !important;
+        letter-spacing: 0.03em !important;
+    }
+    .stButton > button[kind="secondary"],
+    [data-testid="stBaseButton-secondary"] {
+        border-color: var(--rs-edge) !important;
+        color: var(--rs-blue) !important;
+    }
+    .stButton > button[kind="primary"],
+    [data-testid="stBaseButton-primary"],
+    [data-testid="stBaseButton-primaryFormSubmit"],
+    [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"] {
+        min-height: 52px !important;
+        box-shadow: var(--rs-lift) !important;
+    }
+    /* 入力欄 */
+    [data-testid="stForm"] [data-baseweb="input"],
+    [data-testid="stForm"] [data-baseweb="base-input"],
+    [data-testid="stForm"] input,
+    [data-testid="stTextInputRootElement"],
+    [data-testid="stTextInputField"],
+    [data-testid="stNumberInputContainer"] {
+        border-radius: 12px !important;
+    }
+    [data-testid="stForm"],
+    [data-testid="stExpander"] details {
+        border: 1px solid transparent !important;
+        border-radius: 18px !important;
+        box-shadow: var(--rs-shadow) !important;
+    }
+    [class*="st-key-help_"] [data-testid="stExpander"] details {
+        box-shadow: none !important;
+    }
+    [data-testid="stAlert"] {
+        border-color: var(--rs-line) !important;
+        box-shadow: var(--rs-shadow);
+    }
+    /* 上部バーと会員表示 */
+    .st-key-pro_topbar [data-testid="stButton"] button {
+        min-height: 42px;
+        border-radius: 14px !important;
+        border-color: transparent !important;
+        box-shadow: var(--rs-shadow);
+    }
+    .pro-status {
+        background: #FFFFFF;
+        border-color: transparent;
+        box-shadow: var(--rs-shadow);
+        min-height: 44px;
+    }
+    .pro-status .un-member-badge,
+    .pro-hero .un-member-badge {
+        background: var(--rs-blue);
+        border-color: var(--rs-blue);
+        color: #FFFFFF;
+        font-family: Inter, "Noto Sans JP", sans-serif;
+        font-weight: 700;
+        padding: 2px 10px;
+    }
+    .pro-status-text { color: var(--rs-ink); font-weight: 500; }
+    .pro-step-label {
+        font-size: 14px;
+        color: var(--rs-ink);
+        letter-spacing: 0.06em;
+        margin-bottom: 0.5rem;
+    }
+    .pro-step-label::after { background: #BBDAF4; }
+    .pro-step-num { width: 26px; height: 26px; }
+    /* 撮影＝主役。大きな青い面にカメラの印 */
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"],
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
+        display: flex !important;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        min-height: 7.4rem !important;
+        border-radius: 20px !important;
+        box-shadow: var(--rs-lift) !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::before,
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::before {
+        content: "";
+        width: 38px;
+        height: 38px;
+        background: url("data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%2724%27%20height=%2724%27%20viewBox=%270%200%2024%2024%27%20fill=%27none%27%20stroke=%27%23FFFFFF%27%20stroke-width=%271.9%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27%3E%3Cpath%20d=%27M4%208h3l2-3h6l2%203h3v11H4z%27/%3E%3Ccircle%20cx=%2712%27%20cy=%2713%27%20r=%273.5%27/%3E%3C/svg%3E") center / contain no-repeat;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="camera"]::after,
+    [class*="st-key-cam_up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after {
+        font-size: 1.2rem !important;
+        letter-spacing: 0.14em;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"],
+    [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *) {
+        display: flex !important;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        border-radius: 14px !important;
+        border-color: var(--rs-edge) !important;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::before,
+    [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::before {
+        content: "";
+        width: 20px;
+        height: 20px;
+        background: url("data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%2724%27%20height=%2724%27%20viewBox=%270%200%2024%2024%27%20fill=%27none%27%20stroke=%27%231A6BC8%27%20stroke-width=%271.9%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27%3E%3Crect%20x=%273%27%20y=%274%27%20width=%2718%27%20height=%2716%27%20rx=%273%27/%3E%3Ccircle%20cx=%279%27%20cy=%2710%27%20r=%271.6%27/%3E%3Cpath%20d=%27M5%2018l5-5%204%204%202-2%203%203%27/%3E%3C/svg%3E") center / contain no-repeat;
+    }
+    [data-testid="stFileUploader"] button[data-pro-btn="upload"]::after,
+    [class*="st-key-up_"] [data-testid="stFileUploader"] button:not([data-testid="stFileChips"] *)::after {
+        color: var(--rs-blue) !important;
+        font-weight: 700;
+    }
+    /* 状態カード：中の空きを詰め、読み直しは控えめな文字ボタンに */
+    .st-key-pro_status_zone {
+        --pro-status-min-h: 0px;
+        border-color: transparent;
+        padding: 16px 18px 12px;
+        box-shadow: var(--rs-shadow);
+    }
+    .st-key-pro_status_zone > [data-testid="stVerticalBlock"] {
+        min-height: 0;
+    }
+    .pro-status-row { border-bottom-color: #E3F0FB; padding: 10px 0; }
+    .pro-status-label { font-weight: 500; }
+    .pro-usage-bar { background: #DDEEFC; height: 10px; }
+    .st-key-pro_reload_records button {
+        min-height: 44px !important;
+        padding: 0.3rem 0.5rem !important;
+        border-color: transparent !important;
+        background-color: transparent !important;
+        font-size: 0.86rem !important;
+    }
+    /* 出力＝次の一歩。青い枠で */
+    .st-key-pro_goto_export .stButton > button[kind="secondary"],
+    .st-key-pro_goto_export button {
+        border: 2px solid var(--rs-blue) !important;
+        color: var(--rs-blue) !important;
+        box-shadow: none !important;
+    }
+    .pro-export-summary {
+        background: #FFFFFF;
+        border-radius: 18px;
+        box-shadow: var(--rs-shadow);
+        padding: 14px 18px;
+        margin-top: 16px;
+        justify-content: space-between;
+    }
+    .pro-export-summary .val { font-size: 28px; color: var(--rs-blue); }
+    /* 入口（ログイン・新規登録） */
+    .pro-logo-vertical { height: 156px; margin-bottom: 10px; }
+    .pro-beta-note {
+        background: #FFFFFF;
+        color: var(--rs-sub);
+        font-size: 13px;
+        padding: 6px 16px;
+        box-shadow: var(--rs-shadow);
+    }
+    .pro-first-intro .pro-entry-lead { font-size: 1.2rem; letter-spacing: 0.02em; margin: 6px 0 8px; }
+    .step-card {
+        border-color: transparent;
+        box-shadow: var(--rs-shadow);
+        padding: 14px 8px 12px;
+    }
+    .step-num {
+        width: 28px;
+        height: 28px;
+        border: 0;
+        background: var(--rs-blue);
+        color: #FFFFFF;
+        font-family: Inter, "Noto Sans JP", sans-serif;
+        font-size: 14px;
+        font-weight: 700;
+    }
+    .step-title { font-size: 15px; }
+    .pro-first-intro .free-foot {
+        background: rgba(255, 255, 255, 0.7);
+        border-radius: 14px;
+        padding: 10px 12px;
+        font-size: 13px;
+    }
+    .pro-entry-divider::before,
+    .pro-entry-divider::after { border-top-color: #BBDAF4; }
+    /* メニュー */
+    .st-key-pro_menu [data-testid="stButton"] button,
+    .st-key-pro_menu [data-testid="stLinkButton"] a {
+        border-color: transparent !important;
+        box-shadow: var(--rs-shadow);
+        color: var(--rs-ink) !important;
+    }
     </style>
 """
 st.markdown(
@@ -1505,7 +1728,7 @@ st.markdown(
 
 # 共有・保存ボタン（iframe の中）も水色の画面に合わせる。UN は共通の既定のまま。
 _PRO_SHARE_CSS = (
-    "  BTN { color: #10233F; border-color: #A6CCEC; }\n"
+    "  BTN { color: #1A6BC8; border-color: #A9CFF0; border-radius: 14px; font-family: 'Noto Sans JP', -apple-system, 'Hiragino Sans', sans-serif; }\n"
     "  BTN:hover { border-color: #1A6BC8; background: #D3EBFC; }\n"
 )
 
