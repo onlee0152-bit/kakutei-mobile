@@ -90,3 +90,33 @@ def test_start_sh_runs_patch_before_streamlit_without_stopping_startup():
     body = "\n".join(lines)
     assert 'python3 deploy/patch_index_html.py "${APP_FILE}" || true' in body
     assert body.index("patch_index_html.py") < body.index("streamlit run")
+
+
+# 2026-12-28 ONLEE 実機確認：Safari の「ホーム画面に追加」で灰色の「レ」になっていた。
+def test_reshitoru_page_has_apple_touch_icon():
+    out = p.patch_html("<html lang=\"en\"><head><title>Streamlit</title></head><body></body></html>",
+                       p.APP_META["kakutei_pro.py"])
+    assert '<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=' in out
+    assert '<meta name="apple-mobile-web-app-title" content="レシー撮る" />' in out
+
+
+def test_un_page_is_unchanged_by_touch_icon():
+    out = p.patch_html("<html lang=\"en\"><head><title>Streamlit</title></head><body></body></html>",
+                       p.APP_META["un_cashflow.py"])
+    assert "apple-touch-icon" not in out
+
+
+def test_cli_puts_touch_icon_next_to_index(tmp_path):
+    f = tmp_path / "index.html"
+    f.write_text("<html lang=\"en\"><head><title>Streamlit</title></head><body></body></html>", encoding="utf-8")
+    assert p.main(["x", "kakutei_pro.py", str(f)]) == 0
+    icon = tmp_path / "apple-touch-icon.png"
+    assert icon.read_bytes() == (p.REPO_ROOT / p.APP_META["kakutei_pro.py"]["touch_icon"]).read_bytes()
+    assert not (tmp_path / "x").exists()
+
+
+def test_cli_for_un_puts_no_touch_icon(tmp_path):
+    f = tmp_path / "index.html"
+    f.write_text("<html lang=\"en\"><head><title>Streamlit</title></head><body></body></html>", encoding="utf-8")
+    assert p.main(["x", "un_cashflow.py", str(f)]) == 0
+    assert not (tmp_path / "apple-touch-icon.png").exists()
