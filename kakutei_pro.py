@@ -1713,10 +1713,12 @@ _PRO_THEME_CSS = """
         font-size: 13px;
         text-wrap: balance;
     }
+    .pro-first-intro .free-foot strong { white-space: nowrap; }
     .pro-entry-divider::before,
     .pro-entry-divider::after { border-top-color: #BBDAF4; }
     /* メニュー */
     .st-key-pro_menu [data-testid="stButton"] button,
+    .st-key-pro_menu .st-key-pro_menu_contact [data-testid="stLinkButton"] a,
     .st-key-pro_menu [data-testid="stLinkButton"] a {
         border-color: transparent !important;
         box-shadow: var(--rs-shadow);
