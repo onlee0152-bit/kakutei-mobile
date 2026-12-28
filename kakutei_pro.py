@@ -1540,7 +1540,10 @@ _PRO_THEME_CSS = """
     .stButton > button[kind="primary"],
     [data-testid="stBaseButton-primary"],
     [data-testid="stBaseButton-primaryFormSubmit"],
-    [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"] {
+    [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"],
+    [data-testid="stFormSubmitButton"] button[kind="primary"] {
+        border-radius: 14px !important;
+        font-weight: 700 !important;
         min-height: 52px !important;
         box-shadow: var(--rs-lift) !important;
     }
