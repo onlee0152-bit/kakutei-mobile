@@ -2617,7 +2617,7 @@ def render_legal_toggle(key: str) -> None:
         st.caption(
             "独立ページでも確認できます："
             "[利用規約・プライバシーポリシー・特商法表記]"
-            "(https://onlee0152-bit.github.io/kakutei-mobile/legal.html)"
+            "(https://apps.onleeone.com/legal/)"
         )
         st.markdown(legal_markdown())
 
