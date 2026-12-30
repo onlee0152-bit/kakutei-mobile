@@ -1,0 +1,387 @@
+"""撮った写真からレシートの紙だけを見つけて、余白を落として切り出す。
+
+2026-12-30 ONLEE：freee の撮影のように余白は捨ててレシートだけを残したい。
+1枚の写真に複数（10枚前後）並べて撮ったら、1枚ずつに分けたい。
+
+AI は使わず、この中の画像処理だけで探す（追加の料金なし）。紙は明るくて
+色が薄いので、机との差で切り分ける。自信がないときは何も返さない（呼び出し側は
+写真をそのまま使う）。レシートの一部を切り落とすより、余白が残るほうを選ぶ。
+"""
+import io
+import math
+from dataclasses import dataclass
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+DETECT_MAX_PX = 800       # 紙を探すときの縮小サイズ
+PRINT_CHECK_PX = 1600     # 印字があるかを見るときの縮小サイズ
+CROP_MAX_PX = 1600        # 切り出した1枚の長い辺（細長いレシートでも文字が読める大きさ）
+CROP_QUALITY = 72
+PREVIEW_MAX_PX = 1100
+MIN_AREA = 0.012          # 写真の面積に対する1枚の最小の割合
+MIN_SINGLE_AREA = 0.05    # 1枚だけのときに切り抜いてよい最小の割合
+MAX_RATIO = 9.0           # 細長さの上限
+MIN_FILL = 0.80           # 長方形にどれだけ詰まっているか
+MIN_EDGE_CONTRAST = 20    # 4辺の内と外の明るさ・色の差
+CROP_PAD = 0.012          # 切り出すときに足す余白（紙の端を欠かさない）
+
+
+@dataclass
+class Box:
+    """元の写真の画素で表した、傾いた長方形（角度は度・画面で時計回りが正）。"""
+
+    cx: float
+    cy: float
+    w: float
+    h: float
+    angle: float
+
+
+@dataclass
+class Scan:
+    crops: list      # 切り出した JPEG（bytes）。上の段から左→右の順
+    preview: bytes   # 枠と番号を描いた写真（JPEG）
+
+    @property
+    def count(self) -> int:
+        return len(self.crops)
+
+
+def _otsu(channel: np.ndarray) -> int:
+    hist = np.bincount(channel.ravel(), minlength=256).astype(float)
+    total = hist.sum()
+    weight = np.cumsum(hist)
+    moment = np.cumsum(hist * np.arange(256))
+    rest = total - weight
+    with np.errstate(divide="ignore", invalid="ignore"):
+        between = weight * rest * (moment / weight - (moment[-1] - moment) / rest) ** 2
+    return int(np.argmax(np.nan_to_num(between)))
+
+
+def _shrink(mask: np.ndarray) -> np.ndarray:
+    out = mask.copy()
+    out[1:] &= mask[:-1]
+    out[:-1] &= mask[1:]
+    out[:, 1:] &= mask[:, :-1]
+    out[:, :-1] &= mask[:, 1:]
+    out[0] = out[-1] = False
+    out[:, 0] = out[:, -1] = False
+    return out
+
+
+def _components(mask: np.ndarray) -> list:
+    """つながった塊ごとの {行: [左端, 右端]} を返す（行の連なりで結ぶ）。"""
+    parent: list = []
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    runs = []
+    previous: list = []
+    for y in range(mask.shape[0]):
+        row = np.concatenate(([False], mask[y], [False]))
+        edges = np.flatnonzero(row[1:] != row[:-1])
+        current = []
+        start_at = 0
+        for left, right in zip(edges[::2].tolist(), (edges[1::2] - 1).tolist()):
+            label = len(parent)
+            parent.append(label)
+            while start_at < len(previous) and previous[start_at][1] < left:
+                start_at += 1
+            for p_left, p_right, p_label in previous[start_at:]:
+                if p_left > right:
+                    break
+                a, b = find(label), find(p_label)
+                if a != b:
+                    parent[a] = b
+            current.append((left, right, label))
+            runs.append((y, left, right, label))
+        previous = current
+    groups: dict = {}
+    for y, left, right, label in runs:
+        rows = groups.setdefault(find(label), {})
+        span = rows.get(y)
+        if span is None:
+            rows[y] = [left, right]
+        else:
+            span[0] = min(span[0], left)
+            span[1] = max(span[1], right)
+    return list(groups.values())
+
+
+def _hull(points: list) -> list:
+    points = sorted(set(points))
+    if len(points) < 3:
+        return points
+
+    def half(seq):
+        chain: list = []
+        for p in seq:
+            while len(chain) > 1 and (
+                (chain[-1][0] - chain[-2][0]) * (p[1] - chain[-2][1])
+                - (chain[-1][1] - chain[-2][1]) * (p[0] - chain[-2][0])
+            ) <= 0:
+                chain.pop()
+            chain.append(p)
+        return chain[:-1]
+
+    return half(points) + half(points[::-1])
+
+
+def _min_rect(hull: list):
+    """凸包を囲む最小の長方形。角度は ±45 度の中に寄せ、w は画面の横向きの辺。"""
+    pts = np.array(hull, dtype=float)
+    best = None
+    for i in range(len(hull)):
+        ax, ay = hull[i]
+        bx, by = hull[(i + 1) % len(hull)]
+        angle = math.atan2(by - ay, bx - ax)
+        while angle > math.pi / 4:
+            angle -= math.pi / 2
+        while angle <= -math.pi / 4:
+            angle += math.pi / 2
+        c, s = math.cos(angle), math.sin(angle)
+        u = pts[:, 0] * c + pts[:, 1] * s
+        v = -pts[:, 0] * s + pts[:, 1] * c
+        w, h = u.max() - u.min(), v.max() - v.min()
+        if best is None or w * h < best[0]:
+            um, vm = (u.max() + u.min()) / 2, (v.max() + v.min()) / 2
+            best = (w * h, um * c - vm * s, um * s + vm * c, w, h, angle)
+    return best
+
+
+def _edge_contrast(rgb: np.ndarray, box: Box) -> float:
+    """4辺のうち、内と外の差が一番小さい辺の差。紙の途中で切った枠は小さくなる。"""
+    height, width = rgb.shape[:2]
+    rad = math.radians(box.angle)
+    c, s = math.cos(rad), math.sin(rad)
+    steps = np.linspace(-0.4, 0.4, 41)
+    worst = 255.0
+    for axis, sign in ((0, -1), (0, 1), (1, -1), (1, 1)):
+        clearest = 0.0
+        # 紙の影などで枠が少し外にずれても拾えるよう、内外の幅を何通りか比べる。
+        for gap in (5.0, 11.0, 18.0):
+            side = []
+            for offset in (-gap, gap):
+                if axis == 0:
+                    u = np.full_like(steps, sign * (box.w / 2 + offset))
+                    v = steps * box.h
+                else:
+                    u = steps * box.w
+                    v = np.full_like(steps, sign * (box.h / 2 + offset))
+                x = np.clip(np.rint(box.cx + u * c - v * s).astype(int), 0, width - 1)
+                y = np.clip(np.rint(box.cy + u * s + v * c).astype(int), 0, height - 1)
+                side.append(np.median(rgb[y, x], axis=0))
+            clearest = max(clearest, float(np.linalg.norm(side[0] - side[1]) / math.sqrt(3)))
+        worst = min(worst, clearest)
+    return worst
+
+
+def _has_print(gray: Image.Image, box: Box, scale: float) -> bool:
+    """枠の中に印字があるか（白いキーや無地の紙を除く）。"""
+    original = Box(box.cx * scale, box.cy * scale, box.w * scale * 0.86, box.h * scale * 0.92, box.angle)
+    patch = _crop(gray, original, Image.Resampling.NEAREST)
+    patch.thumbnail((420, 420), Image.Resampling.BILINEAR)
+    values = np.asarray(patch, dtype=np.int16)
+    paper = np.percentile(values, 80)
+    dark = float((values < paper - 35).mean())
+    return 0.012 <= dark <= 0.55
+
+
+def _boxes_at(channel: np.ndarray, threshold: int, rgb: np.ndarray, gray: Image.Image, scale: float) -> list:
+    mask = channel > threshold
+    shrink = 2
+    for _ in range(shrink):
+        mask = _shrink(mask)
+    height, width = channel.shape
+    area = height * width
+    found = []
+    for rows in _components(mask):
+        filled = sum(right - left + 1 for left, right in rows.values())
+        if filled < area * MIN_AREA * 0.7:
+            continue
+        ys = rows.keys()
+        lefts = min(left for left, _ in rows.values())
+        rights = max(right for _, right in rows.values())
+        # 写真の端にかかる塊は、切れた紙か背景なので使わない。
+        if min(ys) <= shrink + 1 or max(ys) >= height - shrink - 2:
+            continue
+        if lefts <= shrink + 1 or rights >= width - shrink - 2:
+            continue
+        points = []
+        for y, (left, right) in rows.items():
+            points += [(left, y), (right + 1, y), (left, y + 1), (right + 1, y + 1)]
+        rect = _min_rect(_hull(points))
+        _, cx, cy, w, h, angle = rect
+        if w < 12 or h < 12:
+            continue
+        fill = filled / (w * h)
+        box = Box(cx, cy, w + 2 * shrink, h + 2 * shrink, math.degrees(angle))
+        share = box.w * box.h / area
+        ratio = max(box.w, box.h) / min(box.w, box.h)
+        if fill < MIN_FILL or share < MIN_AREA or ratio > MAX_RATIO:
+            continue
+        if _edge_contrast(rgb, box) < MIN_EDGE_CONTRAST:
+            continue
+        if not _has_print(gray, box, scale):
+            continue
+        found.append((box, share * min(fill, 1.0) ** 3))
+    return found
+
+
+def find_receipts(image: Image.Image) -> list:
+    """向き補正済みの RGB 画像から、レシートらしい紙の枠を読む順に返す。"""
+    small = image.copy()
+    small.thumbnail((DETECT_MAX_PX, DETECT_MAX_PX), Image.Resampling.BOX)
+    scale = image.width / small.width
+    rgb = np.asarray(small, dtype=np.int16)
+    medium = image.copy()
+    medium.thumbnail((PRINT_CHECK_PX, PRINT_CHECK_PX), Image.Resampling.BOX)
+    gray = medium.convert("L")
+    gray_scale = medium.width / small.width
+
+    # 1) 紙は「どの色成分も明るい」。 2) だめなら、写真の縁（机）の色との差。
+    paper = rgb.min(axis=2).astype(np.uint8)
+    ring = max(2, round(min(small.size) * 0.02))
+    border = np.concatenate(
+        [
+            rgb[:ring].reshape(-1, 3),
+            rgb[-ring:].reshape(-1, 3),
+            rgb[:, :ring].reshape(-1, 3),
+            rgb[:, -ring:].reshape(-1, 3),
+        ]
+    )
+    background = np.median(border, axis=0)
+    distance = (np.sqrt(((rgb - background) ** 2).sum(axis=2) / 3)).clip(0, 255).astype(np.uint8)
+
+    best: list = []
+    best_score = 0.0
+    for channel, base in ((paper, int(np.median(border.min(axis=1)))), (distance, 0)):
+        otsu = _otsu(channel)
+        # 低いしきい値から試す。同じくらいの出来なら、紙を大きく残すほうを残す。
+        thresholds = sorted(
+            {max(18, base + 22), max(18, base + 40), max(18, int(base + (otsu - base) * 0.6)), max(18, otsu)}
+        )
+        for threshold in thresholds:
+            if threshold >= 250:
+                continue
+            found = _boxes_at(channel, threshold, rgb, gray, gray_scale)
+            score = sum(value for _, value in found)
+            if score > best_score * 1.08:
+                best, best_score = [box for box, _ in found], score
+    return [
+        Box(b.cx * scale, b.cy * scale, b.w * scale, b.h * scale, b.angle)
+        for b in _reading_order(best)
+    ]
+
+
+def _reading_order(boxes: list) -> list:
+    rest = sorted(boxes, key=lambda b: b.cy - b.h / 2)
+    ordered: list = []
+    while rest:
+        first = rest[0]
+        top = first.cy - first.h / 2
+        row = [b for b in rest if (b.cy - b.h / 2) - top < first.h * 0.5]
+        ordered += sorted(row, key=lambda b: b.cx)
+        rest = [b for b in rest if b not in row]
+    return ordered
+
+
+def _crop(image: Image.Image, box: Box, resample=Image.Resampling.BICUBIC) -> Image.Image:
+    """枠の傾きを直して切り出す。"""
+    radius = math.ceil(math.hypot(box.w, box.h) / 2) + 2
+    left, top = round(box.cx) - radius, round(box.cy) - radius
+    region = image.crop((left, top, left + radius * 2, top + radius * 2))
+    if abs(box.angle) > 0.3:
+        region = region.rotate(box.angle, resample=resample)
+    half_w, half_h = box.w / 2, box.h / 2
+    return region.crop(
+        (
+            round(radius - half_w),
+            round(radius - half_h),
+            round(radius + half_w),
+            round(radius + half_h),
+        )
+    )
+
+
+def _covers(box: Box, x: float, y: float) -> bool:
+    """点が枠の中（少し外まで含む）にあるか。"""
+    c, s = math.cos(math.radians(box.angle)), math.sin(math.radians(box.angle))
+    dx, dy = x - box.cx, y - box.cy
+    return abs(dx * c + dy * s) <= box.w * 0.55 and abs(-dx * s + dy * c) <= box.h * 0.55
+
+
+def _jpeg(image: Image.Image, max_px: int, quality: int = CROP_QUALITY) -> bytes:
+    if max(image.size) > max_px:
+        image = image.copy()
+        image.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    image.save(buf, format="JPEG", quality=quality, optimize=True)
+    return buf.getvalue()
+
+
+def _preview(image: Image.Image, boxes: list) -> bytes:
+    canvas = image.copy()
+    canvas.thumbnail((PREVIEW_MAX_PX, PREVIEW_MAX_PX), Image.Resampling.LANCZOS)
+    scale = canvas.width / image.width
+    draw = ImageDraw.Draw(canvas)
+    line = max(3, round(max(canvas.size) / 250))
+    radius = max(13, round(max(canvas.size) / 45))
+    try:
+        font = ImageFont.load_default(size=round(radius * 1.3))
+    except TypeError:  # 古い Pillow
+        font = ImageFont.load_default()
+    for number, box in enumerate(boxes, start=1):
+        c, s = math.cos(math.radians(box.angle)), math.sin(math.radians(box.angle))
+        corners = [
+            (
+                (box.cx + u * box.w / 2 * c - v * box.h / 2 * s) * scale,
+                (box.cy + u * box.w / 2 * s + v * box.h / 2 * c) * scale,
+            )
+            for u, v in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+        ]
+        draw.line(corners + corners[:1], fill=(37, 99, 235), width=line, joint="curve")
+        x, y = box.cx * scale, box.cy * scale
+        draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=(37, 99, 235))
+        draw.text((x, y), str(number), fill=(255, 255, 255), font=font, anchor="mm")
+    return _jpeg(canvas, PREVIEW_MAX_PX, 80)
+
+
+def scan_photo(data: bytes):
+    """写真1枚を調べる。切り出せるレシートが無い・開けないときは None。
+
+    1枚だけのときは、写真の中で十分な大きさがあるときだけ切り出す。
+    PNG（スクリーンショット）や PDF は切り抜かない。
+    """
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            if (source.format or "").upper() in ("PNG", "PDF", "GIF"):
+                return None
+            image = ImageOps.exif_transpose(source).convert("RGB")
+        boxes = find_receipts(image)
+        if not boxes:
+            return None
+        if len(boxes) == 1:
+            only = boxes[0]
+            if only.w * only.h < image.width * image.height * MIN_SINGLE_AREA:
+                return None
+            # 1枚だけなら、写真の真ん中にある紙だけを切り抜く。端の別の紙を
+            # 拾って、真ん中の本命（端まで写ったレシートなど）を捨てないため。
+            if not _covers(only, image.width / 2, image.height / 2):
+                return None
+        padded = []
+        for b in boxes:
+            pad = max(b.w, b.h) * CROP_PAD
+            padded.append(Box(b.cx, b.cy, b.w + pad * 2, b.h + pad * 2, b.angle))
+        return Scan(
+            crops=[_jpeg(_crop(image, b), CROP_MAX_PX) for b in padded],
+            preview=_preview(image, padded),
+        )
+    except Exception:
+        # 切り抜きは「できたら嬉しい」処理。失敗しても撮影と読み取りは止めない。
+        return None
