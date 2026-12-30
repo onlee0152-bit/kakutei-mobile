@@ -19,6 +19,8 @@ import streamlit as st
 import streamlit.components.v1 as components
 from PIL import Image, ImageOps
 
+from receipt_scan import scan_photo
+
 # iPhone の写真ライブラリの HEIC を、サーバーが起動した直後から開けるようにする
 # （2026-12-17 ONLEE）。これまでは体験の画面を一度通るまで HEIC を開けず、
 # 本番では HEIC が元の大きさのまま保存されることがあった。開けると
@@ -2656,6 +2658,9 @@ def clear_un_login_state(clear_cookie: bool = True):
     # 紹介の受け取り案内は、ログアウトしたら消す（別の人が同じ画面を使うため）
     st.session_state.pop("referral_claim_note", None)
     st.session_state.pop("referral_status", None)
+    # 切り出し待ちのレシート画像も残さない
+    st.session_state["pro_multi"] = None
+    st.session_state["pro_last_crop"] = None
     if clear_cookie:
         mark_session_cookie_deleted(SESSION_COOKIE)
 
@@ -4526,6 +4531,8 @@ def init_session():
         "pro_menu_open": False,
         "ocr_status": None,
         "ocr_failed": [],
+        "pro_multi": None,
+        "pro_last_crop": None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -5360,6 +5367,117 @@ def _retry_ocr_failed() -> None:
 
 
 
+# ==========================================
+# 撮った写真からレシートを切り出す（1枚／まとめ撮り）
+# ==========================================
+def _crop_prep(name: str, crop: bytes, digest: str = "") -> dict:
+    """切り出したレシート画像を、読み取り・保存に回す形にする。"""
+    return {
+        "name": name,
+        "raw_bytes": crop,
+        "digest": digest or hashlib.sha256(crop).hexdigest(),
+        "payload_bytes": crop,
+        "mime_type": "image/jpeg",
+        "ext": "jpg",
+    }
+
+
+def _scan_upload(uploaded_file):
+    """まだ登録していない写真なら、レシートの位置を調べる。無ければ None。"""
+    name = (uploaded_file.name or "").lower()
+    if name.endswith((".pdf", ".png")):
+        return None
+    raw = uploaded_file.getvalue()
+    if hashlib.sha256(raw).hexdigest() in st.session_state["processed_hashes"]:
+        return None
+    with st.spinner("レシートの位置を確認中…"):
+        return scan_photo(raw)
+
+
+def _cropped_prep(uploaded_file, scan):
+    """余白を落とした1枚の prep。見つからなければ写真そのまま。"""
+    if scan is None or scan.count != 1:
+        return _prepare_upload(uploaded_file)
+    digest = hashlib.sha256(uploaded_file.getvalue()).hexdigest()
+    st.session_state["pro_last_crop"] = scan.crops[0]
+    return _crop_prep(uploaded_file.name, scan.crops[0], digest)
+
+
+def _single_photo_prep(uploaded_file):
+    """撮った（または1枚だけ選んだ）写真の準備。
+
+    レシートが2枚以上写っていれば、読み取る前に枠と件数を見せる
+    （pro_multi に置いて None を返す）。
+    """
+    st.session_state["pro_multi"] = None
+    st.session_state["pro_last_crop"] = None
+    scan = _scan_upload(uploaded_file)
+    if scan is None or scan.count == 1:
+        return _cropped_prep(uploaded_file, scan)
+    whole = _prepare_upload(uploaded_file)
+    if whole is not None:
+        st.session_state["pro_multi"] = {
+            "crops": scan.crops,
+            "preview": scan.preview,
+            "whole": whole,
+        }
+    return None
+
+
+def render_multi_receipts() -> None:
+    """まとめ撮りの確認：見つけた枠を見せて、押したら1枚ずつ読み取る。
+
+    読み取りは1枚につき今月の1件なので、押すまでは数えない。
+    """
+    pending = st.session_state.get("pro_multi")
+    if not pending:
+        return
+    crops = pending["crops"]
+    todo = [
+        (number, crop)
+        for number, crop in enumerate(crops, start=1)
+        if hashlib.sha256(crop).hexdigest() not in st.session_state["processed_hashes"]
+    ]
+    remaining = max(current_monthly_limit() - monthly_used(), 0)
+    count = min(len(todo), remaining)
+    with st.container(key="pro_multi_zone"):
+        st.markdown(f"**レシートを {len(crops)} 枚見つけました**")
+        st.image(pending["preview"], width="stretch")
+        st.caption(
+            f"枠1つが1件です（今月の残り {remaining:,} 件）。枠のないレシートがあるときは、"
+            "濃い色の上に少し離して並べて撮り直してください。"
+        )
+        if not todo:
+            st.caption("この写真のレシートは、すべて登録済みです。")
+        elif remaining < len(todo):
+            st.warning(
+                f"今月の残りは {remaining} 件のため、番号の小さい順に {remaining} 枚だけ読み取ります。"
+            )
+        if st.button(
+            f"{count} 枚を読み取る",
+            key="pro_multi_read",
+            type="primary",
+            width="stretch",
+            disabled=count == 0,
+        ):
+            preps = [_crop_prep(f"レシート{number}", crop) for number, crop in todo[:count]]
+            st.session_state["pro_multi"] = None
+            results = _analyze_uploads_parallel(preps)
+            _settle_ocr_batch(preps, results)
+            st.rerun()
+        if st.button("写真全体を1枚のレシートとして読み取る", key="pro_multi_whole", width="stretch"):
+            st.session_state["pro_multi"] = None
+            try:
+                _register_one_prep(pending["whole"])
+            except Exception as exc:
+                _remember_ocr_failure(pending["whole"], ocr_error_is_busy(exc))
+                st.session_state["ocr_status"] = {"ok": 0, "detail": ""}
+            st.rerun()
+        if st.button("取り消す（撮り直す）", key="pro_multi_cancel", width="stretch"):
+            st.session_state["pro_multi"] = None
+            st.rerun()
+
+
 def render_status_zone() -> None:
     """撮影ブロックと「出力」ボタンの間にある状態ゾーン（カード）。
 
@@ -5416,6 +5534,12 @@ def render_status_zone() -> None:
         )
         if total == 0:
             st.caption("まだレシートがありません。上の「撮影」から1枚目を登録しましょう。")
+        if st.session_state.get("pro_last_crop"):
+            st.image(
+                st.session_state["pro_last_crop"],
+                width=120,
+                caption="余白を落とした画像",
+            )
         if st.session_state.get("records_load_error"):
             st.error(st.session_state["records_load_error"])
         if st.button("クラウドの明細を読み込み直す", key="pro_reload_records"):
@@ -5699,7 +5823,7 @@ if _section == "input":
             if raw_check:
                 f_digest = hashlib.sha256(raw_check).hexdigest()
                 if f_digest not in st.session_state["processed_hashes"]:
-                    prep = _prepare_upload(cam_file)
+                    prep = _single_photo_prep(cam_file)
                     if prep is not None:
                         with st.spinner(f"解析中: {cam_file.name}"):
                             try:
@@ -5729,6 +5853,10 @@ if _section == "input":
             preps = []
             limit_hit = False
             reserved = monthly_used()
+            several = []  # 複数のレシートが写っていた写真の名前
+            if len(picked_files) > 1:
+                st.session_state["pro_multi"] = None
+                st.session_state["pro_last_crop"] = None
             for f in picked_files:
                 raw_check = f.getvalue()
                 if not raw_check:
@@ -5740,7 +5868,18 @@ if _section == "input":
                     limit_hit = True
                     attempted = True
                     break
-                prep = _prepare_upload(f)
+                if len(picked_files) == 1:
+                    prep = _single_photo_prep(f)
+                    # 複数枚の確認待ちになったときも、アップローダは空にする。
+                    attempted = True
+                else:
+                    scan = _scan_upload(f)
+                    if scan is not None and scan.count > 1:
+                        # 黙って1件にまとめないよう、この写真は読み取らない。
+                        several.append(f.name)
+                        attempted = True
+                        continue
+                    prep = _cropped_prep(f, scan)
                 if prep is None:
                     continue
                 attempted = True
@@ -5761,10 +5900,22 @@ if _section == "input":
                     "warning",
                     monthly_limit_message(),
                 )
+            if several:
+                st.session_state["last_status"] = (
+                    "warning",
+                    f"「{'、'.join(several[:3])}」には複数のレシートが写っています。"
+                    "この写真は1枚だけ選び直してください。",
+                )
             if attempted:
                 # 失敗してもアップローダを空にする（同じファイルの無限再解析を防ぐ）
                 st.session_state["up_key"] += 1
                 st.rerun()
+
+        st.caption(
+            "レシートの周りの余白は自動で落とします。何枚かまとめて撮るときは、"
+            "濃い色の上に少し離して並べてください。"
+        )
+        render_multi_receipts()
 
     # 状態ゾーン（撮影ブロックの下、「出力」ボタンの上）
     render_status_zone()
@@ -6058,6 +6209,8 @@ if _section == "export":
             st.session_state["export_dirty"] = False
             st.session_state["ocr_status"] = None
             st.session_state["ocr_failed"] = []
+            st.session_state["pro_multi"] = None
+            st.session_state["pro_last_crop"] = None
             st.session_state["last_status"] = ("warning", "クリアしました。")
             st.rerun()
 
