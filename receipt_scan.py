@@ -14,6 +14,7 @@
 import io
 import logging
 import math
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -38,6 +39,11 @@ AI_SINGLE_RATIO = 1.8
 OTHER_PAPER_SHARE = 0.3   # 枠の外の紙の色が、枠の面積のこの割合を超えたら AI に確かめる
 LOCATE_MAX_PX = 1600      # AI に枠を探してもらうときに送る大きさ
 MAX_RECEIPTS = 20
+SCAN_MAX_PX = 4032          # 調べる写真の長い辺の上限（12MP まではそのまま、大きい写真は縮める）
+
+# 写真を展開して調べる処理はメモリを大きく使うので、サーバー全体で1枚ずつにする
+# （Render Starter は 512MB。2026-12-31 のメモリ超過の対策）。AI の呼び出し中は解放する。
+_HEAVY = threading.Lock()
 
 
 @dataclass
@@ -246,14 +252,24 @@ def _boxes_at(channel: np.ndarray, threshold: int, rgb: np.ndarray, gray: Image.
     return found
 
 
+def _shrunk(image: Image.Image, max_px: int, resample) -> Image.Image:
+    """長い辺を max_px までにした画像。大きい写真を丸ごと複製しない。
+
+    もともと小さければ同じ画像を返すので、受け取った側で書き込まないこと。
+    """
+    if max(image.size) <= max_px:
+        return image
+    scale = max_px / max(image.size)
+    size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+    return image.resize(size, resample, reducing_gap=2.0)
+
+
 def find_receipts(image: Image.Image) -> list:
     """向き補正済みの RGB 画像から、レシートらしい紙の枠を読む順に返す。"""
-    small = image.copy()
-    small.thumbnail((DETECT_MAX_PX, DETECT_MAX_PX), Image.Resampling.BOX)
+    small = _shrunk(image, DETECT_MAX_PX, Image.Resampling.BOX)
     scale = image.width / small.width
     rgb = np.asarray(small, dtype=np.int16)
-    medium = image.copy()
-    medium.thumbnail((PRINT_CHECK_PX, PRINT_CHECK_PX), Image.Resampling.BOX)
+    medium = _shrunk(image, PRINT_CHECK_PX, Image.Resampling.BOX)
     gray = medium.convert("L")
     gray_scale = medium.width / small.width
 
@@ -339,17 +355,16 @@ def _covers(box: Box, x: float, y: float) -> bool:
 
 
 def _jpeg(image: Image.Image, max_px: int, quality: int = CROP_QUALITY) -> bytes:
-    if max(image.size) > max_px:
-        image = image.copy()
-        image.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+    image = _shrunk(image, max_px, Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     image.save(buf, format="JPEG", quality=quality, optimize=True)
     return buf.getvalue()
 
 
 def _preview(image: Image.Image, boxes: list) -> bytes:
-    canvas = image.copy()
-    canvas.thumbnail((PREVIEW_MAX_PX, PREVIEW_MAX_PX), Image.Resampling.LANCZOS)
+    canvas = _shrunk(image, PREVIEW_MAX_PX, Image.Resampling.LANCZOS)
+    if canvas is image:
+        canvas = image.copy()  # この上に枠を描くので、元の画像は汚さない
     scale = canvas.width / image.width
     draw = ImageDraw.Draw(canvas)
     line = max(3, round(max(canvas.size) / 250))
@@ -436,8 +451,7 @@ def _other_paper(image: Image.Image, box: Box) -> bool:
     残った「紙の色」の量で気づく。机が紙に近い色のときも真になる
     （AI に確かめるだけなので、結果は変わらない）。
     """
-    small = image.copy()
-    small.thumbnail((400, 400), Image.Resampling.BOX)
+    small = _shrunk(image, 400, Image.Resampling.BOX)
     scale = small.width / image.width
     rgb = np.asarray(small, dtype=np.int16)
     ys, xs = np.mgrid[0:small.height, 0:small.width]
@@ -467,28 +481,45 @@ def _needs_ai(image: Image.Image, boxes) -> bool:
     return long_side < short_side * AI_SINGLE_RATIO or _other_paper(image, boxes[0])
 
 
-def scan_photo(data: bytes, locate=None, max_px=None):
+def _open_photo(data: bytes, max_px):
+    """写真を向き補正済みの RGB で開く。PNG などは None。余分な複製を作らない。"""
+    image = Image.open(io.BytesIO(data))
+    if (image.format or "").upper() in ("PNG", "PDF", "GIF"):
+        return None
+    longest = max(image.size)
+    if max_px and longest > max_px:
+        shrink = max_px / longest
+        if longest > SCAN_MAX_PX:
+            shrink = min(shrink, 0.5)  # 12MP を超える写真は半分で足りる（24MP → 6MP）
+        # JPEG は展開の段階で小さくできる（draft）。
+        image.draft("RGB", (int(image.width * shrink), int(image.height * shrink)))
+    # exif_transpose は向きが正しくても丸ごと複製するので、必要なときだけ呼ぶ。
+    if image.getexif().get(0x0112, 1) != 1:
+        image = ImageOps.exif_transpose(image)
+    if image.mode != "RGB":
+        image = image.convert("RGB")
+    image.load()
+    if max_px:
+        image.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+    return image
+
+
+def scan_photo(data: bytes, locate=None, max_px=SCAN_MAX_PX):
     """写真1枚を調べる。切り出せるレシートが無い・開けないときは None。
 
     1枚だけのときは、写真の中で十分な大きさがあるときだけ切り出す。
     PNG（スクリーンショット）や PDF は切り抜かない。
     locate(jpeg) は AI が見つけた枠の一覧を返す関数（無ければ画像処理だけ）。
     AI の枠は、2枚以上あって画像処理より多いときだけ使う。
-    max_px を渡すと長い辺をその大きさにしてから調べる（大きい写真を全部展開せず、
+    長い辺が max_px より大きい写真は、その大きさにしてから調べる（全部は展開せず、
     サーバーのメモリを抑える）。
     """
     try:
-        with Image.open(io.BytesIO(data)) as source:
-            if (source.format or "").upper() in ("PNG", "PDF", "GIF"):
+        with _HEAVY:
+            image = _open_photo(data, max_px)
+            if image is None:
                 return None
-            if max_px and max(source.size) > max_px:
-                shrink = max_px / max(source.size)
-                # JPEG は展開の段階で小さくできる（draft）。
-                source.draft("RGB", (int(source.width * shrink), int(source.height * shrink)))
-            image = ImageOps.exif_transpose(source).convert("RGB")
-        if max_px:
-            image.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
-        boxes = _local_boxes(image)
+            boxes = _local_boxes(image)
         pad_ratio = CROP_PAD
         from_ai = _ai_boxes(image, locate) if locate and _needs_ai(image, boxes) else []
         used_ai = len(from_ai) >= 2 and len(from_ai) > len(boxes)
@@ -500,10 +531,11 @@ def scan_photo(data: bytes, locate=None, max_px=None):
         for b in boxes:
             pad = max(b.w, b.h) * pad_ratio
             padded.append(Box(b.cx, b.cy, b.w + pad * 2, b.h + pad * 2, b.angle))
-        return Scan(
-            crops=[_jpeg(_crop(image, b, clip=used_ai), CROP_MAX_PX) for b in padded],
-            preview=_preview(image, padded),
-        )
+        with _HEAVY:
+            return Scan(
+                crops=[_jpeg(_crop(image, b, clip=used_ai), CROP_MAX_PX) for b in padded],
+                preview=_preview(image, padded),
+            )
     except Exception:
         # 切り抜きは「できたら嬉しい」処理。失敗しても撮影と読み取りは止めない。
         logger.warning("receipt scan failed", exc_info=True)

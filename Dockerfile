@@ -9,6 +9,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     APP_FILE=un_cashflow.py \
+    MALLOC_ARENA_MAX=2 \
     PORT=8501
 
 # iPhone の HEIC 写真（pillow-heif）と Pillow の実行に必要な最小限のライブラリ

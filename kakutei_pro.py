@@ -3846,6 +3846,9 @@ def _render_pro_first_visit_intro() -> None:
 def optimize_image(file_bytes: bytes, max_px: int = 1200, quality: int = 72) -> bytes:
     try:
         img = Image.open(io.BytesIO(file_bytes))
+        # 大きい JPEG は展開の段階で小さくする（全部展開するとメモリを数倍使う）。
+        if max(img.size) > max_px:
+            img.draft(img.mode, (img.width * max_px // max(img.size), img.height * max_px // max(img.size)))
         img = ImageOps.exif_transpose(img)
         if img.mode in ("RGBA", "P", "LA"):
             img = img.convert("RGB")
@@ -4002,6 +4005,10 @@ def _guest_light_image(raw: bytes):
     try:
         img = Image.open(io.BytesIO(raw))
         is_png = (img.format or "").upper() == "PNG"
+        # 大きい JPEG は展開の段階で小さくする（全部展開するとメモリを数倍使う）。
+        if max(img.size) > GUEST_IMAGE_MAX_PX:
+            side = max(img.size)
+            img.draft(img.mode, (img.width * GUEST_IMAGE_MAX_PX // side, img.height * GUEST_IMAGE_MAX_PX // side))
         img = ImageOps.exif_transpose(img)
         w, h = img.size
         if max(w, h) > GUEST_IMAGE_MAX_PX:
