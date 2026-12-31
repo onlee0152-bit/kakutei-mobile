@@ -304,7 +304,7 @@ def _reading_order(boxes: list) -> list:
     return ordered
 
 
-def _crop(image: Image.Image, box: Box, resample=Image.Resampling.BICUBIC) -> Image.Image:
+def _crop(image: Image.Image, box: Box, resample=Image.Resampling.BICUBIC, clip=False) -> Image.Image:
     """枠の傾きを直して切り出す。"""
     radius = math.ceil(math.hypot(box.w, box.h) / 2) + 2
     left, top = round(box.cx) - radius, round(box.cy) - radius
@@ -312,7 +312,7 @@ def _crop(image: Image.Image, box: Box, resample=Image.Resampling.BICUBIC) -> Im
     if abs(box.angle) > 0.3:
         region = region.rotate(box.angle, resample=resample)
     half_w, half_h = box.w / 2, box.h / 2
-    if box.angle == 0:
+    if clip:  # AI の枠は傾きが無く写真の外にはみ出すことがある
         return image.crop(
             (
                 max(0, round(box.cx - half_w)),
@@ -483,7 +483,8 @@ def scan_photo(data: bytes, locate=None):
         boxes = _local_boxes(image)
         pad_ratio = CROP_PAD
         from_ai = _ai_boxes(image, locate) if locate and _needs_ai(image, boxes) else []
-        if len(from_ai) >= 2 and len(from_ai) > len(boxes):
+        used_ai = len(from_ai) >= 2 and len(from_ai) > len(boxes)
+        if used_ai:
             boxes, pad_ratio = from_ai, AI_CROP_PAD
         if not boxes:
             return None
@@ -492,7 +493,7 @@ def scan_photo(data: bytes, locate=None):
             pad = max(b.w, b.h) * pad_ratio
             padded.append(Box(b.cx, b.cy, b.w + pad * 2, b.h + pad * 2, b.angle))
         return Scan(
-            crops=[_jpeg(_crop(image, b), CROP_MAX_PX) for b in padded],
+            crops=[_jpeg(_crop(image, b, clip=used_ai), CROP_MAX_PX) for b in padded],
             preview=_preview(image, padded),
         )
     except Exception:
