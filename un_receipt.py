@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import json
 import logging
 import re
@@ -257,11 +258,14 @@ def receipt_prompt(store_hints: dict | None = None) -> str:
         "- tax_amount: 消費税額（整数。レシートに書かれた額をそのまま。"
         "記載がなければ 0）",
         "- tax_breakdown: 税率が2種類以上あるレシートだけ、税率ごとに1要素の配列。"
-        "1種類だけなら空配列。各要素は tax_rate（10 / 8 / 1 / 0、分からなければ -1）、"
-        "amount（その税率の対象の税込合計。税抜で書かれていれば税を足した額。"
-        "読み取れなければ 0 とし、推測しない）、tax_amount（その税率の消費税額。"
-        "記載がなければ 0）、category（その品目に合う勘定科目）、"
-        "summary（その税率の主な品目）。",
+        "1種類だけなら空配列。食料品のレシートに数円のレジ袋（10%）があるときも"
+        "2種類です。返品・返金の伝票でも同じように出します。"
+        "各要素は tax_rate（10 / 8 / 1 / 0、分からなければ -1）、"
+        "amount（その税率の対象の税込合計。外税（税抜）で書かれていれば消費税を"
+        "足した額、内税なら書かれた額のまま。消費税額が 0 円でも金額は省かない。"
+        "読み取れなければ 0 とし、推測しない。各要素を足すと全体の amount に"
+        "なります）、tax_amount（その税率の消費税額。記載がなければ 0）、"
+        "category（その品目に合う勘定科目）、summary（その税率の主な品目）。",
         "- invoice_no: インボイス登録番号（Tから始まる13桁。なければ空文字）",
         "- payment_method: 支払方法（現金 / クレジットカード / 電子マネー・QR / 振込 / 不明）",
         "- summary: 主な品目・用途の簡潔な説明",
@@ -838,6 +842,51 @@ def _breakdown_by_rate(parsed: dict) -> dict:
     return groups
 
 
+def _reconcile_breakdown(groups: dict, total: int) -> dict:
+    """内訳の合計が合わないときに、税込にそろえ直す。直せなければそのまま返す。
+
+    - 外税のレシートは対象額が税抜で返ることがある（8% 3,976 + 税318 = 4,294）。
+    - 数円のレジ袋は、金額が 0 で返ることがある（残りを当てる。内税が合うときだけ）。
+    どちらも、レシートの合計とぴったり一致し、答えが1通りのときだけ使う。
+    """
+    if total <= 0 or TAX_RATE_UNKNOWN in groups or len(groups) < 2:
+        return groups
+    if sum(g["amount"] for g in groups.values()) == total:
+        return groups
+
+    def included(rate, amount):
+        tax = groups[rate]["tax_amount"]
+        return abs(inclusive_tax_amount(amount, rate) - tax) <= 1
+
+    rates = list(groups)
+    empty = [rate for rate in rates if not groups[rate]["amount"]]
+    if len(empty) > 1:
+        return groups
+    options = []
+    for rate in rates:
+        amount, tax = groups[rate]["amount"], groups[rate]["tax_amount"]
+        if rate not in empty:
+            options.append({amount, amount + tax} if tax > 0 else {amount})
+        else:
+            options.append({None})
+    fits = []
+    for choice in itertools.product(*options):
+        rest = total - sum(value or 0 for value in choice)
+        if None in choice:
+            rate = rates[choice.index(None)]
+            if rest <= 0 or inclusive_tax_amount(rest, rate) != groups[rate]["tax_amount"]:
+                continue
+            choice = tuple(rest if value is None else value for value in choice)
+        elif rest:
+            continue
+        fits.append(choice)
+    if len(fits) > 1:
+        fits = [c for c in fits if all(included(rate, value) for rate, value in zip(rates, c))]
+    if len(fits) != 1:
+        return groups
+    return {rate: {**groups[rate], "amount": value} for rate, value in zip(rates, fits[0])}
+
+
 def split_receipt(parsed: dict) -> list[dict]:
     """1枚の読み取り結果を、税率ごとの読み取り結果に分ける。
 
@@ -852,6 +901,7 @@ def split_receipt(parsed: dict) -> list[dict]:
         parsed = _unsigned_refund(parsed)
     groups = _breakdown_by_rate(parsed)
     total = parse_yen(parsed.get("amount"))
+    groups = _reconcile_breakdown(groups, total)
     if total > 0 and sum(g["amount"] for g in groups.values()) == total:
         # 「8%対象 0円」のような行は混在に数えない。
         groups = {rate: g for rate, g in groups.items() if g["amount"]}
