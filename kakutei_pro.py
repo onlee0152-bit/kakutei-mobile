@@ -1535,7 +1535,9 @@ def current_monthly_limit() -> int:
 def monthly_limit_message() -> str:
     """上限到達時の案内（無料／有料で文面を分ける）。"""
     return monthly_limit_reached_text(
-        current_monthly_limit(), paid=bool(st.session_state.get("is_pro"))
+        current_monthly_limit(),
+        paid=bool(st.session_state.get("is_pro")),
+        app_view=in_android_app(),
     )
 WARN_LIMIT_TEXT_ONLY = 300
 WARN_LIMIT_WITH_IMAGES = 150
@@ -2642,12 +2644,15 @@ def render_legal_toggle(key: str) -> None:
     """
     if st.checkbox("利用規約・プライバシー・解約条件を表示", key=key):
         st.caption(f"「レシー撮る」は{PRO_BETA_NOTE}")
-        st.caption(
-            "独立ページでも確認できます："
-            "[利用規約・プライバシーポリシー・特商法表記]"
-            "(https://apps.onleeone.com/legal/)"
-        )
-        st.markdown(legal_markdown())
+        app_view = in_android_app()
+        if not app_view:
+            # 独立ページには料金が載るので、Android アプリでは案内しない
+            st.caption(
+                "独立ページでも確認できます："
+                "[利用規約・プライバシーポリシー・特商法表記]"
+                "(https://apps.onleeone.com/legal/)"
+            )
+        st.markdown(legal_markdown(app_view=app_view))
 
 
 def start_un_login(
@@ -6192,7 +6197,8 @@ if _section == "account":
                     # Stripe で決済していない枠には請求管理リンクを出さない。
                     # 枠の名前（特別枠など）は上のステータス行に既に出ているため、
                     # ここでは繰り返さず決済不要のことだけを伝える（重複表示防止）。
-                    st.caption("Stripe決済は不要です。")
+                    if not in_android_app():
+                        st.caption("Stripe決済は不要です。")
                 else:
                     render_cancellation_controls(
                         st,

@@ -1951,10 +1951,40 @@ LEGAL_SECTIONS = (
 )
 
 
-def legal_markdown() -> str:
-    """法的表示の全文を Markdown 文字列で返す（両アプリのフッター表示用）。"""
+# Google Play 版アプリで見せる法的表示。Play の支払いポリシーに合わせて、
+# 料金と申し込み・支払いの案内を出さない（全文はウェブ版で表示する）。
+APP_VIEW_LEGAL_ITEMS = (
+    (
+        r"^2\. 無料利用の範囲：.*$",
+        "2. 無料利用の範囲：「レシー撮る」は、決済手段の登録なしに、"
+        "FREEで月30件までレシート等を読み取ることができます。",
+    ),
+    (
+        r"^3\. 有料プラン：.*$",
+        "3. 有料プラン：本アプリ内では、有料プランの申し込みは受け付けていません。",
+    ),
+)
+APP_VIEW_CANCEL_SECTION = (
+    "解約",
+    "有料プランをご利用中の方は、アプリ内の「アカウント管理」にある"
+    "「解約を申請する」から解約を申請できます。",
+)
+
+
+def legal_markdown(app_view: bool = False) -> str:
+    """法的表示の全文を Markdown 文字列で返す（両アプリのフッター表示用）。
+
+    app_view=True は Google Play 版アプリ向け。料金を含む項目を差し替え、
+    特定商取引法に基づく表記（販売条件）は解約の案内だけにする。
+    """
     parts = []
     for title, body in LEGAL_SECTIONS:
+        if app_view:
+            if title.startswith("特定商取引法"):
+                title, body = APP_VIEW_CANCEL_SECTION
+            else:
+                for pattern, replacement in APP_VIEW_LEGAL_ITEMS:
+                    body = re.sub(pattern, replacement, body, flags=re.M)
         parts.append(f"### {title}\n\n{body}")
     return "\n\n".join(parts)
 
