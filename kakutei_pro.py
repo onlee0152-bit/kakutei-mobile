@@ -19,6 +19,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 from PIL import Image, ImageOps
 
+import usage_count
 from receipt_scan import scan_photo
 
 # iPhone の写真ライブラリの HEIC を、サーバーが起動した直後から開けるようにする
@@ -1592,6 +1593,20 @@ def supabase_creds() -> tuple[str, str]:
     return get_secret("SUPABASE_URL").rstrip("/"), get_secret("SUPABASE_KEY")
 
 
+def count_usage(event: str, seconds: float = 0.0, times: int = 1) -> None:
+    """日ごとの回数に足す（個人を特定する情報なし。画面は待たない）。"""
+    base_url, api_key = supabase_creds()
+    usage_count.count(base_url, api_key, event, seconds, times)
+
+
+def count_usage_once(event: str) -> None:
+    """画面を開いているあいだに 1 回だけ数える。"""
+    key = f"_pro_counted_{event}"
+    if not st.session_state.get(key):
+        st.session_state[key] = True
+        count_usage(event)
+
+
 def monthly_usage_key() -> str:
     """無料枠を数える単位。ログイン中はアカウントごと、未ログインはこの画面ごと。"""
     email = normalize_email(st.session_state.get("un_sync_email", "")) or normalize_email(
@@ -2463,6 +2478,8 @@ def handle_free_signup(
                 st.error(f"登録できませんでした：{auth_error_hint(message)}")
                 return
 
+        if (res or {}).get("identities") != []:  # 登録済みのメールは数えない
+            count_usage("signup")
         handle_signup_response(email, res or {}, plan)
     finally:
         st.session_state.pop("_pro_defer_cookie_writes", None)
@@ -4184,7 +4201,10 @@ def _guest_trial_handle(event) -> None:
     _guest_trial_apply_browser_reads(event.get("known"))
     if kind == "reads":
         pass  # 回数を合わせるだけ（上で反映済み）
+    elif kind == "saved":
+        count_usage("trial_export")
     elif kind == "sample":
+        count_usage("trial_sample")
         _guest_trial_add(receipt_to_record(GUEST_SAMPLE_RECEIPT), None, "sample")
         st.session_state["_pro_guest_clicks"] = (
             int(st.session_state.get("_pro_guest_clicks", 0)) + 1
@@ -4192,6 +4212,7 @@ def _guest_trial_handle(event) -> None:
     elif kind == "read":
         if int(st.session_state.get("_pro_guest_reads", 0)) >= GUEST_OWN_READ_LIMIT:
             ack["error"] = "limit"
+            count_usage("trial_limit")
         else:
             try:
                 raw = base64.b64decode(str(event.get("b64") or ""), validate=False)
@@ -4202,6 +4223,7 @@ def _guest_trial_handle(event) -> None:
             else:
                 st.session_state.pop("_pro_guest_error", None)
                 st.session_state.pop("_pro_guest_record", None)
+                started = time.monotonic()
                 # 読み取りは従来の体験と同じ関数（回数を先に数える・保存しない）。
                 _guest_read_own_receipt(
                     _GuestUpload(raw, str(event.get("name") or ""), str(event.get("type") or ""))
@@ -4209,6 +4231,10 @@ def _guest_trial_handle(event) -> None:
                 error = st.session_state.pop("_pro_guest_error", "")
                 parts = st.session_state.pop("_pro_guest_record", None)
                 image = st.session_state.pop("_pro_guest_image", None)
+                count_usage(
+                    "trial_read_ng" if error or not parts else "trial_read_ok",
+                    time.monotonic() - started,
+                )
                 if error or not parts:
                     ack["error"] = error or "読み取れませんでした。サンプルでお試しください。"
                 else:
@@ -4322,6 +4348,7 @@ def _render_pro_guest_demo() -> None:
       本番と同じ AI で GUEST_OWN_READ_LIMIT 回まで読み取る（回数はこのセッションで数える）。
     どちらも記録・クラウド・月の件数には入れず、保存はされません。
     """
+    count_usage_once("trial_open")
     component = _pro_trial_component()
     rows = _guest_trial_rows()
     if component is None:
@@ -4599,6 +4626,7 @@ def init_session():
 
 
 init_session()
+count_usage_once("app_open")
 
 # --- 再読み込み（ブラウザの更新）でもメンバーログインを続ける ---------------------
 # UN と同じ仕組み: Cookie の refresh token からログインを戻す。
@@ -5165,13 +5193,20 @@ def _store_hints_from_records() -> dict:
 
 def analyze_receipt(data_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
     """レシートを読み取る（抽出ルールは UN の一体型タブと共通 = un_receipt）。"""
-    return analyze_receipt_bytes(
-        get_secret("GEMINI_API_KEY"),
-        data_bytes,
-        mime_type=mime_type,
-        model=PRIMARY_MODEL,
-        store_hints=_store_hints_from_records(),
-    )
+    started = time.monotonic()
+    try:
+        parsed = analyze_receipt_bytes(
+            get_secret("GEMINI_API_KEY"),
+            data_bytes,
+            mime_type=mime_type,
+            model=PRIMARY_MODEL,
+            store_hints=_store_hints_from_records(),
+        )
+    except Exception:
+        count_usage("member_read_ng", time.monotonic() - started)
+        raise
+    count_usage("member_read_ok", time.monotonic() - started)
+    return parsed
 
 
 def _prepare_upload(uploaded_file):
@@ -5350,6 +5385,9 @@ def _analyze_uploads_parallel(preps: list) -> list:
         on_progress=_on_progress,
         store_hints=_store_hints_from_records(),
     )
+    ok = sum(1 for r in results if r and r.get("ok"))
+    count_usage("member_batch_ok", times=ok)
+    count_usage("member_batch_ng", times=len(results) - ok)
     bar.empty()
     status.empty()
     return results
