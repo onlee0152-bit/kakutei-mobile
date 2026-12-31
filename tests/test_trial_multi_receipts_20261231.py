@@ -136,5 +136,11 @@ class TrialMultiReceiptTests(unittest.TestCase):
         self.assertEqual(self.state["_pro_guest_reads"], 1)
 
 
+def test_a_tall_receipt_fits_inside_the_preview():
+    # 2027-01-01：分けた縦長のレシートが、プレビューで上の部分しか見えなかった。
+    trial = (Path(__file__).resolve().parent.parent / "components" / "pro_trial" / "index.html").read_text(encoding="utf-8")
+    assert ".res .pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}" in trial
+
+
 if __name__ == "__main__":
     unittest.main()
