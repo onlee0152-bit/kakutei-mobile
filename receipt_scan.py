@@ -33,6 +33,9 @@ MIN_FILL = 0.80           # 長方形にどれだけ詰まっているか
 MIN_EDGE_CONTRAST = 20    # 4辺の内と外の明るさ・色の差
 CROP_PAD = 0.012          # 切り出すときに足す余白（紙の端を欠かさない）
 AI_CROP_PAD = 0.025       # AI の枠は少し大まかなので、余白を多めに足す
+# 1枚だけ見つかったとき、長い辺が短い辺のこの倍数より短ければ AI にも確かめる
+AI_SINGLE_RATIO = 1.8
+OTHER_PAPER_SHARE = 0.3   # 枠の外の紙の色が、枠の面積のこの割合を超えたら AI に確かめる
 LOCATE_MAX_PX = 1600      # AI に枠を探してもらうときに送る大きさ
 MAX_RECEIPTS = 20
 
@@ -426,6 +429,44 @@ def _local_boxes(image: Image.Image) -> list:
     return boxes
 
 
+def _other_paper(image: Image.Image, box: Box) -> bool:
+    """枠の外に、枠の中の紙と同じ色の部分がまとまった量だけあるか。
+
+    写真の端にかかった別のレシートは画像処理では枠にしないので、
+    残った「紙の色」の量で気づく。机が紙に近い色のときも真になる
+    （AI に確かめるだけなので、結果は変わらない）。
+    """
+    small = image.copy()
+    small.thumbnail((400, 400), Image.Resampling.BOX)
+    scale = small.width / image.width
+    rgb = np.asarray(small, dtype=np.int16)
+    ys, xs = np.mgrid[0:small.height, 0:small.width]
+    dx, dy = xs + 0.5 - box.cx * scale, ys + 0.5 - box.cy * scale
+    cos, sin = math.cos(math.radians(box.angle)), math.sin(math.radians(box.angle))
+    u, v = np.abs(dx * cos + dy * sin), np.abs(dy * cos - dx * sin)
+    half_w, half_h = box.w * scale / 2, box.h * scale / 2
+    inside = (u <= half_w) & (v <= half_h)
+    if not inside.any():
+        return True
+    paper = np.median(rgb[inside], axis=0)
+    around = (u > half_w + 4) | (v > half_h + 4)
+    alike = (np.abs(rgb - paper).max(axis=2) < 30) & around
+    return alike.sum() > inside.sum() * OTHER_PAPER_SHARE
+
+
+def _needs_ai(image: Image.Image, boxes) -> bool:
+    """AI にも枠を探してもらうか。
+
+    AI を呼ぶと読み取りの前に通信が1回増えて遅くなる。細長いレシートが
+    ちょうど1枚見つかり、ほかに紙が写っていない普通の写真では呼ばない。
+    横に並んだ・接した2枚は正方形に近い1つの枠になるので、そのときは呼ぶ。
+    """
+    if len(boxes) != 1:
+        return True
+    long_side, short_side = max(boxes[0].w, boxes[0].h), min(boxes[0].w, boxes[0].h)
+    return long_side < short_side * AI_SINGLE_RATIO or _other_paper(image, boxes[0])
+
+
 def scan_photo(data: bytes, locate=None):
     """写真1枚を調べる。切り出せるレシートが無い・開けないときは None。
 
@@ -441,7 +482,7 @@ def scan_photo(data: bytes, locate=None):
             image = ImageOps.exif_transpose(source).convert("RGB")
         boxes = _local_boxes(image)
         pad_ratio = CROP_PAD
-        from_ai = _ai_boxes(image, locate)
+        from_ai = _ai_boxes(image, locate) if locate and _needs_ai(image, boxes) else []
         if len(from_ai) >= 2 and len(from_ai) > len(boxes):
             boxes, pad_ratio = from_ai, AI_CROP_PAD
         if not boxes:

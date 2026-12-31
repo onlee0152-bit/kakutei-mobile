@@ -79,11 +79,17 @@ class FallbackTest(unittest.TestCase):
             scan_photo(data, locate=_ai(places)).crops, scan_photo(data).crops
         )
 
+    def test_normal_single_receipt_does_not_wait_for_ai(self):
+        called = []
+        data = _photo(DARK, [(500, 1100, 750, 1000, 4)])
+        self.assertEqual(scan_photo(data, locate=lambda jpeg: called.append(1) or []).count, 1)
+        self.assertEqual(called, [])
+
     def test_ai_failure_keeps_local_result(self):
         def broken(jpeg):
             raise TimeoutError
 
-        data = _photo(DARK, [(500, 1100, 750, 1000, 4)])
+        data = _photo(DARK, [(900, 1100, 750, 1000, 0)])
         with self.assertLogs("receipt_scan", "WARNING"):
             self.assertEqual(scan_photo(data, locate=broken).count, 1)
 
