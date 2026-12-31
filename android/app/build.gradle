@@ -9,7 +9,8 @@ android {
     defaultConfig {
         // パッケージ名は Play に一度アップロードすると変えられない
         applicationId "com.onleeone.reshitoru"
-        minSdk 23
+        // Play の自動保護は 24（Android 7.0）以上が必要
+        minSdk 24
         targetSdk 36
         // Play に新しい版を上げるたびに versionCode を 1 増やす
         versionCode 1
