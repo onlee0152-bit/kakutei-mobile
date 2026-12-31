@@ -674,6 +674,8 @@ function download(file, name) {
 }
 var saving = false;
 function saveDone(text, ng) { saving = false; exportState(); saveMsg(text, ng); }
+/* 保存・コピーできた回数だけをアプリに知らせる（中身は送らない） */
+function savedOk(text) { saveDone(text); emit('saved', {}); }
 $('dl').onclick = function () {
   var f = fileOf(); if (!f || S.sync || saving) return;
   saving = true; $('dl').disabled = true; saveMsg('保存しています…');
@@ -681,11 +683,11 @@ $('dl').onclick = function () {
   try { file = makeFile(f); } catch (e) { return saveDone('保存できませんでした。「CSVをコピー」をお使いください。', true); }
   if (MOBILE && navigator.canShare && navigator.canShare({files: [file]})) {
     navigator.share({files: [file]}).then(function () {
-      saveDone('「' + f.name + '」を共有しました。保存先を選んだ場合は、そこに入っています。');
+      savedOk('「' + f.name + '」を共有しました。保存先を選んだ場合は、そこに入っています。');
     }).catch(function (e) {
       if (e && e.name === 'AbortError') return saveDone('保存をやめました。');
       if (IOS) return saveDone('保存できませんでした。「CSVをコピー」をお使いください。', true);
-      try { download(file, f.name); saveDone('「' + f.name + '」をダウンロードしました。ダウンロードフォルダを確かめてください。'); }
+      try { download(file, f.name); savedOk('「' + f.name + '」をダウンロードしました。ダウンロードフォルダを確かめてください。'); }
       catch (e2) { saveDone('保存できませんでした。「CSVをコピー」をお使いください。', true); }
     });
     return;
@@ -693,13 +695,13 @@ $('dl').onclick = function () {
   if (IOS) return saveDone('この画面では保存できません。「CSVをコピー」をお使いください。', true);
   try {
     download(file, f.name);
-    saveDone('「' + f.name + '」をダウンロードしました。ダウンロードフォルダを確かめてください。');
+    savedOk('「' + f.name + '」をダウンロードしました。ダウンロードフォルダを確かめてください。');
   } catch (e) { saveDone('保存できませんでした。「CSVをコピー」をお使いください。', true); }
 };
 $('copy').onclick = function () {
   var f = ((S.args || {}).exports || {})[S.tab]; if (!f) return;
   var text = (f.text || '').replace(/^\ufeff/, '');
-  var ok = function () { toast('CSVをコピーしました'); }, ng = function () { toast('コピーできませんでした'); };
+  var ok = function () { toast('CSVをコピーしました'); emit('saved', {}); }, ng = function () { toast('コピーできませんでした'); };
   try { navigator.clipboard.writeText(text).then(ok, ng); } catch (e) { ng(); }
 };
 
