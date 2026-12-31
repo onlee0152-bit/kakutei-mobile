@@ -3555,7 +3555,7 @@ def _store_receipt_batch(entries: list[dict], email: str, df_all, keep_image: bo
             outcomes[index] = (None, 0, friendly_ocr_error(entry["error"]))
             continue
         record = receipt_to_record(entry["parsed"])
-        if parse_yen(record.get("税込金額")) <= 0:
+        if parse_yen(record.get("税込金額")) == 0:
             outcomes[index] = (
                 record,
                 0,

@@ -241,7 +241,12 @@ def receipt_prompt(store_hints: dict | None = None) -> str:
         "- category_confidence: 勘定科目の確信度（high / low のどちらか）。"
         "品目が読み取れない、複数の科目に当てはまって決めきれない、"
         "判定基準で low と指定された場合は low にしてください。",
-        "- amount: 税込合計金額（整数）",
+        "- amount: 税込合計金額（整数）。返品・返金の伝票は、「返金額」の欄に"
+        "符号がなくても「合計」の符号どおりマイナスの整数にしてください。",
+        "- is_refund: 返品・返金・取消の伝票なら true（「レジマイナス」「返品」"
+        "「返金額」「取消」の表示がある、または合計や支払額に - や ▲ が付いて"
+        "いる）。通常の購入は false。返品の案内文があるだけのレシートや、"
+        "値引きの行だけがマイナスの購入レシートは false。",
         "- party_count: 飲食の人数（「○名様」「人数」などが領収書に明記されている"
         "場合のみ整数。不明時は 0）。品目の個数や金額から人数を推測しないでください。"
         "会議費・接待交際費の1人あたり判定にだけ使います。",
@@ -291,6 +296,8 @@ def receipt_schema() -> dict:
             # 無くても、パース側の既定値（high）で下位互換を保つ。
             "category_confidence": {"type": "STRING"},
             "amount": {"type": "INTEGER"},
+            # 返品・返金の伝票か（金額をマイナスにする）。
+            "is_refund": {"type": "BOOLEAN"},
             # 人数は任意項目（required に入れない）。読めない応答でも壊れない。
             "party_count": {"type": "INTEGER"},
             "tax_rate": {"type": "INTEGER"},
@@ -319,6 +326,7 @@ def receipt_schema() -> dict:
             "store",
             "category",
             "amount",
+            "is_refund",
             "tax_rate",
             "tax_amount",
             "invoice_no",
@@ -679,9 +687,49 @@ def inclusive_tax_amount(amount, tax_rate) -> int:
         rate = int(tax_rate or 0)
     except (TypeError, ValueError):
         rate = 0
-    if total <= 0 or rate <= 0:
+    if total == 0 or rate <= 0:
         return 0
-    return total * rate // (100 + rate)
+    # 返品（マイナス）は、購入と同じ額に - を付ける。
+    tax = abs(total) * rate // (100 + rate)
+    return tax if total > 0 else -tax
+
+
+def is_refund(parsed: dict) -> bool:
+    """返品・返金の伝票か（モデルの印、または合計がマイナス）。"""
+    parsed = parsed or {}
+    flag = parsed.get("is_refund")
+    return (
+        flag is True
+        or str(flag).strip().lower() == "true"
+        or parse_yen(parsed.get("amount")) < 0
+    )
+
+
+def _unsigned_refund(parsed: dict) -> dict:
+    """返品の読み取り結果を、符号を外した形にそろえる（符号は最後に付ける）。
+
+    「合計 -4,299」と「返金額 ¥4,299」が両方ある伝票では、金額や内訳の
+    符号がまちまちに返ることがある。
+    """
+    out = {
+        **parsed,
+        "is_refund": True,
+        "amount": abs(parse_yen(parsed.get("amount"))),
+        "tax_amount": abs(parse_yen(parsed.get("tax_amount"))),
+    }
+    lines = parsed.get("tax_breakdown")
+    if isinstance(lines, list):
+        out["tax_breakdown"] = [
+            {
+                **line,
+                "amount": abs(parse_yen(line.get("amount"))),
+                "tax_amount": abs(parse_yen(line.get("tax_amount"))),
+            }
+            if isinstance(line, dict)
+            else line
+            for line in lines
+        ]
+    return out
 
 
 def normalize_receipt(parsed: dict) -> dict:
@@ -696,6 +744,9 @@ def normalize_receipt(parsed: dict) -> dict:
       low を返していても needs_review は False になる（下の後処理参照）。
     """
     parsed = parsed or {}
+    refund = is_refund(parsed)
+    if refund:
+        parsed = _unsigned_refund(parsed)
     raw_category = clean_text(parsed.get("category"))
     category_valid = raw_category in ACCOUNT_CATEGORIES
     category = raw_category
@@ -733,6 +784,10 @@ def normalize_receipt(parsed: dict) -> dict:
             needs_review = True
     # 読めない税率は 10% にせず TAX_RATE_UNKNOWN（画面では「要確認」）。
     tax_rate = coerce_tax_rate(parsed.get("tax_rate"))
+    # レシートの消費税額を優先し、無いときだけ切り捨てで逆算する
+    tax_amount = parse_yen(parsed.get("tax_amount")) or inclusive_tax_amount(amount, tax_rate)
+    if refund:
+        amount, tax_amount = -amount, -tax_amount
     return {
         "date": normalize_date(parsed.get("date"), default=""),
         "store": clean_text(parsed.get("store")),
@@ -742,11 +797,7 @@ def normalize_receipt(parsed: dict) -> dict:
         "amount": amount,
         "party_count": party_count,
         "tax_rate": tax_rate,
-        # レシートの消費税額を優先し、無いときだけ切り捨てで逆算する
-        "tax_amount": (
-            parse_yen(parsed.get("tax_amount"))
-            or inclusive_tax_amount(amount, tax_rate)
-        ),
+        "tax_amount": tax_amount,
         "invoice_no": clean_text(parsed.get("invoice_no")),
         "payment_method": clean_text(parsed.get("payment_method")),
         "summary": clean_text(parsed.get("summary")),
@@ -796,6 +847,9 @@ def split_receipt(parsed: dict) -> list[dict]:
       （どれかの税率に黙って寄せない）。
     """
     parsed = parsed or {}
+    if is_refund(parsed):
+        # 返品も購入と同じ分け方にし、各行の符号は normalize_receipt で付ける。
+        parsed = _unsigned_refund(parsed)
     groups = _breakdown_by_rate(parsed)
     total = parse_yen(parsed.get("amount"))
     if total > 0 and sum(g["amount"] for g in groups.values()) == total:
