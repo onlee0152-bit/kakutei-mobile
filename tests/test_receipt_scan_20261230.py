@@ -155,10 +155,10 @@ class _Upload:
 
 def _load(st, **names):
     """kakutei_pro.py の切り出しの関数だけを、画面の外で動かす。"""
-    wanted = {"_crop_prep", "_scan_upload", "_cropped_prep", "_single_photo_prep", "render_multi_receipts"}
+    wanted = {"_locate_receipts", "_crop_prep", "_scan_upload", "_cropped_prep", "_single_photo_prep", "render_multi_receipts"}
     tree = ast.parse((REPO / "kakutei_pro.py").read_text(encoding="utf-8"))
     body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
-    space = {"st": st, "hashlib": hashlib, **names}
+    space = {"st": st, "hashlib": hashlib, "in_android_app": lambda: False, **names}
     exec(compile(ast.Module(body=body, type_ignores=[]), "kakutei_pro.py", "exec"), space)
     return types.SimpleNamespace(**{name: space[name] for name in wanted})
 
@@ -172,7 +172,7 @@ class ScreenFlowTest(unittest.TestCase):
         self.scan = types.SimpleNamespace(crops=self.crops, preview=b"preview", count=3)
         self.app = _load(
             self.st,
-            scan_photo=lambda raw: self.scan,
+            scan_photo=lambda raw, locate=None: self.scan,
             _prepare_upload=lambda f: {"name": f.name, "payload_bytes": f.getvalue()},
             current_monthly_limit=lambda: 30,
             monthly_used=lambda: self.used,
@@ -193,6 +193,17 @@ class ScreenFlowTest(unittest.TestCase):
         # 同じ写真をもう一度撮っても二重にしないよう、元の写真で覚える
         self.assertEqual(prep["digest"], hashlib.sha256(b"raw").hexdigest())
         self.assertIsNone(self.st.session_state["pro_multi"])
+
+    def test_only_the_app_view_asks_ai_for_boxes(self):
+        seen = []
+        for app_view in (False, True):
+            app = _load(
+                self.st,
+                in_android_app=lambda: app_view,
+                scan_photo=lambda raw, locate=None: seen.append(locate is not None),
+            )
+            app._scan_upload(_Upload("IMG.jpg", b"raw"))
+        self.assertEqual(seen, [False, True])
 
     def test_nothing_found_reads_the_photo_as_before(self):
         self.scan = None

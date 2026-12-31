@@ -530,6 +530,65 @@ def analyze_receipt_bytes(
     raise last_error  # type: ignore[misc]
 
 
+LOCATE_PROMPT = (
+    "この写真に写っているレシート・領収書の紙を、1枚ずつすべて見つけてください。"
+    "各紙の端まで欠けずに入る枠を box_2d = [ymin, xmin, ymax, xmax]"
+    "（写真の高さ・幅をそれぞれ 0〜1000 とした整数）で返してください。"
+    "紙1枚につき枠は1つです。紙がくっついていても別々にします。"
+    "机・キーボード・手などレシートでないものは含めないでください。"
+)
+LOCATE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "receipts": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {"box_2d": {"type": "ARRAY", "items": {"type": "INTEGER"}}},
+                "required": ["box_2d"],
+            },
+        }
+    },
+    "required": ["receipts"],
+}
+# 枠探しは撮影のたびに走るので、待たせすぎない（失敗しても撮影は進む）。
+LOCATE_TIMEOUT_MS = 20_000
+
+
+def locate_receipts(
+    api_key: str,
+    jpeg_bytes: bytes,
+    model: str = DEFAULT_MODEL,
+    client_factory=None,
+    timeout_ms: int = LOCATE_TIMEOUT_MS,
+) -> list:
+    """写真の中のレシート1枚ごとの枠 [ymin, xmin, ymax, xmax]（0〜1000）を返す。"""
+    if not clean_text(api_key):
+        raise RuntimeError("GEMINI_API_KEY が未設定です。")
+    if client_factory is None:
+        from google.genai import types
+
+        response = _shared_client(api_key, timeout_ms).models.generate_content(
+            model=model,
+            contents=[
+                types.Part.from_bytes(data=jpeg_bytes, mime_type="image/jpeg"),
+                LOCATE_PROMPT,
+            ],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=LOCATE_SCHEMA,
+                temperature=0.0,
+            ),
+        )
+        raw_text = getattr(response, "text", "") or ""
+    else:
+        raw_text = client_factory(api_key).analyze(
+            jpeg_bytes, "image/jpeg", model, LOCATE_PROMPT, LOCATE_SCHEMA
+        )
+    receipts = parse_json_text(raw_text).get("receipts") or []
+    return [item.get("box_2d") for item in receipts if isinstance(item, dict)]
+
+
 def analyze_receipts_parallel(
     api_key: str,
     items: list[dict],

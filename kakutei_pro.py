@@ -19,6 +19,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 from PIL import Image, ImageOps
 
+import usage_count
 from receipt_scan import scan_photo
 
 # iPhone の写真ライブラリの HEIC を、サーバーが起動した直後から開けるようにする
@@ -95,6 +96,7 @@ from un_receipt import (
     MIXED_RATE_MARK,
     inclusive_tax_amount,
     is_split_followup,
+    locate_receipts,
     journal_block_reason,
     split_note,
     split_receipt,
@@ -1591,6 +1593,20 @@ def supabase_creds() -> tuple[str, str]:
     return get_secret("SUPABASE_URL").rstrip("/"), get_secret("SUPABASE_KEY")
 
 
+def count_usage(event: str, seconds: float = 0.0, times: int = 1) -> None:
+    """日ごとの回数に足す（個人を特定する情報なし。画面は待たない）。"""
+    base_url, api_key = supabase_creds()
+    usage_count.count(base_url, api_key, event, seconds, times)
+
+
+def count_usage_once(event: str) -> None:
+    """画面を開いているあいだに 1 回だけ数える。"""
+    key = f"_pro_counted_{event}"
+    if not st.session_state.get(key):
+        st.session_state[key] = True
+        count_usage(event)
+
+
 def monthly_usage_key() -> str:
     """無料枠を数える単位。ログイン中はアカウントごと、未ログインはこの画面ごと。"""
     email = normalize_email(st.session_state.get("un_sync_email", "")) or normalize_email(
@@ -2462,6 +2478,8 @@ def handle_free_signup(
                 st.error(f"登録できませんでした：{auth_error_hint(message)}")
                 return
 
+        if (res or {}).get("identities") != []:  # 登録済みのメールは数えない
+            count_usage("signup")
         handle_signup_response(email, res or {}, plan)
     finally:
         st.session_state.pop("_pro_defer_cookie_writes", None)
@@ -4183,7 +4201,10 @@ def _guest_trial_handle(event) -> None:
     _guest_trial_apply_browser_reads(event.get("known"))
     if kind == "reads":
         pass  # 回数を合わせるだけ（上で反映済み）
+    elif kind == "saved":
+        count_usage("trial_export")
     elif kind == "sample":
+        count_usage("trial_sample")
         _guest_trial_add(receipt_to_record(GUEST_SAMPLE_RECEIPT), None, "sample")
         st.session_state["_pro_guest_clicks"] = (
             int(st.session_state.get("_pro_guest_clicks", 0)) + 1
@@ -4191,6 +4212,7 @@ def _guest_trial_handle(event) -> None:
     elif kind == "read":
         if int(st.session_state.get("_pro_guest_reads", 0)) >= GUEST_OWN_READ_LIMIT:
             ack["error"] = "limit"
+            count_usage("trial_limit")
         else:
             try:
                 raw = base64.b64decode(str(event.get("b64") or ""), validate=False)
@@ -4201,6 +4223,7 @@ def _guest_trial_handle(event) -> None:
             else:
                 st.session_state.pop("_pro_guest_error", None)
                 st.session_state.pop("_pro_guest_record", None)
+                started = time.monotonic()
                 # 読み取りは従来の体験と同じ関数（回数を先に数える・保存しない）。
                 _guest_read_own_receipt(
                     _GuestUpload(raw, str(event.get("name") or ""), str(event.get("type") or ""))
@@ -4208,6 +4231,10 @@ def _guest_trial_handle(event) -> None:
                 error = st.session_state.pop("_pro_guest_error", "")
                 parts = st.session_state.pop("_pro_guest_record", None)
                 image = st.session_state.pop("_pro_guest_image", None)
+                count_usage(
+                    "trial_read_ng" if error or not parts else "trial_read_ok",
+                    time.monotonic() - started,
+                )
                 if error or not parts:
                     ack["error"] = error or "読み取れませんでした。サンプルでお試しください。"
                 else:
@@ -4321,6 +4348,7 @@ def _render_pro_guest_demo() -> None:
       本番と同じ AI で GUEST_OWN_READ_LIMIT 回まで読み取る（回数はこのセッションで数える）。
     どちらも記録・クラウド・月の件数には入れず、保存はされません。
     """
+    count_usage_once("trial_open")
     component = _pro_trial_component()
     rows = _guest_trial_rows()
     if component is None:
@@ -4335,6 +4363,7 @@ def _render_pro_guest_demo() -> None:
         reads=int(st.session_state.get("_pro_guest_reads", 0)),
         guide=int(st.session_state.get("_pro_trial_guide_open", 0)),
         limit=GUEST_OWN_READ_LIMIT,
+        app=in_android_app(),
         free_limit=FREE_MONTHLY_LIMIT,
         categories=list(ACCOUNT_CATEGORIES),
         payments=list(GUEST_TRIAL_PAYMENTS),
@@ -4598,6 +4627,7 @@ def init_session():
 
 
 init_session()
+count_usage_once("app_open")
 
 # --- 再読み込み（ブラウザの更新）でもメンバーログインを続ける ---------------------
 # UN と同じ仕組み: Cookie の refresh token からログインを戻す。
@@ -5136,6 +5166,17 @@ def render_keep_images_status():
     """出力タブ用：画像同梱の現在状態だけを表示する（設定は登録タブで行う）。"""
     if st.session_state["keep_images"]:
         st.caption("画像同梱：オン（設定はホームの「3 出力」）")
+        missing = sum(
+            1
+            for rec in st.session_state["records"]
+            if not is_split_followup((rec or {}).get("摘要・品目"))
+            and (rec or {}).get("画像ファイル名") not in st.session_state["saved_images"]
+        )
+        if missing and in_android_app():
+            st.warning(
+                f"{missing} 件は画像がないため、ZIPに画像が入りません。画像はこの画面にだけ"
+                "保持され、再読み込みすると消えます。同じレシートを撮り直すと付け直せます。"
+            )
     else:
         st.caption("画像同梱：オフ（設定はホームの「3 出力」）")
         if st.session_state["records"]:
@@ -5153,13 +5194,20 @@ def _store_hints_from_records() -> dict:
 
 def analyze_receipt(data_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
     """レシートを読み取る（抽出ルールは UN の一体型タブと共通 = un_receipt）。"""
-    return analyze_receipt_bytes(
-        get_secret("GEMINI_API_KEY"),
-        data_bytes,
-        mime_type=mime_type,
-        model=PRIMARY_MODEL,
-        store_hints=_store_hints_from_records(),
-    )
+    started = time.monotonic()
+    try:
+        parsed = analyze_receipt_bytes(
+            get_secret("GEMINI_API_KEY"),
+            data_bytes,
+            mime_type=mime_type,
+            model=PRIMARY_MODEL,
+            store_hints=_store_hints_from_records(),
+        )
+    except Exception:
+        count_usage("member_read_ng", time.monotonic() - started)
+        raise
+    count_usage("member_read_ok", time.monotonic() - started)
+    return parsed
 
 
 def _prepare_upload(uploaded_file):
@@ -5239,8 +5287,30 @@ def _register_prepared(prep: dict, parsed: dict) -> list:
 
     existing = {_key(rec) for rec in st.session_state["records"] if isinstance(rec, dict)}
     # 合計が同じ明細（分ける前の形）か、分けた行がすべてあれば二重登録。
+    st.session_state["_pro_reattached"] = False
     if _key(whole) in existing or all(_key(row) in existing for row in rows):
         st.session_state["processed_hashes"].add(prep["digest"])
+        # 画像はこの画面にだけ持つので、再読み込みすると明細は残り画像は消える。
+        # 同じレシートを撮り直したら、画像を付け直して ZIP に戻す
+        # （2026-12-31 ONLEE「ダウンロードしても写真がなく CSV だけ」）。
+        matched = {_key(whole)} | {_key(row) for row in rows}
+        lost = [
+            rec
+            for rec in st.session_state["records"]
+            if isinstance(rec, dict)
+            and _key(rec) in matched
+            and rec.get("画像ファイル名") not in st.session_state["saved_images"]
+        ]
+        if bundle_image and lost and in_android_app():
+            for rec in lost:
+                rec["画像ファイル名"] = img_filename
+            st.session_state["saved_images"][img_filename] = prep["payload_bytes"]
+            st.session_state["export_dirty"] = True
+            st.session_state["_pro_reattached"] = True
+            st.session_state["last_status"] = (
+                "success", "登録済みの明細に画像を付け直しました（件数は増えません）。"
+            )
+            return []
         st.session_state["last_status"] = (
             "warning",
             f"同じ明細（{whole['日付']} / {whole['取引先・店名']} / ¥{parse_yen(whole['税込金額']):,}）"
@@ -5316,6 +5386,9 @@ def _analyze_uploads_parallel(preps: list) -> list:
         on_progress=_on_progress,
         store_hints=_store_hints_from_records(),
     )
+    ok = sum(1 for r in results if r and r.get("ok"))
+    count_usage("member_batch_ok", times=ok)
+    count_usage("member_batch_ng", times=len(results) - ok)
     bar.empty()
     status.empty()
     return results
@@ -5440,6 +5513,11 @@ def _crop_prep(name: str, crop: bytes, digest: str = "") -> dict:
     }
 
 
+def _locate_receipts(jpeg: bytes) -> list:
+    """レシートが何枚あるかを AI に探してもらう（読み取り件数には数えない）。"""
+    return locate_receipts(get_secret("GEMINI_API_KEY"), jpeg, model=PRIMARY_MODEL)
+
+
 def _scan_upload(uploaded_file):
     """まだ登録していない写真なら、レシートの位置を調べる。無ければ None。"""
     name = (uploaded_file.name or "").lower()
@@ -5449,7 +5527,9 @@ def _scan_upload(uploaded_file):
     if hashlib.sha256(raw).hexdigest() in st.session_state["processed_hashes"]:
         return None
     with st.spinner("レシートの位置を確認中…"):
-        return scan_photo(raw)
+        # AI の枠探しは、まず Android アプリの画面だけで使う（2026-12-31 ONLEE
+        # 「開発中のアプリに反映して見せて」。ウェブの動きは変えない）。
+        return scan_photo(raw, locate=_locate_receipts if in_android_app() else None)
 
 
 def _cropped_prep(uploaded_file, scan):
@@ -5632,7 +5712,9 @@ def _register_one_prep(prep: dict) -> None:
     if not rows:
         st.session_state["ocr_status"] = {
             "ok": 0,
-            "detail": "同じ明細がすでにあるため、二重登録を避けて登録しませんでした。",
+            "detail": "登録済みの明細に画像を付け直しました（件数は増えません）。"
+            if st.session_state.get("_pro_reattached")
+            else "同じ明細がすでにあるため、二重登録を避けて登録しませんでした。",
         }
         return
     un_note = _sync_rows_to_un(rows)
@@ -6169,6 +6251,7 @@ if _section == "export":
                 st.session_state["zip_name"],
                 "application/zip",
                 label="明細（ZIP）を共有・保存",
+                android_app=in_android_app(),
             )
         elif st.session_state["detail_csv_bytes"]:
             _share_html = build_share_button(
@@ -6240,6 +6323,7 @@ if _section == "export":
                 _journal_export["name"],
                 _journal_export["mime"],
                 label=_journal_export["label"],
+                android_app=in_android_app(),
             )
             # 「保存方法について」は上の保存ブロックに1つだけ置く（重複させない）
             if _csv_share_html:

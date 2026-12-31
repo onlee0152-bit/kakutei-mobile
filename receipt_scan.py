@@ -3,16 +3,23 @@
 2026-12-30 ONLEE：freee の撮影のように余白は捨ててレシートだけを残したい。
 1枚の写真に複数（10枚前後）並べて撮ったら、1枚ずつに分けたい。
 
-AI は使わず、この中の画像処理だけで探す（追加の料金なし）。紙は明るくて
-色が薄いので、机との差で切り分ける。自信がないときは何も返さない（呼び出し側は
-写真をそのまま使う）。レシートの一部を切り落とすより、余白が残るほうを選ぶ。
+まず、この中の画像処理だけで探す。紙は明るくて色が薄いので、机との差で
+切り分ける。自信がないときは何も返さない（レシートの一部を切り落とすより、
+余白が残るほうを選ぶ）。
+
+画像処理は、レシート同士がくっつく・写真の端にかかる・白い机、で数え落とす
+（2026-12-31 ONLEE「まだ1枚ずつしか認識しない」）。そのときのために、AI に
+枠を探してもらう関数（locate）を受け取り、AI のほうが多く見つけたら採る。
 """
 import io
+import logging
 import math
 from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+logger = logging.getLogger(__name__)
 
 DETECT_MAX_PX = 800       # 紙を探すときの縮小サイズ
 PRINT_CHECK_PX = 1600     # 印字があるかを見るときの縮小サイズ
@@ -25,6 +32,12 @@ MAX_RATIO = 9.0           # 細長さの上限
 MIN_FILL = 0.80           # 長方形にどれだけ詰まっているか
 MIN_EDGE_CONTRAST = 20    # 4辺の内と外の明るさ・色の差
 CROP_PAD = 0.012          # 切り出すときに足す余白（紙の端を欠かさない）
+AI_CROP_PAD = 0.025       # AI の枠は少し大まかなので、余白を多めに足す
+# 1枚だけ見つかったとき、長い辺が短い辺のこの倍数より短ければ AI にも確かめる
+AI_SINGLE_RATIO = 1.8
+OTHER_PAPER_SHARE = 0.3   # 枠の外の紙の色が、枠の面積のこの割合を超えたら AI に確かめる
+LOCATE_MAX_PX = 1600      # AI に枠を探してもらうときに送る大きさ
+MAX_RECEIPTS = 20
 
 
 @dataclass
@@ -291,7 +304,7 @@ def _reading_order(boxes: list) -> list:
     return ordered
 
 
-def _crop(image: Image.Image, box: Box, resample=Image.Resampling.BICUBIC) -> Image.Image:
+def _crop(image: Image.Image, box: Box, resample=Image.Resampling.BICUBIC, clip=False) -> Image.Image:
     """枠の傾きを直して切り出す。"""
     radius = math.ceil(math.hypot(box.w, box.h) / 2) + 2
     left, top = round(box.cx) - radius, round(box.cy) - radius
@@ -299,6 +312,15 @@ def _crop(image: Image.Image, box: Box, resample=Image.Resampling.BICUBIC) -> Im
     if abs(box.angle) > 0.3:
         region = region.rotate(box.angle, resample=resample)
     half_w, half_h = box.w / 2, box.h / 2
+    if clip:  # AI の枠は傾きが無く写真の外にはみ出すことがある
+        return image.crop(
+            (
+                max(0, round(box.cx - half_w)),
+                max(0, round(box.cy - half_h)),
+                min(image.width, round(box.cx + half_w)),
+                min(image.height, round(box.cy + half_h)),
+            )
+        )
     return region.crop(
         (
             round(radius - half_w),
@@ -352,36 +374,129 @@ def _preview(image: Image.Image, boxes: list) -> bytes:
     return _jpeg(canvas, PREVIEW_MAX_PX, 80)
 
 
-def scan_photo(data: bytes):
+def _boxes_from_ai(raw_boxes, width: int, height: int) -> list:
+    """AI の [ymin, xmin, ymax, xmax]（0〜1000）を元の写真の枠にする。
+
+    形のおかしい枠、小さすぎる枠、ほぼ同じ場所を指す枠は捨てる。
+    """
+    found: list = []
+    for raw in raw_boxes or []:
+        try:
+            top, left, bottom, right = [min(1000.0, max(0.0, float(v))) for v in raw]
+        except (TypeError, ValueError):
+            continue
+        x0, x1 = left * width / 1000, right * width / 1000
+        y0, y1 = top * height / 1000, bottom * height / 1000
+        if x1 <= x0 or y1 <= y0 or (x1 - x0) * (y1 - y0) < width * height * MIN_AREA:
+            continue
+        box = Box((x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0, 0.0)
+        if any(_overlap(box, other) > 0.6 for other in found):
+            continue
+        found.append(box)
+    return _reading_order(found[:MAX_RECEIPTS])
+
+
+def _overlap(a: Box, b: Box) -> float:
+    """小さいほうの枠のうち、重なっている割合（傾きの無い枠どうし）。"""
+    w = min(a.cx + a.w / 2, b.cx + b.w / 2) - max(a.cx - a.w / 2, b.cx - b.w / 2)
+    h = min(a.cy + a.h / 2, b.cy + b.h / 2) - max(a.cy - a.h / 2, b.cy - b.h / 2)
+    return max(w, 0.0) * max(h, 0.0) / min(a.w * a.h, b.w * b.h)
+
+
+def _ai_boxes(image: Image.Image, locate) -> list:
+    if locate is None:
+        return []
+    try:
+        answer = locate(_jpeg(image, LOCATE_MAX_PX, 80))
+        return _boxes_from_ai(answer, image.width, image.height)
+    except Exception:
+        # 混雑などで AI が使えないときは、画像処理の結果だけで進める。
+        logger.warning("receipt locate failed", exc_info=True)
+        return []
+
+
+def _local_boxes(image: Image.Image) -> list:
+    """画像処理で見つけた枠のうち、切り抜いてよいもの。"""
+    boxes = find_receipts(image)
+    if len(boxes) == 1:
+        only = boxes[0]
+        if only.w * only.h < image.width * image.height * MIN_SINGLE_AREA:
+            return []
+        # 1枚だけなら、写真の真ん中にある紙だけを切り抜く。端の別の紙を
+        # 拾って、真ん中の本命（端まで写ったレシートなど）を捨てないため。
+        if not _covers(only, image.width / 2, image.height / 2):
+            return []
+    return boxes
+
+
+def _other_paper(image: Image.Image, box: Box) -> bool:
+    """枠の外に、枠の中の紙と同じ色の部分がまとまった量だけあるか。
+
+    写真の端にかかった別のレシートは画像処理では枠にしないので、
+    残った「紙の色」の量で気づく。机が紙に近い色のときも真になる
+    （AI に確かめるだけなので、結果は変わらない）。
+    """
+    small = image.copy()
+    small.thumbnail((400, 400), Image.Resampling.BOX)
+    scale = small.width / image.width
+    rgb = np.asarray(small, dtype=np.int16)
+    ys, xs = np.mgrid[0:small.height, 0:small.width]
+    dx, dy = xs + 0.5 - box.cx * scale, ys + 0.5 - box.cy * scale
+    cos, sin = math.cos(math.radians(box.angle)), math.sin(math.radians(box.angle))
+    u, v = np.abs(dx * cos + dy * sin), np.abs(dy * cos - dx * sin)
+    half_w, half_h = box.w * scale / 2, box.h * scale / 2
+    inside = (u <= half_w) & (v <= half_h)
+    if not inside.any():
+        return True
+    paper = np.median(rgb[inside], axis=0)
+    around = (u > half_w + 4) | (v > half_h + 4)
+    alike = (np.abs(rgb - paper).max(axis=2) < 30) & around
+    return alike.sum() > inside.sum() * OTHER_PAPER_SHARE
+
+
+def _needs_ai(image: Image.Image, boxes) -> bool:
+    """AI にも枠を探してもらうか。
+
+    AI を呼ぶと読み取りの前に通信が1回増えて遅くなる。細長いレシートが
+    ちょうど1枚見つかり、ほかに紙が写っていない普通の写真では呼ばない。
+    横に並んだ・接した2枚は正方形に近い1つの枠になるので、そのときは呼ぶ。
+    """
+    if len(boxes) != 1:
+        return True
+    long_side, short_side = max(boxes[0].w, boxes[0].h), min(boxes[0].w, boxes[0].h)
+    return long_side < short_side * AI_SINGLE_RATIO or _other_paper(image, boxes[0])
+
+
+def scan_photo(data: bytes, locate=None):
     """写真1枚を調べる。切り出せるレシートが無い・開けないときは None。
 
     1枚だけのときは、写真の中で十分な大きさがあるときだけ切り出す。
     PNG（スクリーンショット）や PDF は切り抜かない。
+    locate(jpeg) は AI が見つけた枠の一覧を返す関数（無ければ画像処理だけ）。
+    AI の枠は、2枚以上あって画像処理より多いときだけ使う。
     """
     try:
         with Image.open(io.BytesIO(data)) as source:
             if (source.format or "").upper() in ("PNG", "PDF", "GIF"):
                 return None
             image = ImageOps.exif_transpose(source).convert("RGB")
-        boxes = find_receipts(image)
+        boxes = _local_boxes(image)
+        pad_ratio = CROP_PAD
+        from_ai = _ai_boxes(image, locate) if locate and _needs_ai(image, boxes) else []
+        used_ai = len(from_ai) >= 2 and len(from_ai) > len(boxes)
+        if used_ai:
+            boxes, pad_ratio = from_ai, AI_CROP_PAD
         if not boxes:
             return None
-        if len(boxes) == 1:
-            only = boxes[0]
-            if only.w * only.h < image.width * image.height * MIN_SINGLE_AREA:
-                return None
-            # 1枚だけなら、写真の真ん中にある紙だけを切り抜く。端の別の紙を
-            # 拾って、真ん中の本命（端まで写ったレシートなど）を捨てないため。
-            if not _covers(only, image.width / 2, image.height / 2):
-                return None
         padded = []
         for b in boxes:
-            pad = max(b.w, b.h) * CROP_PAD
+            pad = max(b.w, b.h) * pad_ratio
             padded.append(Box(b.cx, b.cy, b.w + pad * 2, b.h + pad * 2, b.angle))
         return Scan(
-            crops=[_jpeg(_crop(image, b), CROP_MAX_PX) for b in padded],
+            crops=[_jpeg(_crop(image, b, clip=used_ai), CROP_MAX_PX) for b in padded],
             preview=_preview(image, padded),
         )
     except Exception:
         # 切り抜きは「できたら嬉しい」処理。失敗しても撮影と読み取りは止めない。
+        logger.warning("receipt scan failed", exc_info=True)
         return None

@@ -1777,8 +1777,12 @@ def build_share_button(
     filename: str,
     mime: str,
     label: str = "共有・保存",
+    android_app: bool = False,
 ) -> str:
     """Web Share API でファイルを共有・保存するボタンの HTML を返す。
+
+    android_app=True（Google Play 版の画面）では ZIP を共有せずダウンロードする。
+    Android の Chrome は ZIP を共有シートに渡せず、押しても何も起きないため。
 
     components.html 用の文字列。6MB を超えるデータ（と空データ）は
     埋め込みが重いので空文字列を返し、呼び出し側は描画を省く。
@@ -1789,6 +1793,7 @@ def build_share_button(
     # 同じ画面に複数置いても id が衝突しないよう、内容から接尾辞を作る。
     suffix = hashlib.md5(data).hexdigest()[:8]
     button_id = f"share-btn-{suffix}"
+    download_only = android_app and mime == "application/zip"
     return f"""<style>
   html, body {{ margin: 0; padding: 0; }}
   #{button_id} {{
@@ -1816,7 +1821,8 @@ def build_share_button(
     for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     file = new File([bytes], {json.dumps(filename)}, {{ type: {json.dumps(mime)} }});
   }} catch (e) {{ file = null; }}
-  var canShareFiles = !!(file && navigator.canShare
+  var downloadOnly = {json.dumps(download_only)};
+  var canShareFiles = !!(!downloadOnly && file && navigator.canShare
     && navigator.canShare({{ files: [file] }}));
   if (!canShareFiles) {{
     // Web Share 非対応（デスクトップ等）ではダウンロードに落とす。
@@ -1931,7 +1937,8 @@ LEGAL_SECTIONS = (
 - 使い方や新機能のご案内メールは、登録時に同意いただいた方にのみ送信します。同意はいつでも撤回（配信停止）できます。確認メールや課金前のお知らせなど、契約・取引上必要なメールは、同意の有無にかかわらず送信します。
 - 個人情報の開示・訂正・削除のご請求や、その他のお問い合わせは info@onleeone.com（メール）までご連絡ください。退会時にアカウントと紐づくデータを削除します。
 - 委託先：データベース・認証に Supabase、決済に Stripe、レシート読み取りに Google Gemini（Google LLC、米国）を利用します。これらの事業者のサーバーは日本国外（米国等）に所在する場合があります。当社は、アクセス制限等の安全管理措置を講じ、委託先を適切に監督します。
-- 本ポリシーは2026年12月28日に改定しました。""",
+- 「レシー撮る」では、サービス改善のため、画面を開いた回数、読み取りの成功・失敗と秒数、書き出し・登録の回数を、日ごとの合計として記録します。メールアドレスなど個人を特定する情報、画像、レシートの内容は含みません。
+- 本ポリシーは2026年12月31日に改定しました。""",
     ),
     (
         "特定商取引法に基づく表記・解約条件",
