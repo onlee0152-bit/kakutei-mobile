@@ -98,6 +98,34 @@ CLAIM_MESSAGES_BY_APP = {
 # 旧名（UN の文面）。新しい画面は claim_message(reason, app) を使う。
 CLAIM_MESSAGES = CLAIM_MESSAGES_BY_APP[APP_UN]
 
+# レシー撮るの Google Play 版アプリ（?app=android）で出す招待の文面。
+# プラン名（Standard）・料金・請求の話は出さず、増える件数だけを伝える。
+_APP_VIEW_BENEFIT = "お互いに1ヶ月間、月1,000件まで読み取れる"
+APP_VIEW_CLAIM_MESSAGES = {
+    "ok": f"友達紹介の特典を受け取りました。{_APP_VIEW_BENEFIT}ようになりました。",
+    "pending": (
+        "招待を受け付けました。最初のレシートを登録すると、"
+        f"{_APP_VIEW_BENEFIT}ようになります。"
+    ),
+    "confirmed": f"友達紹介の特典が確定しました。{_APP_VIEW_BENEFIT}ようになりました。",
+}
+APP_VIEW_INVITE_BANNER = (
+    "友達からの招待で来ました。メール確認とログインのあと、最初のレシートを登録すると、"
+    f"{_APP_VIEW_BENEFIT}ようになります（最大3ヶ月まで）。"
+)
+APP_VIEW_CARD_BODY = (
+    "レシー撮るは月30件まで無料で使えます。\n"
+    "招待リンクから友達が登録し、最初のレシートを登録すると、友達もあなたも"
+    "1ヶ月（30日）間、月1,000件まで読み取れます。"
+    "招待1人ごとに1ヶ月ずつ延びて、最大3ヶ月（90日）まで。"
+    "すでに月1,000件まで使える方への特典は、ウェブ版の利用規約のとおりです。"
+)
+
+
+def _is_app_view(app, app_view: bool) -> bool:
+    """Play 版の文面を使うか（Play 版アプリはレシー撮るだけ）。"""
+    return bool(app_view) and normalize_referral_app(app) == APP_RESHITORU
+
 # UN のカード見出し。レシー撮るは「無料アプリの紹介」を先に伝える（2026-12-28 ONLEE 指示）。
 CARD_TITLE = "友達紹介で 互いに1ヶ月無料"
 CARD_TITLES = {
@@ -127,7 +155,9 @@ def card_title(app: str = APP_UN) -> str:
     return CARD_TITLES[normalize_referral_app(app)]
 
 
-def card_body(app: str = APP_UN) -> str:
+def card_body(app: str = APP_UN, app_view: bool = False) -> str:
+    if _is_app_view(app, app_view):
+        return APP_VIEW_CARD_BODY
     return CARD_BODIES[normalize_referral_app(app)]
 
 
@@ -366,8 +396,15 @@ def referral_link(base_url: str, code) -> str:
     return f"{base}/?ref={urllib.parse.quote(normalize_code(code))}"
 
 
-def share_text(link: str, app: str = APP_UN) -> str:
-    if normalize_referral_app(app) == APP_RESHITORU:
+def share_text(link: str, app: str = APP_UN, app_view: bool = False) -> str:
+    if _is_app_view(app, app_view):
+        text = (
+            "レシー撮るは、レシートを撮るだけで明細になるアプリです。"
+            f"月{FREE_MONTHLY_LIMIT}件まで無料で使えます。"
+            "このリンクから会員登録して最初のレシートを登録すると、"
+            f"{_APP_VIEW_BENEFIT}特典もあります。"
+        )
+    elif normalize_referral_app(app) == APP_RESHITORU:
         text = (
             "レシー撮るは、レシートを撮るだけで明細になるアプリです。"
             f"月{FREE_MONTHLY_LIMIT}件まで無料で使えます。"
@@ -383,12 +420,12 @@ def share_text(link: str, app: str = APP_UN) -> str:
     return f"{text} {link}".strip()
 
 
-def share_targets(link: str, app: str = APP_UN) -> dict:
+def share_targets(link: str, app: str = APP_UN, app_view: bool = False) -> dict:
     """共有ボタン用の URL（LINE / X / メール）。リンクが無ければ空。"""
     if not link:
         return {}
     normalized = normalize_referral_app(app)
-    text = share_text(link, normalized)
+    text = share_text(link, normalized, app_view)
     subject = (
         "レシー撮る（友達紹介）"
         if normalized == APP_RESHITORU
@@ -444,18 +481,25 @@ def trial_days_left(trial_end, now=None) -> int:
     return max(1, int(math.ceil(seconds / 86400.0)))
 
 
-def trial_label(trial_end, now=None, app: str = APP_UN) -> str:
+def trial_label(trial_end, now=None, app: str = APP_UN, app_view: bool = False) -> str:
     """会員ラベル用（特典期間中だけ）。"""
     if not trial_active(trial_end, now):
         return ""
     days = trial_days_left(trial_end, now)
+    if _is_app_view(app, app_view):
+        return f"友達紹介の特典 残り {days}日"
     if normalize_referral_app(app) == APP_RESHITORU:
         return f"Standard無料期間（友達紹介）残り {days}日"
     return f"友達紹介トライアル 残り {days}日（最大3ヶ月）"
 
 
 def trial_summary(
-    trial_end, invite_count=0, now=None, app: str = APP_UN, claim_status: str = ""
+    trial_end,
+    invite_count=0,
+    now=None,
+    app: str = APP_UN,
+    claim_status: str = "",
+    app_view: bool = False,
 ) -> str:
     """紹介カードに出す、いまの特典の状態（アプリ別）。"""
     normalized = normalize_referral_app(app)
@@ -464,7 +508,9 @@ def trial_summary(
     except (TypeError, ValueError):
         invites = 0
     if trial_active(trial_end, now):
-        if normalized == APP_RESHITORU:
+        if _is_app_view(normalized, app_view):
+            base = f"紹介特典中：残り {trial_days_left(trial_end, now)}日（最大3ヶ月）"
+        elif normalized == APP_RESHITORU:
             base = (
                 f"Standard無料期間中：残り {trial_days_left(trial_end, now)}日"
                 "（最大3ヶ月）"
@@ -473,6 +519,8 @@ def trial_summary(
             base = f"無料体験中：残り {trial_days_left(trial_end, now)}日（最大3ヶ月）"
         return f"{base}・招待 {invites}人" if invites else base
     if str(claim_status or "").strip() == "pending":
+        if _is_app_view(normalized, app_view):
+            return f"招待を受け付けました（最初のレシート登録で、{_APP_VIEW_BENEFIT}ようになります）"
         if normalized == APP_RESHITORU:
             return (
                 "招待を受け付けました（最初のレシート登録で、"
@@ -484,6 +532,11 @@ def trial_summary(
         )
     if invites:
         return f"招待 {invites}人（特典期間は終了しました）"
+    if _is_app_view(normalized, app_view):
+        return (
+            "まだ特典は始まっていません"
+            f"（友達が最初のレシートを登録すると、{_APP_VIEW_BENEFIT}ようになります）"
+        )
     if normalized == APP_RESHITORU:
         return (
             "まだ特典は始まっていません"
@@ -502,9 +555,12 @@ def is_self_referral(inviter_email, invitee_email) -> bool:
     return bool(a and b and a == b)
 
 
-def claim_message(reason, app: str = APP_UN) -> str:
+def claim_message(reason, app: str = APP_UN, app_view: bool = False) -> str:
     messages = CLAIM_MESSAGES_BY_APP[normalize_referral_app(app)]
-    return messages.get(str(reason or "").strip(), messages["invalid_code"])
+    key = str(reason or "").strip()
+    if _is_app_view(app, app_view) and key in APP_VIEW_CLAIM_MESSAGES:
+        return APP_VIEW_CLAIM_MESSAGES[key]
+    return messages.get(key, messages["invalid_code"])
 
 
 # ==========================================
