@@ -155,7 +155,7 @@ class _Upload:
 
 def _load(st, **names):
     """kakutei_pro.py の切り出しの関数だけを、画面の外で動かす。"""
-    wanted = {"_crop_prep", "_scan_upload", "_cropped_prep", "_single_photo_prep", "render_multi_receipts"}
+    wanted = {"_locate_receipts", "_crop_prep", "_scan_upload", "_cropped_prep", "_single_photo_prep", "render_multi_receipts"}
     tree = ast.parse((REPO / "kakutei_pro.py").read_text(encoding="utf-8"))
     body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
     space = {"st": st, "hashlib": hashlib, **names}
@@ -172,7 +172,7 @@ class ScreenFlowTest(unittest.TestCase):
         self.scan = types.SimpleNamespace(crops=self.crops, preview=b"preview", count=3)
         self.app = _load(
             self.st,
-            scan_photo=lambda raw: self.scan,
+            scan_photo=lambda raw, locate=None: self.scan,
             _prepare_upload=lambda f: {"name": f.name, "payload_bytes": f.getvalue()},
             current_monthly_limit=lambda: 30,
             monthly_used=lambda: self.used,

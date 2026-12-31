@@ -95,6 +95,7 @@ from un_receipt import (
     MIXED_RATE_MARK,
     inclusive_tax_amount,
     is_split_followup,
+    locate_receipts,
     journal_block_reason,
     split_note,
     split_receipt,
@@ -5440,6 +5441,11 @@ def _crop_prep(name: str, crop: bytes, digest: str = "") -> dict:
     }
 
 
+def _locate_receipts(jpeg: bytes) -> list:
+    """レシートが何枚あるかを AI に探してもらう（読み取り件数には数えない）。"""
+    return locate_receipts(get_secret("GEMINI_API_KEY"), jpeg, model=PRIMARY_MODEL)
+
+
 def _scan_upload(uploaded_file):
     """まだ登録していない写真なら、レシートの位置を調べる。無ければ None。"""
     name = (uploaded_file.name or "").lower()
@@ -5449,7 +5455,7 @@ def _scan_upload(uploaded_file):
     if hashlib.sha256(raw).hexdigest() in st.session_state["processed_hashes"]:
         return None
     with st.spinner("レシートの位置を確認中…"):
-        return scan_photo(raw)
+        return scan_photo(raw, locate=_locate_receipts)
 
 
 def _cropped_prep(uploaded_file, scan):
