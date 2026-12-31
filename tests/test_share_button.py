@@ -13,6 +13,12 @@ from un_common import SHARE_BUTTON_MAX_BYTES, build_share_button  # noqa: E402
 
 
 class BuildShareButtonTest(unittest.TestCase):
+    def test_android_app_downloads_zip_instead_of_sharing(self):
+        # Android の Chrome は ZIP を共有できないので、アプリの画面ではダウンロードする
+        self.assertIn("var downloadOnly = true;", build_share_button(b"z", "a.zip", "application/zip", android_app=True))
+        self.assertIn("var downloadOnly = false;", build_share_button(b"z", "a.zip", "application/zip"))
+        self.assertIn("var downloadOnly = false;", build_share_button(b"a", "a.csv", "text/csv", android_app=True))
+
     def test_small_data_embeds_base64_and_filename(self):
         data = b"hello share"
         html = build_share_button(data, "report.xlsx", "application/vnd.ms-excel")

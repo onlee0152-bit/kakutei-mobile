@@ -4336,6 +4336,7 @@ def _render_pro_guest_demo() -> None:
         reads=int(st.session_state.get("_pro_guest_reads", 0)),
         guide=int(st.session_state.get("_pro_trial_guide_open", 0)),
         limit=GUEST_OWN_READ_LIMIT,
+        app=in_android_app(),
         free_limit=FREE_MONTHLY_LIMIT,
         categories=list(ACCOUNT_CATEGORIES),
         payments=list(GUEST_TRIAL_PAYMENTS),
@@ -5143,7 +5144,7 @@ def render_keep_images_status():
             if not is_split_followup((rec or {}).get("摘要・品目"))
             and (rec or {}).get("画像ファイル名") not in st.session_state["saved_images"]
         )
-        if missing:
+        if missing and in_android_app():
             st.warning(
                 f"{missing} 件は画像がないため、ZIPに画像が入りません。画像はこの画面にだけ"
                 "保持され、再読み込みすると消えます。同じレシートを撮り直すと付け直せます。"
@@ -5265,7 +5266,7 @@ def _register_prepared(prep: dict, parsed: dict) -> list:
             and _key(rec) in matched
             and rec.get("画像ファイル名") not in st.session_state["saved_images"]
         ]
-        if bundle_image and lost:
+        if bundle_image and lost and in_android_app():
             for rec in lost:
                 rec["画像ファイル名"] = img_filename
             st.session_state["saved_images"][img_filename] = prep["payload_bytes"]
@@ -5488,7 +5489,9 @@ def _scan_upload(uploaded_file):
     if hashlib.sha256(raw).hexdigest() in st.session_state["processed_hashes"]:
         return None
     with st.spinner("レシートの位置を確認中…"):
-        return scan_photo(raw, locate=_locate_receipts)
+        # AI の枠探しは、まず Android アプリの画面だけで使う（2026-12-31 ONLEE
+        # 「開発中のアプリに反映して見せて」。ウェブの動きは変えない）。
+        return scan_photo(raw, locate=_locate_receipts if in_android_app() else None)
 
 
 def _cropped_prep(uploaded_file, scan):
@@ -6210,6 +6213,7 @@ if _section == "export":
                 st.session_state["zip_name"],
                 "application/zip",
                 label="明細（ZIP）を共有・保存",
+                android_app=in_android_app(),
             )
         elif st.session_state["detail_csv_bytes"]:
             _share_html = build_share_button(
@@ -6281,6 +6285,7 @@ if _section == "export":
                 _journal_export["name"],
                 _journal_export["mime"],
                 label=_journal_export["label"],
+                android_app=in_android_app(),
             )
             # 「保存方法について」は上の保存ブロックに1つだけ置く（重複させない）
             if _csv_share_html:

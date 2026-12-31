@@ -1777,8 +1777,12 @@ def build_share_button(
     filename: str,
     mime: str,
     label: str = "共有・保存",
+    android_app: bool = False,
 ) -> str:
     """Web Share API でファイルを共有・保存するボタンの HTML を返す。
+
+    android_app=True（Google Play 版の画面）では ZIP を共有せずダウンロードする。
+    Android の Chrome は ZIP を共有シートに渡せず、押しても何も起きないため。
 
     components.html 用の文字列。6MB を超えるデータ（と空データ）は
     埋め込みが重いので空文字列を返し、呼び出し側は描画を省く。
@@ -1789,6 +1793,7 @@ def build_share_button(
     # 同じ画面に複数置いても id が衝突しないよう、内容から接尾辞を作る。
     suffix = hashlib.md5(data).hexdigest()[:8]
     button_id = f"share-btn-{suffix}"
+    download_only = android_app and mime == "application/zip"
     return f"""<style>
   html, body {{ margin: 0; padding: 0; }}
   #{button_id} {{
@@ -1816,7 +1821,8 @@ def build_share_button(
     for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     file = new File([bytes], {json.dumps(filename)}, {{ type: {json.dumps(mime)} }});
   }} catch (e) {{ file = null; }}
-  var canShareFiles = !!(file && navigator.canShare
+  var downloadOnly = {json.dumps(download_only)};
+  var canShareFiles = !!(!downloadOnly && file && navigator.canShare
     && navigator.canShare({{ files: [file] }}));
   if (!canShareFiles) {{
     // Web Share 非対応（デスクトップ等）ではダウンロードに落とす。

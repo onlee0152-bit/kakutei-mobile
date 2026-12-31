@@ -128,6 +128,7 @@ class ProRegisterTest(unittest.TestCase):
             "datetime": datetime, "timezone": timezone,
             "remember_monthly_use": self.monthly.append,
             "maybe_confirm_referral": lambda: None,
+            "in_android_app": lambda: False,
         })
 
     def _register(self, parsed, digest):

@@ -556,11 +556,12 @@ function waitFor(kind, extra, preview, isDoc) {
 }
 $('trySample').onclick = function () { waitFor('sample', {}, 'img/receipt.svg', false); };
 
-/* 撮った・選んだ画像を送る。写真はこの端末で長い辺 SEND_PX に縮めてから送る。
+/* 撮った・選んだ画像を送る。大きい写真だけ縮めてから送り、軽くする処理は本番と同じくアプリ側で行う。
+   Android アプリの画面（args.app）では、600KB を超える写真も長い辺 1600px にしてから送る。
    アプリ側はどのみち 1200px に縮めて読むので、読み取りに渡る大きさは変わらず、
    送る量だけが減る（2026-12-31「撮ってからデータ化まで10秒近くかかる」）。 */
 var MAX_SEND = 8 * 1024 * 1024;
-var SEND_PX = 1600, SHRINK_OVER = 600 * 1024;
+var APP_PX = 1600, APP_SHRINK_OVER = 600 * 1024;
 function toB64(blob) {
   return new Promise(function (res, rej) {
     var fr = new FileReader();
@@ -568,20 +569,18 @@ function toB64(blob) {
     fr.onerror = rej; fr.readAsDataURL(blob);
   });
 }
-function shrink(file) {
+function shrink(file, px, quality) {
   return new Promise(function (res) {
     var url = URL.createObjectURL(file), im = new Image();
-    var done = function (b) { URL.revokeObjectURL(url); res(b); };
     im.onload = function () {
-      try {
-        var w = im.naturalWidth, h = im.naturalHeight, s = Math.min(1, SEND_PX / Math.max(w, h));
-        var c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
-        var x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
-        x.drawImage(im, 0, 0, c.width, c.height);
-        c.toBlob(done, 'image/jpeg', 0.85);
-      } catch (e) { done(null); }
+      var w = im.naturalWidth, h = im.naturalHeight, s = Math.min(1, px / Math.max(w, h));
+      var c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
+      var x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+      x.drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(function (b) { res(b); }, 'image/jpeg', quality);
     };
-    im.onerror = function () { done(null); };
+    im.onerror = function () { URL.revokeObjectURL(url); res(null); };
     im.src = url;
   });
 }
@@ -596,18 +595,21 @@ function onFile(input) {
       waitFor('read', {name: sendName, type: sendType, b64: b64}, preview, isPdf);
     }).catch(function () { showError('画像を読み込めませんでした。もう一度お試しください。'); });
   };
-  var tooBig = function () { showError('画像が大きすぎます。もう一度撮るか、小さい画像を選んでください。'); };
-  if (isPdf) {
+  var jpgName = name.replace(/\.[^.]*$/, '') + '.jpg';
+  var asIs = function () {
     if (file.size <= MAX_SEND) return go(file, type, name);
-    return showError('ファイルが大きすぎます（8MBまで）。');
-  }
-  /* 小さい画像と PNG（スクリーンショット）はそのまま送る */
-  var isPng = type === 'image/png' || /\.png$/i.test(name);
-  if (file.size <= SHRINK_OVER || (isPng && file.size <= MAX_SEND)) return go(file, type, name);
-  shrink(file).then(function (b) {
-    if (b && b.size < file.size && b.size <= MAX_SEND) go(b, 'image/jpeg', name.replace(/\.[^.]*$/, '') + '.jpg');
-    else if (file.size <= MAX_SEND) go(file, type, name);  /* この端末で開けない形式はそのまま */
-    else tooBig();
+    if (isPdf) return showError('ファイルが大きすぎます（8MBまで）。');
+    shrink(file, 2400, 0.9).then(function (b) {
+      if (b && b.size <= MAX_SEND) go(b, 'image/jpeg', jpgName);
+      else showError('画像が大きすぎます。もう一度撮るか、小さい画像を選んでください。');
+    });
+  };
+  /* PDF と PNG（スクリーンショット）は縮めない */
+  var keep = isPdf || type === 'image/png' || /\.png$/i.test(name);
+  if (!(S.args || {}).app || keep || file.size <= APP_SHRINK_OVER) return asIs();
+  shrink(file, APP_PX, 0.85).then(function (b) {
+    if (b && b.size < file.size && b.size <= MAX_SEND) go(b, 'image/jpeg', jpgName);
+    else asIs();
   });
 }
 $('camIn').addEventListener('change', function () { onFile(this); });

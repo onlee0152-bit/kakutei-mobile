@@ -7,6 +7,10 @@ from test_split_receipt import ProRegisterTest, _mixed
 class ReattachTest(ProRegisterTest):
     """test_split_receipt と同じ、画面の外で _register_prepared を動かす仕掛け。"""
 
+    def setUp(self):
+        super().setUp()
+        self.ns["in_android_app"] = lambda: True  # まず Android アプリの画面だけ
+
     def _reload(self):
         # 再読み込み：明細はクラウドから戻るが、画像と画面の記憶は消える
         for record in self.state["records"]:
@@ -24,6 +28,14 @@ class ReattachTest(ProRegisterTest):
         self.assertEqual(names, set(self.state["saved_images"]))
         self.assertEqual(len(names), 1)
         self.assertTrue(self.state["_pro_reattached"])
+
+    def test_the_web_stays_as_before(self):
+        self.ns["in_android_app"] = lambda: False
+        self._register(_mixed(), "a")
+        self._reload()
+        self.assertEqual(self._register(_mixed(), "b"), [])
+        self.assertEqual(self.state["saved_images"], {})
+        self.assertFalse(self.state["_pro_reattached"])
 
     def test_a_true_duplicate_keeps_the_first_image(self):
         self._register(_mixed(), "a")
