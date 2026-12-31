@@ -1821,7 +1821,8 @@ def build_share_button(
     for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     file = new File([bytes], {json.dumps(filename)}, {{ type: {json.dumps(mime)} }});
   }} catch (e) {{ file = null; }}
-  var downloadOnly = {json.dumps(download_only)};
+  // Android の端末だけ。iPhone はダウンロードだと戻れないので、共有のまま
+  var downloadOnly = {json.dumps(download_only)} && /Android/.test(navigator.userAgent || "");
   var canShareFiles = !!(!downloadOnly && file && navigator.canShare
     && navigator.canShare({{ files: [file] }}));
   if (!canShareFiles) {{
