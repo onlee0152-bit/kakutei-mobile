@@ -48,6 +48,23 @@ def test_app_view_legal_text_has_no_prices_or_payment_route():
     assert "プライバシーポリシー" in app and "FREEで月30件まで" in app
 
 
+def test_app_view_terms_have_no_payment_wording():
+    """利用規約 4・5 項の支払いの言い回しは、アプリ版では出さない（ウェブ版は変えない）。"""
+    from un_common import legal_markdown
+
+    def terms(text):
+        return text[: text.index("### プライバシーポリシー")]
+
+    web = terms(legal_markdown())
+    app = terms(legal_markdown(app_view=True))
+    for word in ("お支払い方法", "決済手段の登録が", "課金", "次回請求", "月額", "年額", "Stripe"):
+        assert word not in app, word
+    assert "お支払い方法の登録が完了した時点" in web and "次回請求から月額料金" in web
+    for head in ("4. 解約：", "5. 友達紹介："):
+        assert head in app
+    assert "最大3ヶ月（90日）" in app
+
+
 def test_app_view_limit_message_has_no_price():
     from un_referral import monthly_limit_reached_text
 
