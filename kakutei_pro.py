@@ -5137,6 +5137,17 @@ def render_keep_images_status():
     """出力タブ用：画像同梱の現在状態だけを表示する（設定は登録タブで行う）。"""
     if st.session_state["keep_images"]:
         st.caption("画像同梱：オン（設定はホームの「3 出力」）")
+        missing = sum(
+            1
+            for rec in st.session_state["records"]
+            if not is_split_followup((rec or {}).get("摘要・品目"))
+            and (rec or {}).get("画像ファイル名") not in st.session_state["saved_images"]
+        )
+        if missing:
+            st.warning(
+                f"{missing} 件は画像がないため、ZIPに画像が入りません。画像はこの画面にだけ"
+                "保持され、再読み込みすると消えます。同じレシートを撮り直すと付け直せます。"
+            )
     else:
         st.caption("画像同梱：オフ（設定はホームの「3 出力」）")
         if st.session_state["records"]:
@@ -5240,8 +5251,30 @@ def _register_prepared(prep: dict, parsed: dict) -> list:
 
     existing = {_key(rec) for rec in st.session_state["records"] if isinstance(rec, dict)}
     # 合計が同じ明細（分ける前の形）か、分けた行がすべてあれば二重登録。
+    st.session_state["_pro_reattached"] = False
     if _key(whole) in existing or all(_key(row) in existing for row in rows):
         st.session_state["processed_hashes"].add(prep["digest"])
+        # 画像はこの画面にだけ持つので、再読み込みすると明細は残り画像は消える。
+        # 同じレシートを撮り直したら、画像を付け直して ZIP に戻す
+        # （2026-12-31 ONLEE「ダウンロードしても写真がなく CSV だけ」）。
+        matched = {_key(whole)} | {_key(row) for row in rows}
+        lost = [
+            rec
+            for rec in st.session_state["records"]
+            if isinstance(rec, dict)
+            and _key(rec) in matched
+            and rec.get("画像ファイル名") not in st.session_state["saved_images"]
+        ]
+        if bundle_image and lost:
+            for rec in lost:
+                rec["画像ファイル名"] = img_filename
+            st.session_state["saved_images"][img_filename] = prep["payload_bytes"]
+            st.session_state["export_dirty"] = True
+            st.session_state["_pro_reattached"] = True
+            st.session_state["last_status"] = (
+                "success", "登録済みの明細に画像を付け直しました（件数は増えません）。"
+            )
+            return []
         st.session_state["last_status"] = (
             "warning",
             f"同じ明細（{whole['日付']} / {whole['取引先・店名']} / ¥{parse_yen(whole['税込金額']):,}）"
@@ -5638,7 +5671,9 @@ def _register_one_prep(prep: dict) -> None:
     if not rows:
         st.session_state["ocr_status"] = {
             "ok": 0,
-            "detail": "同じ明細がすでにあるため、二重登録を避けて登録しませんでした。",
+            "detail": "登録済みの明細に画像を付け直しました（件数は増えません）。"
+            if st.session_state.get("_pro_reattached")
+            else "同じ明細がすでにあるため、二重登録を避けて登録しませんでした。",
         }
         return
     un_note = _sync_rows_to_un(rows)
