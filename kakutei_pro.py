@@ -3003,7 +3003,8 @@ def sync_edited_records(previous: list[dict], current: list[dict]) -> dict:
 
         if not row_hash:
             # 新規追加行（金額があれば保存）。識別キーを振って、次回の編集で PATCH できるようにする
-            if parse_yen(record.get("税込金額")) <= 0:
+            # 返品（マイナス）も保存する。0 の行だけ飛ばす。
+            if parse_yen(record.get("税込金額")) == 0:
                 continue
             record["_row_hash"] = make_row_hash(
                 normalize_date(record.get("日付")),
@@ -3030,7 +3031,7 @@ def sync_edited_records(previous: list[dict], current: list[dict]) -> dict:
         payload = transaction_patch_payload(old_tx, new_tx, new_row_hash=new_hash)
         if not payload:
             continue
-        if parse_yen(new_tx["amount"]) <= 0:
+        if parse_yen(new_tx["amount"]) == 0:
             result["failed"].append(
                 f"{new_tx['tx_date']} / {new_tx['partner'] or '（取引先なし）'}: 金額が 0 のためクラウドに反映していません"
             )
@@ -3096,7 +3097,7 @@ def sync_records_to_un(items: list[dict]) -> int:
             continue
         # 登録時に付けたハッシュがあればそれを使う（再同期しても同じ行になる）
         tx = record_to_transaction(it, email, row_hash=clean_text(it.get("_row_hash")))
-        if parse_yen(tx.get("amount")) <= 0:
+        if parse_yen(tx.get("amount")) == 0:
             continue
         rows.append(tx)
 

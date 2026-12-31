@@ -305,7 +305,7 @@ body.intro #app{display:none}
 "use strict";
 var $ = function (id) { return document.getElementById(id); };
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
-var yen = function (v) { return '¥' + (Number(v) || 0).toLocaleString('ja-JP'); };
+var yen = function (v) { var n = Number(v) || 0; return (n < 0 ? '-¥' : '¥') + Math.abs(n).toLocaleString('ja-JP'); };
 var IOS = /iPhone|iPad|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 /* 共有シートで保存するのはスマホだけ。パソコンはダウンロードにする
    （2026-12-22 検収：パソコンで共有シートが開かず、保存されたか分からなかった） */
@@ -491,7 +491,8 @@ function hero(r) {
   $('hWho').textContent = [r['取引先・店名'], r['日付']].filter(Boolean).join('　');
   $('cnt').innerHTML = '書き出し対象 <span class="n">' + S.rows.length + '</span> 件';
 }
-function numOnly(v) { return Number(String(v).replace(/[^\d]/g, '')) || 0; }
+/* 返品はマイナス。先頭の - ▲ は残す */
+function numOnly(v) { var s = String(v).replace(/[¥￥\s]/g, ''); var n = Number(s.replace(/[^\d]/g, '')) || 0; return /^[-−▲△]/.test(s) ? -n : n; }
 $('fields').addEventListener('input', function (e) {
   var row = S.rows[S.cur], k = FIELDS[e.target.id]; if (!row || !k) return;
   row.record[k] = (k === '税込金額' || k === '消費税額') ? numOnly(e.target.value) : (k === '税率(%)' ? Number(e.target.value) : e.target.value);
