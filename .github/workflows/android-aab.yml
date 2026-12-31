@@ -1,0 +1,45 @@
+name: Android AAB
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["android/**", ".github/workflows/android-aab.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: Build release bundle
+        run: gradle -p android :app:bundleRelease --no-daemon
+      - name: Sign with the upload key when it is configured
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          aab=android/app/build/outputs/bundle/release/app-release.aab
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::署名鍵が未設定のため、未署名の AAB です"
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          jarsigner -keystore "$RUNNER_TEMP/upload.jks" \
+            -storepass:env STORE_PASS -keypass:env KEY_PASS \
+            -sigalg SHA256withRSA -digestalg SHA-256 "$aab" "$KEY_ALIAS"
+          rm "$RUNNER_TEMP/upload.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reshitoru-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab

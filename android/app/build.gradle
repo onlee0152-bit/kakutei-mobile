@@ -1,0 +1,26 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "com.onleeone.reshitoru"
+    compileSdk 36
+
+    defaultConfig {
+        // パッケージ名は Play に一度アップロードすると変えられない
+        applicationId "com.onleeone.reshitoru"
+        minSdk 23
+        targetSdk 36
+        // Play に新しい版を上げるたびに versionCode を 1 増やす
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    buildTypes {
+        release { minifyEnabled false }
+    }
+}
+
+dependencies {
+    implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.6.2"
+}

@@ -317,16 +317,21 @@ def monthly_free_badge_text(limit: int = FREE_MONTHLY_LIMIT) -> str:
 
 
 def monthly_limit_reached_text(
-    limit: int = FREE_MONTHLY_LIMIT, *, paid: bool = False
+    limit: int = FREE_MONTHLY_LIMIT, *, paid: bool = False, app_view: bool = False
 ) -> str:
     if paid:
         return (
             f"今月のStandard上限（月{int(limit):,}件）に達しました。"
             "毎月1日（日本時間）にリセットされ、また読み取れるようになります。"
         )
-    return (
+    reset_note = (
         f"今月のFREE（月{int(limit)}件）に達しました。毎月1日（日本時間）にリセットされ、"
-        f"またFREEで使えます。今月さらに登録するには、Standard"
+        "またFREEで使えます。"
+    )
+    if app_view:  # Google Play 版アプリでは有料プランと料金を案内しない
+        return reset_note
+    return (
+        f"{reset_note}今月さらに登録するには、Standard"
         f"（月{PAID_MONTHLY_LIMIT:,}件まで・月額550円）をご検討ください。"
     )
 

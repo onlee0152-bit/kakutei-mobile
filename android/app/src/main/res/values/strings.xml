@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">レシー撮る</string>
+    <string name="asset_statements" translatable="false">
+        [{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://reshitoru.onrender.com\"}}]
+    </string>
+    <color name="background">#F7F4EE</color>
+    <color name="icon_background">#063AAA</color>
+</resources>
