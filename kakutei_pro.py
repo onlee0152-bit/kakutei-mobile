@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -4022,15 +4023,61 @@ def _guest_light_image(raw: bytes):
         return raw, None
 
 
+def _locate_receipts(jpeg: bytes) -> list:
+    """レシートが何枚あるかを AI に探してもらう（読み取り件数には数えない）。"""
+    return locate_receipts(get_secret("GEMINI_API_KEY"), jpeg, model=PRIMARY_MODEL)
+
+
+# 体験で複数枚を探すときの写真の大きさ（大きい写真をそのまま展開せず、メモリを抑える）
+GUEST_SCAN_MAX_PX = 2400
+
+
+def _guest_scan(raw: bytes):
+    """体験の写真にレシートが何枚あるか調べる。調べられなければ None。"""
+    return scan_photo(raw, locate=_locate_receipts, max_px=GUEST_SCAN_MAX_PX)
+
+
+def _guest_image(payload: bytes, mime: str) -> dict:
+    """CSV と一緒に手元へ保存する画像（この画面のメモリにだけ置く）。"""
+    ext = {"application/pdf": "pdf", "image/heic": "heic", "image/png": "png"}.get(mime, "jpg")
+    return {"bytes": payload, "ext": ext, "mime": mime}
+
+
+def _guest_parts(parsed: dict) -> list:
+    """1枚の読み取り結果を行にする（税率が混ざれば分ける）。金額が読めなければ空。"""
+    if not parse_yen(receipt_to_record(parsed).get("税込金額")):
+        return []
+    return [receipt_to_record(part) for part in split_receipt(parsed)]
+
+
+def _guest_read_crops(key: str, crops: list) -> list:
+    """切り出したレシートを並列で読む。読めた分の {parts, image} を返す。"""
+    lights = [_guest_light_image(crop) for crop in crops]
+    results = analyze_receipts_parallel(
+        key,
+        [{"data_bytes": payload, "mime_type": mime or "image/jpeg"} for payload, mime in lights],
+        model=PRIMARY_MODEL,
+    )
+    batch = []
+    for (payload, mime), result in zip(lights, results):
+        parts = _guest_parts(result["parsed"]) if result["ok"] else []
+        if parts:
+            batch.append({"parts": parts, "image": _guest_image(payload, mime or "image/jpeg")})
+    return batch
+
+
 def _guest_read_own_receipt(uploaded_file) -> None:
     """登録なし体験で、自分のレシートを本番と同じ AI で読み取る（保存しない）。
 
     画面の記録（records）・クラウド・月の件数には一切入れない。
-    結果は _pro_guest_record にだけ置き、画面を閉じれば消える。
+    結果は _pro_guest_record（1枚）か _pro_guest_batch（1枚の写真に複数）に
+    だけ置き、画面を閉じれば消える。
+    複数枚は1枚ずつに分けて読み、読めた枚数を体験の回数に数える
+    （2026-12-30 ONLEE「잘라 읽은 영수증 장수를 기준」、12-31「체험판에도 넣어」）。
+    回数が足りないときは、残りの回数の分だけ読む。
     """
-    st.session_state["_pro_guest_reads"] = (
-        int(st.session_state.get("_pro_guest_reads", 0)) + 1
-    )
+    used = int(st.session_state.get("_pro_guest_reads", 0))
+    st.session_state["_pro_guest_reads"] = used + 1
     raw = uploaded_file.getvalue()
     if not raw:
         st.session_state["_pro_guest_error"] = "空のファイルでした。もう一度選んでください。"
@@ -4044,13 +4091,26 @@ def _guest_read_own_receipt(uploaded_file) -> None:
         if mime is None:
             # 開けなかった画像はそのまま読み取りに回す（保存も元の形式）。
             mime = "image/heic" if (name.endswith(".heic") or "heic" in ftype) else (ftype or "image/jpeg")
+    key = get_secret("GEMINI_API_KEY")
+    # 写真全体の読み取りは、レシートを分けるのと同時に始める
+    # （レシートが1枚の写真では、待ち時間が増えないように）。
+    pool = ThreadPoolExecutor(max_workers=1)
+    whole = pool.submit(
+        lambda: analyze_receipt_bytes(key, payload, mime_type=mime, model=PRIMARY_MODEL)
+    )
+    pool.shutdown(wait=False)
+    scan = None if mime in ("application/pdf", "image/png") else _guest_scan(raw)
+    if scan is not None and scan.count >= 2:
+        crops = scan.crops[: max(1, GUEST_OWN_READ_LIMIT - used)]
+        batch = _guest_read_crops(key, crops)
+        if batch:
+            st.session_state["_pro_guest_reads"] = used + len(batch)
+            st.session_state["_pro_guest_batch"] = batch
+            st.session_state["_pro_guest_found"] = (scan.count, len(crops))
+            st.session_state["_pro_guest_source"] = "own"
+            return
     try:
-        parsed = analyze_receipt_bytes(
-            get_secret("GEMINI_API_KEY"),
-            payload,
-            mime_type=mime,
-            model=PRIMARY_MODEL,
-        )
+        parsed = whole.result()
     except Exception as exc:
         st.session_state["_pro_guest_error"] = (
             "いま読み取りが混み合っています。少し待ってからもう一度お試しください。"
@@ -4059,9 +4119,8 @@ def _guest_read_own_receipt(uploaded_file) -> None:
             "サンプルでお試しください。"
         )
         return
-    record = receipt_to_record(parsed)
-    parts = [receipt_to_record(part) for part in split_receipt(parsed)]
-    if not parse_yen(record.get("税込金額")):
+    parts = _guest_parts(parsed)
+    if not parts:
         st.session_state["_pro_guest_error"] = (
             "金額を読み取れませんでした。レシート全体が入るように撮り直してください。"
         )
@@ -4070,11 +4129,7 @@ def _guest_read_own_receipt(uploaded_file) -> None:
     st.session_state["_pro_guest_source"] = "own"
     # 撮ったレシート画像は、CSV と一緒に手元へ保存できるよう、この画面の
     # セッション（メモリ）にだけ置く。サーバーやクラウドには保存しない。
-    st.session_state["_pro_guest_image"] = {
-        "bytes": payload,
-        "ext": {"application/pdf": "pdf", "image/heic": "heic", "image/png": "png"}.get(mime, "jpg"),
-        "mime": mime,
-    }
+    st.session_state["_pro_guest_image"] = _guest_image(payload, mime)
 
 
 # 登録なし体験の画面（components/pro_trial）。2026-12-18 ONLEE 指示：
@@ -4133,10 +4188,14 @@ def _guest_trial_rows() -> list:
     return rows
 
 
-def _guest_trial_add(record: dict, image, source: str, group: str = "") -> None:
+def _guest_trial_add(record: dict, image, source: str, group: str = "", photo=None) -> None:
     rows = _guest_trial_rows()
     # group は税率で分けた行をまとめる印（同じレシート＝同じ画像）。
-    rows.append({"record": record, "image": image, "source": source, "group": group})
+    row = {"record": record, "image": image, "source": source, "group": group}
+    if photo:
+        # 1枚の写真から分けた複数のレシートをまとめる印（画面の切り替えに使う）。
+        row["photo"] = photo
+    rows.append(row)
     st.session_state["_pro_trial_rev"] = int(st.session_state.get("_pro_trial_rev", 0)) + 1
 
 
@@ -4223,6 +4282,7 @@ def _guest_trial_handle(event) -> None:
             else:
                 st.session_state.pop("_pro_guest_error", None)
                 st.session_state.pop("_pro_guest_record", None)
+                st.session_state.pop("_pro_guest_batch", None)
                 started = time.monotonic()
                 # 読み取りは従来の体験と同じ関数（回数を先に数える・保存しない）。
                 _guest_read_own_receipt(
@@ -4231,11 +4291,20 @@ def _guest_trial_handle(event) -> None:
                 error = st.session_state.pop("_pro_guest_error", "")
                 parts = st.session_state.pop("_pro_guest_record", None)
                 image = st.session_state.pop("_pro_guest_image", None)
+                batch = st.session_state.pop("_pro_guest_batch", None)
+                found = st.session_state.pop("_pro_guest_found", None)
                 count_usage(
-                    "trial_read_ng" if error or not parts else "trial_read_ok",
+                    "trial_read_ng" if not batch and (error or not parts) else "trial_read_ok",
                     time.monotonic() - started,
                 )
-                if error or not parts:
+                if batch:
+                    photo = {"id": event_id, "found": found[0], "asked": found[1], "read": len(batch)}
+                    for num, receipt in enumerate(batch, start=1):
+                        for part in receipt["parts"]:
+                            _guest_trial_add(
+                                part, receipt["image"], "own", f"{event_id}-{num}", photo
+                            )
+                elif error or not parts:
                     ack["error"] = error or "読み取れませんでした。サンプルでお試しください。"
                 else:
                     for part in parts:
@@ -4331,6 +4400,7 @@ def _guest_trial_rows_for_screen(rows: list) -> list:
                 "image": src,
                 "source": row.get("source", ""),
                 "group": row.get("group", ""),
+                "photo": row.get("photo"),
             }
         )
     return out
@@ -5511,11 +5581,6 @@ def _crop_prep(name: str, crop: bytes, digest: str = "") -> dict:
         "mime_type": "image/jpeg",
         "ext": "jpg",
     }
-
-
-def _locate_receipts(jpeg: bytes) -> list:
-    """レシートが何枚あるかを AI に探してもらう（読み取り件数には数えない）。"""
-    return locate_receipts(get_secret("GEMINI_API_KEY"), jpeg, model=PRIMARY_MODEL)
 
 
 def _scan_upload(uploaded_file):

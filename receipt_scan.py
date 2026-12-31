@@ -467,19 +467,27 @@ def _needs_ai(image: Image.Image, boxes) -> bool:
     return long_side < short_side * AI_SINGLE_RATIO or _other_paper(image, boxes[0])
 
 
-def scan_photo(data: bytes, locate=None):
+def scan_photo(data: bytes, locate=None, max_px=None):
     """写真1枚を調べる。切り出せるレシートが無い・開けないときは None。
 
     1枚だけのときは、写真の中で十分な大きさがあるときだけ切り出す。
     PNG（スクリーンショット）や PDF は切り抜かない。
     locate(jpeg) は AI が見つけた枠の一覧を返す関数（無ければ画像処理だけ）。
     AI の枠は、2枚以上あって画像処理より多いときだけ使う。
+    max_px を渡すと長い辺をその大きさにしてから調べる（大きい写真を全部展開せず、
+    サーバーのメモリを抑える）。
     """
     try:
         with Image.open(io.BytesIO(data)) as source:
             if (source.format or "").upper() in ("PNG", "PDF", "GIF"):
                 return None
+            if max_px and max(source.size) > max_px:
+                shrink = max_px / max(source.size)
+                # JPEG は展開の段階で小さくできる（draft）。
+                source.draft("RGB", (int(source.width * shrink), int(source.height * shrink)))
             image = ImageOps.exif_transpose(source).convert("RGB")
+        if max_px:
+            image.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
         boxes = _local_boxes(image)
         pad_ratio = CROP_PAD
         from_ai = _ai_boxes(image, locate) if locate and _needs_ai(image, boxes) else []

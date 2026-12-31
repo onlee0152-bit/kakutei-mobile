@@ -145,6 +145,7 @@ body.intro #app{display:none}
 .tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 @media(min-width:560px){.tabs{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .parts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin-top:6px}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:6px}
 .tab{min-height:60px;border-radius:14px;border:1px solid var(--line);background:var(--card);text-align:start;padding:8px 14px;display:grid;align-content:center;line-height:1.5}
 .tab b{font-weight:400;font-size:14px}
 .tab small{font-size:11px;color:var(--sub)}
@@ -216,6 +217,10 @@ body.intro #app{display:none}
     <div style="display:grid;gap:16px">
       <div class="done"><i>✓</i>読み取りました<span class="note" id="srcNote"></span></div>
       <div class="hero"><span class="amt n" id="hAmt">¥0</span><span class="who" id="hWho"></span></div>
+      <div class="hide" id="shots">
+        <p class="note" id="shotNote"></p>
+        <div class="shots" id="shotBtns" role="tablist"></div>
+      </div>
       <div class="hide" id="parts">
         <p class="note">税率が2種類あるので、税率ごとに分けました。押すと中身を直せます。</p>
         <div class="parts" id="partBtns" role="tablist"></div>
@@ -420,9 +425,42 @@ function fill() {
   $('srcNote').textContent = row.source === 'sample' ? '（サンプルの結果です）' : '（保存はされません）';
   $('review').classList.toggle('hide', !r['要確認']);
   $('rateReview').classList.toggle('hide', rate !== '-1');
+  shotsUI();
   partsUI();
   hero(r);
 }
+/* 1枚の写真から分けた複数のレシートの切り替え */
+function firstShot(i) {
+  var photo = S.rows[i] && S.rows[i].photo;
+  if (!photo) return firstPart(i);
+  for (var k = 0; k < i; k++) if (S.rows[k].photo && S.rows[k].photo.id === photo.id) return k;
+  return i;
+}
+function shotsUI() {
+  var photo = S.rows[S.cur] && S.rows[S.cur].photo;
+  $('shots').classList.toggle('hide', !photo);
+  if (!photo) return;
+  var list = [], sums = {};
+  S.rows.forEach(function (x, i) {
+    if (!x.photo || x.photo.id !== photo.id) return;
+    if (!(x.group in sums)) { sums[x.group] = 0; list.push(i); }
+    sums[x.group] += Number(x.record['税込金額']) || 0;
+  });
+  var note = photo.found > photo.asked
+    ? '写真に' + photo.found + '枚ありました。体験の残り回数の分、' + photo.asked + '枚を読み取りました。'
+    : '1枚の写真にレシートが' + photo.found + '枚ありました。';
+  if (photo.read < photo.asked) note += (photo.asked - photo.read) + '枚は読み取れませんでした。その分は撮り直してください。';
+  $('shotNote').textContent = note + '読み取り回数は' + photo.read + '回分です。押すと中身を直せます。';
+  var group = S.rows[S.cur].group;
+  $('shotBtns').innerHTML = list.map(function (i, n) {
+    var g = S.rows[i].group;
+    return '<button type="button" class="tab" role="tab" data-i="' + i + '" aria-selected="' + (g === group) + '"><b>' + (n + 1) + '枚目</b><small>' + yen(sums[g]) + '</small></button>';
+  }).join('');
+}
+$('shotBtns').addEventListener('click', function (e) {
+  var b = e.target.closest('.tab'); if (!b) return;
+  S.cur = Number(b.dataset.i); fill(); fit();
+});
 /* 税率で分けた行（同じレシート）の切り替え */
 function firstPart(i) {
   var group = S.rows[i] && S.rows[i].group;
@@ -530,7 +568,7 @@ function homeUI() {
   $('toSignup').textContent = signup; $('limSignup').textContent = signup;
   $('ctaText').textContent = '自分のレシートを毎月まとめて記録するなら、無料の会員登録でどうぞ。';
   $('rLimit0').textContent = $('rLimit').textContent = $('rLimit2').textContent = a.limit || 3; $('rFree').textContent = a.free_limit || 30;
-  $('limText').textContent = '登録なしで読み取れるのは' + (a.limit || 3) + '回までです。続きは無料の会員登録（FREE 月' + (a.free_limit || 30) + '件まで）でどうぞ。';
+  $('limText').textContent = '登録なしで読み取れるのは' + (a.limit || 3) + '回まで（1枚の写真に2枚なら2回）です。続きは無料の会員登録（FREE 月' + (a.free_limit || 30) + '件まで）でどうぞ。';
 }
 function showError(msg) { $('err').textContent = msg; $('err').classList.toggle('hide', !msg); }
 $('goHome').onclick = function () { showError(''); show('home'); };
@@ -729,7 +767,7 @@ function onRender(args) {
       S.pending = null;
       if (ack.error === 'limit') { show('home'); open('oLimit'); }
       else if (ack.error) { show('home'); showError(ack.error); }
-      else { S.rows = args.rows || []; S.rev = args.rev; S.cur = firstPart(S.rows.length - 1); show('res'); }
+      else { S.rows = args.rows || []; S.rev = args.rev; S.cur = firstShot(S.rows.length - 1); show('res'); }
     };
     var wait = S.minUntil - Date.now();
     if (S.pendingKind === 'sample' && wait > 0) setTimeout(done, wait); else done();
