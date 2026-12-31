@@ -104,6 +104,7 @@ from un_receipt import (
 )
 from un_referral import (
     APP_RESHITORU as REFERRAL_APP,
+    APP_VIEW_INVITE_BANNER,
     FREE_MONTHLY_LIMIT,
     PAID_MONTHLY_LIMIT,
     ReferralUnavailable,
@@ -112,6 +113,7 @@ from un_referral import (
     card_body,
     card_title,
     claim as claim_referral,
+    claim_message,
     confirm as confirm_referral,
     confirm_ready,
     count_registered_this_month,
@@ -1896,6 +1898,13 @@ def _apply_referral_rewards(rewards) -> None:
             )
 
 
+def referral_note_text(result: dict) -> str:
+    """招待の受付・確定のお知らせ文。Play 版ではアプリ向けの文面にする。"""
+    if in_android_app():
+        return claim_message(result.get("reason"), REFERRAL_APP, app_view=True)
+    return result.get("message") or ""
+
+
 def maybe_confirm_referral() -> None:
     """確定条件（最初のレシート登録）を満たしていれば紹介特典を確定する。
 
@@ -1962,7 +1971,7 @@ def maybe_confirm_referral() -> None:
     refresh_referral_status(force=True)
     apply_membership_state(email)
     if result.get("reason") == "confirmed":
-        st.session_state["referral_claim_note"] = ("success", result.get("message") or "")
+        st.session_state["referral_claim_note"] = ("success", referral_note_text(result))
 
 
 def maybe_apply_pending_rewards() -> None:
@@ -2014,7 +2023,7 @@ def maybe_claim_referral() -> None:
 
     st.session_state["referral_claim_note"] = (
         "success" if result.get("ok") else "warning",
-        result.get("message") or "",
+        referral_note_text(result),
     )
     if result.get("ok"):
         refresh_referral_status(force=True)
@@ -2830,8 +2839,14 @@ def verify_email_subscription(email: str, trial_ends_at: str = "") -> tuple[bool
     if kind == MEMBERSHIP_TRIAL:
         return (
             True,
-            trial_label(trial_ends_at or trial_end_for(em), app=REFERRAL_APP),
-            "友達紹介のStandard無料期間を確認しました。",
+            trial_label(
+                trial_ends_at or trial_end_for(em),
+                app=REFERRAL_APP,
+                app_view=in_android_app(),
+            ),
+            "友達紹介の特典期間を確認しました。"
+            if in_android_app()
+            else "友達紹介のStandard無料期間を確認しました。",
             kind,
         )
     if api_error:
@@ -3620,9 +3635,9 @@ def render_referral_section() -> None:
     status = refresh_referral_status()
     with st.expander(card_title(REFERRAL_APP), expanded=False):
         st.markdown(
-            f'<div class="referral-copy">{html.escape(card_body(REFERRAL_APP)).replace(chr(10), "<br>")}</div>'
+            f'<div class="referral-copy">{html.escape(card_body(REFERRAL_APP, app_view=in_android_app())).replace(chr(10), "<br>")}</div>'
             f'<div class="referral-state">'
-            f'{html.escape(trial_summary(status.get("trial_ends_at"), status.get("invite_count"), app=REFERRAL_APP, claim_status=status.get("claim_status", "")))}'
+            f'{html.escape(trial_summary(status.get("trial_ends_at"), status.get("invite_count"), app=REFERRAL_APP, claim_status=status.get("claim_status", ""), app_view=in_android_app()))}'
             f'</div>',
             unsafe_allow_html=True,
         )
@@ -3641,7 +3656,7 @@ def render_referral_section() -> None:
             f'<div class="referral-link">{html.escape(link)}</div>', unsafe_allow_html=True
         )
         render_referral_copy_button(link)
-        targets = share_targets(link, REFERRAL_APP)
+        targets = share_targets(link, REFERRAL_APP, app_view=in_android_app())
         columns = st.columns(3)
         for column, label, key in zip(
             columns, ("LINE", "X", "メール"), ("line", "x", "mail")
@@ -4377,7 +4392,9 @@ def render_free_entry() -> None:
 
     if pending_referral_code():
         st.info(
-            "友達からの招待で来ました。メール確認とログインのあと、最初のレシートを登録すると、"
+            APP_VIEW_INVITE_BANNER
+            if in_android_app()
+            else "友達からの招待で来ました。メール確認とログインのあと、最初のレシートを登録すると、"
             "お互いにStandard 1ヶ月無料になります（最大3ヶ月まで）。"
         )
 

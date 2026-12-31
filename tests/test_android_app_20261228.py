@@ -80,3 +80,39 @@ def test_app_view_hides_the_priced_legal_page_link():
     assert body.index("if not app_view:") < body.index("apps.onleeone.com/legal/")
     assert "legal_markdown(app_view=app_view)" in body
     assert "app_view=in_android_app()" in src
+
+
+def test_app_view_invite_wording_has_no_plan_or_billing_words():
+    from datetime import datetime, timedelta, timezone
+
+    import un_referral as r
+
+    now = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    end = now + timedelta(days=10)
+    app = r.APP_RESHITORU
+    link = "https://example.com/?ref=K7QM2345"
+    texts = [
+        r.APP_VIEW_INVITE_BANNER,
+        r.card_body(app, app_view=True),
+        r.share_text(link, app, app_view=True),
+        r.trial_label(end, now, app=app, app_view=True),
+        r.trial_summary(end, 2, now, app=app, app_view=True),
+        r.trial_summary(None, 0, now, app=app, app_view=True),
+        r.trial_summary(None, 0, now, app=app, claim_status="pending", app_view=True),
+    ]
+    texts += [r.claim_message(k, app, app_view=True) for k in r.APP_VIEW_CLAIM_MESSAGES]
+    for text in texts:
+        for word in ("Standard", "有料", "請求", "課金", "円", "1ヶ月無料"):
+            assert word not in text, (word, text)
+    # ウェブ版と UN の文面は変えない
+    assert "Standard 1ヶ月無料" in r.claim_message("pending", app)
+    assert "Standard" in r.card_body(app)
+    assert r.card_body(r.APP_UN, app_view=True) == r.card_body(r.APP_UN)
+
+
+def test_app_view_invite_wording_is_used_on_screen():
+    src = (ROOT / "kakutei_pro.py").read_text("utf-8")
+    assert "APP_VIEW_INVITE_BANNER\n            if in_android_app()" in src
+    assert src.count("referral_note_text(result)") == 2  # 受付と確定の2か所
+    assert "card_body(REFERRAL_APP, app_view=in_android_app())" in src
+    assert "share_targets(link, REFERRAL_APP, app_view=in_android_app())" in src
