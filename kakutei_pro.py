@@ -1594,10 +1594,22 @@ def supabase_creds() -> tuple[str, str]:
     return get_secret("SUPABASE_URL").rstrip("/"), get_secret("SUPABASE_KEY")
 
 
+def remember_utm() -> dict:
+    """最初に開いたときの utm を、この画面のあいだだけ覚える（決めた値だけ）。"""
+    if "_pro_utm" not in st.session_state:
+        try:
+            st.session_state["_pro_utm"] = usage_count.utm_from_params(st.query_params)
+        except Exception:
+            st.session_state["_pro_utm"] = usage_count.utm_from_params(None)
+    return st.session_state["_pro_utm"]
+
+
 def count_usage(event: str, seconds: float = 0.0, times: int = 1) -> None:
     """日ごとの回数に足す（個人を特定する情報なし。画面は待たない）。"""
     base_url, api_key = supabase_creds()
     usage_count.count(base_url, api_key, event, seconds, times)
+    if event in usage_count.SOURCE_EVENTS:
+        usage_count.count_source(base_url, api_key, event, remember_utm())
 
 
 def count_usage_once(event: str) -> None:
@@ -4705,6 +4717,7 @@ def init_session():
 
 
 init_session()
+remember_utm()
 count_usage_once("app_open")
 
 # --- 再読み込み（ブラウザの更新）でもメンバーログインを続ける ---------------------

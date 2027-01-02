@@ -24,6 +24,38 @@ EVENTS = (
     "signup",
 )
 
+# 流入元（utm）ごとにも数える出来事（2027-01-02 会議室319・322行）。
+SOURCE_EVENTS = ("app_open", "trial_open", "signup")
+
+# 受け付ける値（会議室322行の仮ルール + LINE + ランディング経由）。ここに無い値は "other"、
+# 付いていないときは "none" として数える。URL の文字列そのものは保存しない。
+UTM_SOURCES = ("x", "instagram", "linkedin", "accountant", "openpress", "line", "landing")
+UTM_MEDIUMS = ("social", "email", "pr", "web")
+UTM_CAMPAIGNS = ("reshitoru_app_launch",)
+NO_UTM = "none"
+OTHER_UTM = "other"
+
+
+def _pick(value, allowed) -> str:
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else ""
+    text = str(value or "").strip().lower()
+    if not text:
+        return NO_UTM
+    return text if text in allowed else OTHER_UTM
+
+
+def utm_from_params(params) -> dict:
+    """URL の utm_source / utm_medium / utm_campaign を、決めた値だけに絞る。"""
+    get = getattr(params, "get", None)
+    if get is None:
+        return {"source": NO_UTM, "medium": NO_UTM, "campaign": NO_UTM}
+    return {
+        "source": _pick(get("utm_source", ""), UTM_SOURCES),
+        "medium": _pick(get("utm_medium", ""), UTM_MEDIUMS),
+        "campaign": _pick(get("utm_campaign", ""), UTM_CAMPAIGNS),
+    }
+
 
 def _post(url: str, api_key: str, payload: bytes) -> None:
     try:
@@ -53,6 +85,28 @@ def count(base_url: str, api_key: str, event: str, seconds: float = 0.0, times: 
     thread = threading.Thread(
         target=_post,
         args=(f"{base_url.rstrip('/')}/rest/v1/rpc/app_count", api_key, payload),
+        daemon=True,
+    )
+    thread.start()
+    return thread
+
+
+def count_source(base_url: str, api_key: str, event: str, utm):
+    """流入元ごとの回数に 1 を足す（裏で送る）。送らないときは None。"""
+    if event not in SOURCE_EVENTS or not base_url or not api_key:
+        return None
+    utm = utm or {}
+    payload = json.dumps(
+        {
+            "p_event": event,
+            "p_source": _pick(utm.get("source"), UTM_SOURCES + (OTHER_UTM,)),
+            "p_medium": _pick(utm.get("medium"), UTM_MEDIUMS + (OTHER_UTM,)),
+            "p_campaign": _pick(utm.get("campaign"), UTM_CAMPAIGNS + (OTHER_UTM,)),
+        }
+    ).encode("utf-8")
+    thread = threading.Thread(
+        target=_post,
+        args=(f"{base_url.rstrip('/')}/rest/v1/rpc/app_count_source", api_key, payload),
         daemon=True,
     )
     thread.start()
