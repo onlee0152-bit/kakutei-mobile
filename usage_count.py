@@ -27,10 +27,10 @@ EVENTS = (
 # 流入元（utm）ごとにも数える出来事（2027-01-02 会議室319・322行）。
 SOURCE_EVENTS = ("app_open", "trial_open", "signup")
 
-# 受け付ける値（会議室322行の仮ルール + LINE）。ここに無い値は "other"、
+# 受け付ける値（会議室322行の仮ルール + LINE + ランディング経由）。ここに無い値は "other"、
 # 付いていないときは "none" として数える。URL の文字列そのものは保存しない。
-UTM_SOURCES = ("x", "instagram", "linkedin", "accountant", "openpress", "line")
-UTM_MEDIUMS = ("social", "email", "pr")
+UTM_SOURCES = ("x", "instagram", "linkedin", "accountant", "openpress", "line", "landing")
+UTM_MEDIUMS = ("social", "email", "pr", "web")
 UTM_CAMPAIGNS = ("reshitoru_app_launch",)
 NO_UTM = "none"
 OTHER_UTM = "other"

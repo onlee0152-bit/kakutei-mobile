@@ -40,11 +40,11 @@ begin
     return;
   end if;
   if p_source is null or p_source not in (
-    'x', 'instagram', 'linkedin', 'accountant', 'openpress', 'line', 'other', 'none'
+    'x', 'instagram', 'linkedin', 'accountant', 'openpress', 'line', 'landing', 'other', 'none'
   ) then
     p_source := 'other';
   end if;
-  if p_medium is null or p_medium not in ('social', 'email', 'pr', 'other', 'none') then
+  if p_medium is null or p_medium not in ('social', 'email', 'pr', 'web', 'other', 'none') then
     p_medium := 'other';
   end if;
   if p_campaign is null or p_campaign not in ('reshitoru_app_launch', 'other', 'none') then
